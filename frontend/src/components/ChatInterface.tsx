@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   BookOpen,
   BookmarkCheck,
@@ -257,6 +257,11 @@ interface EnvGroup {
   sessions: SessionSummary[];
 }
 
+// Rendering every message in a long session at once (hundreds of turns)
+// makes the whole app jank. Only render the most recent window, and grow
+// it as the user scrolls up toward older history.
+const MESSAGE_WINDOW_SIZE = 60;
+
 export default function ChatInterface() {
   const [sessions, setSessions] = useState<SessionSummary[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
@@ -282,6 +287,7 @@ export default function ChatInterface() {
 
   // Chat State
   const [messages, setMessages] = useState<UIMessage[]>([]);
+  const [visibleCount, setVisibleCount] = useState(MESSAGE_WINDOW_SIZE);
   const [input, setInput] = useState("");
   const mode: ModelMode = "auto";
   const sourcesMode: SourcesMode = "full";
@@ -294,6 +300,7 @@ export default function ChatInterface() {
   const abortRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const messagesContainerRef = useRef<HTMLDivElement | null>(null);
+  const pendingScrollRestoreRef = useRef<number | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   // Group sessions by Build Environment (Claude Code style)
@@ -372,6 +379,29 @@ export default function ChatInterface() {
     }
   }, [messages]);
 
+  const visibleMessages = useMemo(
+    () => messages.slice(-visibleCount),
+    [messages, visibleCount]
+  );
+
+  const handleMessagesScroll = () => {
+    const container = messagesContainerRef.current;
+    if (!container) return;
+    if (container.scrollTop < 80 && visibleCount < messages.length) {
+      pendingScrollRestoreRef.current = container.scrollHeight;
+      setVisibleCount((v) => Math.min(v + MESSAGE_WINDOW_SIZE, messages.length));
+    }
+  };
+
+  useLayoutEffect(() => {
+    const container = messagesContainerRef.current;
+    const prevHeight = pendingScrollRestoreRef.current;
+    if (container && prevHeight != null) {
+      container.scrollTop = container.scrollHeight - prevHeight;
+      pendingScrollRestoreRef.current = null;
+    }
+  }, [visibleCount]);
+
   useEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
@@ -405,6 +435,7 @@ export default function ChatInterface() {
           sources: m.sources || [],
         }))
       );
+      setVisibleCount(MESSAGE_WINDOW_SIZE);
     } catch {
       // Yoksay
     }
@@ -1403,8 +1434,17 @@ export default function ChatInterface() {
         </div>
 
         {/* Message List */}
-        <div ref={messagesContainerRef} className="flex-1 overflow-y-auto px-4 py-4">
+        <div
+          ref={messagesContainerRef}
+          onScroll={handleMessagesScroll}
+          className="flex-1 overflow-y-auto px-4 py-4"
+        >
           <div className={`${buildStageOpen ? "" : "mx-auto max-w-3xl"} space-y-5`}>
+            {visibleCount < messages.length && (
+              <div className="pb-2 text-center text-xs text-[#766b63]">
+                Loading older messages…
+              </div>
+            )}
             {messages.length === 0 ? (
               <div className="flex flex-col items-center justify-center px-4 py-16 text-center">
                 <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-sm border border-[#7a5828]/80 bg-[#140b0c] font-display text-lg font-bold text-[#dfba78] shadow-[0_0_28px_rgba(154,44,44,0.22)]">
@@ -1453,7 +1493,7 @@ export default function ChatInterface() {
                 </div>
               </div>
             ) : (
-              messages.map((msg) => (
+              visibleMessages.map((msg) => (
                 <div
                   key={msg.id}
                   className={`flex ${msg.role === "user" ? "justify-end" : "justify-start"}`}
