@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import json
 import logging
@@ -8,6 +9,8 @@ import os
 import re
 import shutil
 import sys
+import tempfile
+import uuid
 from collections.abc import AsyncGenerator
 from pathlib import Path
 from typing import Any
@@ -1823,6 +1826,42 @@ async def _run_cli_turn(
         yield ev
 
 
+_IMAGE_EXT_BY_MIME = {
+    "image/png": ".png",
+    "image/jpeg": ".jpg",
+    "image/jpg": ".jpg",
+    "image/webp": ".webp",
+    "image/gif": ".gif",
+}
+
+
+def _save_attached_images(images: list[str]) -> list[str]:
+    """Decode base64 data: URLs to temp files and return their absolute paths."""
+    saved: list[str] = []
+    upload_dir = Path(tempfile.gettempdir()) / "poe2-assistant-uploads"
+    upload_dir.mkdir(parents=True, exist_ok=True)
+    for data_url in images:
+        try:
+            header, b64_data = data_url.split(",", 1)
+            mime = header.split(";")[0].removeprefix("data:").strip().lower()
+            ext = _IMAGE_EXT_BY_MIME.get(mime, ".png")
+            raw = base64.b64decode(b64_data, validate=False)
+        except (ValueError, IndexError):
+            continue
+        path = upload_dir / f"{uuid.uuid4().hex}{ext}"
+        path.write_bytes(raw)
+        saved.append(str(path))
+    return saved
+
+
+def _cleanup_temp_images(paths: list[str]) -> None:
+    for p in paths:
+        try:
+            Path(p).unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
 def _extract_attached_pasted_items(
     attached_elements: list[dict[str, Any]] | None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -1849,6 +1888,7 @@ async def stream_poe2_chat(
     session_id: str | None = None,
     attached_elements: list[dict[str, Any]] | None = None,
     loaded_build: dict[str, Any] | None = None,
+    images: list[str] | None = None,
 ) -> AsyncGenerator[dict[str, Any], None]:
     """Run the configured local CLI (`agy`, `gemini`, `codex`, `claude`, `opencode`, `cursor`, `copilot`, `qwen`, `amp`, or `goose`) with deterministic PoE 2 context & Build Memory."""
     settings = get_settings()
@@ -1948,6 +1988,25 @@ async def stream_poe2_chat(
             + json.dumps(other_attached_elements, indent=2, ensure_ascii=False)[:4500]
             + "\n```"
         )
+
+    saved_image_paths: list[str] = []
+    if images:
+        if provider == "claude":
+            saved_image_paths = _save_attached_images(images)
+            if saved_image_paths:
+                precomputed_blocks.append(
+                    "### ATTACHED SCREENSHOT(S)\n"
+                    "The user attached the following image file(s). Use your Read tool to "
+                    "view them before answering, since they likely contain the actual "
+                    "question (e.g. a passive tree, item, or build screen):\n"
+                    + "\n".join(f"- {p}" for p in saved_image_paths)
+                )
+        else:
+            yield {
+                "type": "status",
+                "tool": provider,
+                "label": f"Attached image(s) are not supported with CLI_PROVIDER={provider}; ignoring.",
+            }
 
     if loaded_build and loaded_build.get("url"):
         sources.append(
@@ -2069,6 +2128,7 @@ async def stream_poe2_chat(
                 break
             if session_id and active_session:
                 session_store.clear_agy_state(session_id)
+            _cleanup_temp_images(saved_image_paths)
             yield {"type": "error", "message": ev.get("message") or "Assistant CLI error."}
             return
 
@@ -2107,6 +2167,7 @@ async def stream_poe2_chat(
                 usage_out["output_tokens"] = u.get("output_tokens", 0) or 0
                 usage_out["cache_read_input_tokens"] = u.get("cache_read_tokens", 0) or 0
             elif etype == "_turn_error":
+                _cleanup_temp_images(saved_image_paths)
                 yield {"type": "error", "message": ev.get("message") or "Assistant CLI error."}
                 return
 
@@ -2117,6 +2178,7 @@ async def stream_poe2_chat(
             current_ctx_hash,
         )
 
+    _cleanup_temp_images(saved_image_paths)
     sources = _dedupe_sources(sources)
     final_answer = "".join(collected_tokens).strip()
     if session_id and active_session and final_answer:

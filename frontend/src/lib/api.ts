@@ -343,7 +343,8 @@ export async function streamChat(
   signal?: AbortSignal,
   sessionId?: string | null,
   attachedElements?: AttachedBuildElement[],
-  loadedBuildContext?: Record<string, unknown> | null
+  loadedBuildContext?: Record<string, unknown> | null,
+  images?: string[]
 ): Promise<void> {
   const res = await fetch(`${API_BASE}/api/chat`, {
     method: "POST",
@@ -355,6 +356,7 @@ export async function streamChat(
       session_id: sessionId || null,
       attached_elements: attachedElements && attachedElements.length > 0 ? attachedElements : null,
       loaded_build: loadedBuildContext || null,
+      images: images && images.length > 0 ? images : null,
     }),
     signal,
   });

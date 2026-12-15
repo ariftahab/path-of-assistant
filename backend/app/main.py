@@ -11,7 +11,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.agent import stream_poe2_chat
 from app.cache import cache
@@ -57,6 +57,10 @@ class ChatMessage(BaseModel):
     content: str = Field(..., min_length=0, max_length=200000)
 
 
+MAX_ATTACHED_IMAGES = 4
+MAX_IMAGE_DATA_URL_CHARS = 12_000_000  # ~9MB decoded, well above a screenshot
+
+
 class ChatRequest(BaseModel):
     messages: list[ChatMessage] = Field(..., min_length=1, max_length=2000)
     mode: Literal["auto", "fast", "deep"] = "auto"
@@ -64,6 +68,19 @@ class ChatRequest(BaseModel):
     session_id: str | None = None
     attached_elements: list[dict] | None = None
     loaded_build: dict | None = None
+    images: list[str] | None = Field(default=None, max_length=MAX_ATTACHED_IMAGES)
+
+    @field_validator("images")
+    @classmethod
+    def _validate_images(cls, value: list[str] | None) -> list[str] | None:
+        if not value:
+            return value
+        for data_url in value:
+            if len(data_url) > MAX_IMAGE_DATA_URL_CHARS:
+                raise ValueError("Attached image is too large.")
+            if not data_url.startswith("data:image/"):
+                raise ValueError("Attached image must be a data: URL.")
+        return value
 
 
 class ParseMobalyticsRequest(BaseModel):
@@ -402,6 +419,7 @@ async def chat_endpoint(req: ChatRequest):
             session_id=req.session_id,
             attached_elements=req.attached_elements,
             loaded_build=req.loaded_build,
+            images=req.images,
         ):
             yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
 

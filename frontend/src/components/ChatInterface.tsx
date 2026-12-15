@@ -59,11 +59,14 @@ interface UIMessage {
   role: "user" | "assistant";
   content: string;
   attachedElements?: AttachedBuildElement[];
+  images?: string[];
   statuses?: string[];
   sources?: SourceCitation[];
   isStreaming?: boolean;
   error?: string;
 }
+
+const MAX_ATTACHED_IMAGES = 4;
 
 type WorkspaceTab = "equipment" | "skills" | "tree";
 
@@ -289,6 +292,7 @@ export default function ChatInterface() {
   const [itemModalOpen, setItemModalOpen] = useState(false);
   const [memoryModalOpen, setMemoryModalOpen] = useState(false);
   const [attachedElements, setAttachedElements] = useState<AttachedBuildElement[]>([]);
+  const [attachedImages, setAttachedImages] = useState<string[]>([]);
   const [isDragOver, setIsDragOver] = useState(false);
 
   const abortRef = useRef<AbortController | null>(null);
@@ -617,7 +621,13 @@ export default function ChatInterface() {
 
   const sendMessage = async (textOverride?: string) => {
     const rawContent = (textOverride ?? input).trim();
-    if ((!rawContent && attachedElements.length === 0) || isStreaming) return;
+    if (
+      (!rawContent && attachedElements.length === 0 && attachedImages.length === 0) ||
+      isStreaming
+    )
+      return;
+
+    const currentImages = [...attachedImages];
 
     const currentAttached = [...attachedElements];
     const pastedAttached = currentAttached.filter((e) => e.data?.source === "pasted_item");
@@ -631,8 +641,10 @@ export default function ChatInterface() {
           pastedAttached.length >= 2
             ? "Compare these Path of Exile 2 items and tell me which one is better for my build."
             : "Analyze this Path of Exile 2 item, save it to build memory, and compare it against my build.";
-      } else {
+      } else if (buildAttached.length > 0) {
         content = `Why is ${attachedNames} used in this build, how does it synergize with the rest of the setup, and what are good budget or endgame alternatives?`;
+      } else if (currentImages.length > 0) {
+        content = "Take a look at the attached screenshot(s) and help with what you see.";
       }
     }
 
@@ -665,6 +677,7 @@ export default function ChatInterface() {
       role: "user",
       content: displayContent,
       attachedElements: currentAttached.length > 0 ? currentAttached : undefined,
+      images: currentImages.length > 0 ? currentImages : undefined,
     };
     const assistantId = crypto.randomUUID();
     const assistantPlaceholder: UIMessage = {
@@ -680,6 +693,7 @@ export default function ChatInterface() {
     setMessages([...nextHistory, assistantPlaceholder]);
     setInput("");
     setAttachedElements([]);
+    setAttachedImages([]);
     setIsStreaming(true);
 
     const activeVariant =
@@ -748,7 +762,8 @@ export default function ChatInterface() {
         controller.signal,
         sid,
         currentAttached,
-        loadedBuildContext
+        loadedBuildContext,
+        currentImages
       );
     } catch (err) {
       if ((err as Error)?.name !== "AbortError") {
@@ -847,6 +862,28 @@ export default function ChatInterface() {
   };
 
   const handleTextareaPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const items = e.clipboardData?.items;
+    const imageFiles = items
+      ? Array.from(items)
+          .filter((it) => it.kind === "file" && it.type.startsWith("image/"))
+          .map((it) => it.getAsFile())
+          .filter((f): f is File => Boolean(f))
+      : [];
+
+    if (imageFiles.length > 0) {
+      e.preventDefault();
+      const room = Math.max(0, MAX_ATTACHED_IMAGES - attachedImages.length);
+      imageFiles.slice(0, room).forEach((file) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const dataUrl = String(reader.result || "");
+          if (dataUrl) setAttachedImages((prev) => [...prev, dataUrl]);
+        };
+        reader.readAsDataURL(file);
+      });
+      return;
+    }
+
     const pasted = e.clipboardData?.getData("text/plain") || "";
     if (isPoeItemText(pasted)) {
       e.preventDefault();
@@ -1460,6 +1497,18 @@ export default function ChatInterface() {
                 >
                   {msg.role === "user" ? (
                     <div className="max-w-[90%] space-y-2 rounded-lg border border-[#4a1f22] bg-[#160c0d] px-3.5 py-2.5 text-sm leading-relaxed text-[#efe5dc]">
+                      {msg.images && msg.images.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {msg.images.map((dataUrl, idx) => (
+                            <img
+                              key={idx}
+                              src={dataUrl}
+                              alt={`Screenshot ${idx + 1}`}
+                              className="h-20 w-20 rounded-md border border-[#3a1c1e] object-cover"
+                            />
+                          ))}
+                        </div>
+                      )}
                       {msg.attachedElements && msg.attachedElements.some((el) => el.data?.source === "pasted_item") && (
                         <div className="flex flex-wrap gap-1.5">
                           {msg.attachedElements
@@ -1704,6 +1753,30 @@ export default function ChatInterface() {
                 </div>
               )}
 
+              {attachedImages.length > 0 && (
+                <div className="mb-2.5 flex flex-wrap gap-2">
+                  {attachedImages.map((dataUrl, idx) => (
+                    <div key={idx} className="group relative">
+                      <img
+                        src={dataUrl}
+                        alt={`Attached screenshot ${idx + 1}`}
+                        className="h-14 w-14 rounded-md border border-[#4a2023] object-cover"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setAttachedImages((prev) => prev.filter((_, i) => i !== idx))
+                        }
+                        aria-label="Remove image"
+                        className="absolute -right-1.5 -top-1.5 rounded-full border border-[#4a2023] bg-[#1b0e10] p-0.5 text-[#9c8985] transition hover:bg-black/60 hover:text-white"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
               <div className="flex items-end gap-2">
                 <button
                   type="button"
@@ -1744,7 +1817,11 @@ export default function ChatInterface() {
                   <button
                     type="button"
                     onClick={() => sendMessage()}
-                    disabled={!input.trim() && attachedElements.length === 0}
+                    disabled={
+                      !input.trim() &&
+                      attachedElements.length === 0 &&
+                      attachedImages.length === 0
+                    }
                     className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded bg-gradient-to-r from-[#8f2626] to-[#b53535] text-white shadow-[0_0_12px_rgba(181,53,53,0.3)] transition hover:brightness-110 disabled:opacity-40"
                     title="Send message"
                   >
