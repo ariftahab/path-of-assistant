@@ -47,6 +47,7 @@ POB_SLOT_MAP: dict[str, str] = {
 
 
 ALLOWED_POB_HOSTS = {"pobb.in", "pastebin.com"}
+MAX_POB_LINK_RESPONSE_BYTES = 2_000_000
 
 
 async def _resolve_raw_code(code_or_url: str) -> tuple[str, str]:
@@ -54,20 +55,24 @@ async def _resolve_raw_code(code_or_url: str) -> tuple[str, str]:
     raw = code_or_url.strip()
     if raw.startswith(("http://", "https://")):
         parsed = urlparse(raw)
-        host = (parsed.hostname or "").lower().replace("www.", "")
+        hostname = (parsed.hostname or "").lower()
+        host = hostname[4:] if hostname.startswith("www.") else hostname
         if parsed.scheme != "https" or host not in ALLOWED_POB_HOSTS:
             raise ValueError(
                 "Sadece pobb.in veya pastebin.com linkleri desteklenir."
             )
 
-        fetch_url = raw
+        # Always rebuild the fetch URL from a fixed scheme+host; never reuse
+        # the user-supplied URL, even for an already-allowlisted host.
         if host == "pobb.in":
             path_id = parsed.path.strip("/").split("/")[0]
             if not path_id:
                 raise ValueError("Geçersiz pobb.in linki.")
             fetch_url = f"https://pobb.in/{path_id}/raw"
-        elif "/raw/" not in parsed.path:
+        else:
             path_id = parsed.path.strip("/").split("/")[-1]
+            if not path_id:
+                raise ValueError("Geçersiz pastebin.com linki.")
             fetch_url = f"https://pastebin.com/raw/{path_id}"
 
         async with httpx.AsyncClient(
@@ -76,15 +81,26 @@ async def _resolve_raw_code(code_or_url: str) -> tuple[str, str]:
             headers={"User-Agent": "PoE2BuildAssistant/1.0"},
         ) as client:
             try:
-                resp = await client.get(fetch_url)
+                async with client.stream("GET", fetch_url) as resp:
+                    if resp.status_code in (301, 302, 303, 307, 308):
+                        raise ValueError("PoB2 linki yönlendirme döndürdü, reddedildi.")
+                    resp.raise_for_status()
+
+                    content_length = resp.headers.get("content-length")
+                    if content_length and int(content_length) > MAX_POB_LINK_RESPONSE_BYTES:
+                        raise ValueError("PoB2 linki beklenenden çok büyük bir yanıt döndürdü.")
+
+                    chunks: list[bytes] = []
+                    total = 0
+                    async for chunk in resp.aiter_bytes():
+                        total += len(chunk)
+                        if total > MAX_POB_LINK_RESPONSE_BYTES:
+                            raise ValueError("PoB2 linki beklenenden çok büyük bir yanıt döndürdü.")
+                        chunks.append(chunk)
             except httpx.HTTPError as exc:
                 raise ValueError("PoB2 linki alınamadı.") from exc
-            if resp.status_code in (301, 302, 303, 307, 308):
-                raise ValueError("PoB2 linki yönlendirme döndürdü, reddedildi.")
-            resp.raise_for_status()
-            text = resp.text
-            if len(text) > 2_000_000:
-                raise ValueError("PoB2 linki beklenenden çok büyük bir yanıt döndürdü.")
+
+            text = b"".join(chunks).decode("utf-8", errors="replace")
             return text.strip(), raw
 
     return raw, ""
