@@ -27,6 +27,7 @@ from app.pob_parser import (
 from app.sessions import session_store
 
 logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
 settings = get_settings()
 
 
@@ -307,8 +308,9 @@ async def import_pob_endpoint(req: ImportPoBRequest):
         build = await import_pob2_build(req.code_or_url)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"PoB2 kodu / linki okunamadı: {exc}")
+    except Exception:
+        logger.exception("PoB2 import failed")
+        raise HTTPException(status_code=502, detail="PoB2 kodu / linki okunamadı.")
 
     v0 = build["variants"][0] if build.get("variants") else {}
     passives = v0.get("passives") or {}

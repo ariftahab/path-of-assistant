@@ -46,32 +46,51 @@ POB_SLOT_MAP: dict[str, str] = {
 }
 
 
+ALLOWED_POB_HOSTS = {"pobb.in", "pastebin.com"}
+
+
 async def _resolve_raw_code(code_or_url: str) -> tuple[str, str]:
     """Resolve a pobb.in / pastebin URL or raw PoB2 base64 code into (raw_code, source_url)."""
     raw = code_or_url.strip()
     if raw.startswith(("http://", "https://")):
         parsed = urlparse(raw)
         host = (parsed.hostname or "").lower().replace("www.", "")
+        if parsed.scheme != "https" or host not in ALLOWED_POB_HOSTS:
+            raise ValueError(
+                "Sadece pobb.in veya pastebin.com linkleri desteklenir."
+            )
+
         fetch_url = raw
         if host == "pobb.in":
             path_id = parsed.path.strip("/").split("/")[0]
             if not path_id:
                 raise ValueError("Geçersiz pobb.in linki.")
             fetch_url = f"https://pobb.in/{path_id}/raw"
-        elif host == "pastebin.com" and "/raw/" not in parsed.path:
+        elif "/raw/" not in parsed.path:
             path_id = parsed.path.strip("/").split("/")[-1]
             fetch_url = f"https://pastebin.com/raw/{path_id}"
 
         async with httpx.AsyncClient(
             timeout=20.0,
-            follow_redirects=True,
+            follow_redirects=False,
             headers={"User-Agent": "PoE2BuildAssistant/1.0"},
         ) as client:
-            resp = await client.get(fetch_url)
+            try:
+                resp = await client.get(fetch_url)
+            except httpx.HTTPError as exc:
+                raise ValueError("PoB2 linki alınamadı.") from exc
+            if resp.status_code in (301, 302, 303, 307, 308):
+                raise ValueError("PoB2 linki yönlendirme döndürdü, reddedildi.")
             resp.raise_for_status()
-            return resp.text.strip(), raw
+            text = resp.text
+            if len(text) > 2_000_000:
+                raise ValueError("PoB2 linki beklenenden çok büyük bir yanıt döndürdü.")
+            return text.strip(), raw
 
     return raw, ""
+
+
+MAX_DECOMPRESSED_XML_BYTES = 20 * 1024 * 1024  # 20MB is far beyond any real PoB2 build
 
 
 def decode_pob_xml(raw_code: str) -> str:
@@ -88,8 +107,13 @@ def decode_pob_xml(raw_code: str) -> str:
 
     try:
         compressed = base64.b64decode(b64)
-        xml_bytes = zlib.decompress(compressed)
+        decompressor = zlib.decompressobj()
+        xml_bytes = decompressor.decompress(compressed, MAX_DECOMPRESSED_XML_BYTES)
+        if decompressor.unconsumed_tail:
+            raise ValueError("PoB2 kodu beklenenden çok büyük, reddedildi.")
         return xml_bytes.decode("utf-8", errors="replace")
+    except ValueError:
+        raise
     except Exception as exc:
         raise ValueError(f"Geçersiz Path of Building 2 kodu: {exc}") from exc
 
