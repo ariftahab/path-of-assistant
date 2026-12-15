@@ -1836,10 +1836,9 @@ _IMAGE_EXT_BY_MIME = {
 
 
 def _save_attached_images(images: list[str]) -> list[str]:
-    """Decode base64 data: URLs to temp files and return their absolute paths."""
+    """Decode base64 data: URLs into a fresh, private temp dir and return their absolute paths."""
     saved: list[str] = []
-    upload_dir = Path(tempfile.gettempdir()) / "poe2-assistant-uploads"
-    upload_dir.mkdir(parents=True, exist_ok=True)
+    upload_dir = Path(tempfile.mkdtemp(prefix="poe2-assistant-upload-"))
     for data_url in images:
         try:
             header, b64_data = data_url.split(",", 1)
@@ -1855,9 +1854,17 @@ def _save_attached_images(images: list[str]) -> list[str]:
 
 
 def _cleanup_temp_images(paths: list[str]) -> None:
+    dirs: set[Path] = set()
     for p in paths:
+        path = Path(p)
+        dirs.add(path.parent)
         try:
-            Path(p).unlink(missing_ok=True)
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass
+    for d in dirs:
+        try:
+            d.rmdir()
         except OSError:
             pass
 
