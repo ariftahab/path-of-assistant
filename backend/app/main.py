@@ -53,11 +53,11 @@ app.add_middleware(
 
 class ChatMessage(BaseModel):
     role: Literal["user", "assistant"]
-    content: str = Field(..., min_length=1, max_length=25000)
+    content: str = Field(..., min_length=0, max_length=25000)
 
 
 class ChatRequest(BaseModel):
-    messages: list[ChatMessage] = Field(..., min_length=1, max_length=50)
+    messages: list[ChatMessage] = Field(..., min_length=1, max_length=2000)
     mode: Literal["auto", "fast", "deep"] = "auto"
     sources_mode: Literal["full", "wiki_only"] = "wiki_only"
     session_id: str | None = None
