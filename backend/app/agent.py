@@ -22,6 +22,12 @@ logger = logging.getLogger(__name__)
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 
+# asyncio.StreamReader defaults to a 64KB line-buffer limit; a single
+# stream-json event line (e.g. a big tool result or long assistant turn)
+# can exceed that and raise "Separator is not found, and chunk exceed the
+# limit" (asyncio.LimitOverrunError), killing the whole CLI turn.
+CLI_STREAM_READ_LIMIT = 16 * 1024 * 1024
+
 
 def _resolve_python_exe() -> str:
     win_py = BACKEND_DIR / ".venv" / "Scripts" / "python.exe"
@@ -584,6 +590,7 @@ async def _run_agy_turn(
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            limit=CLI_STREAM_READ_LIMIT,
             cwd=str(BACKEND_DIR),
             env={**os.environ, "PYTHONIOENCODING": "utf-8"},
         )
@@ -717,6 +724,7 @@ async def _run_gemini_turn(
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            limit=CLI_STREAM_READ_LIMIT,
             cwd=str(BACKEND_DIR),
             env={**os.environ, "PYTHONIOENCODING": "utf-8"},
         )
@@ -858,6 +866,7 @@ async def _run_codex_turn(
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            limit=CLI_STREAM_READ_LIMIT,
             cwd=str(BACKEND_DIR),
             env={**os.environ, "PYTHONIOENCODING": "utf-8"},
         )
@@ -1009,6 +1018,7 @@ async def _run_claude_turn(
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            limit=CLI_STREAM_READ_LIMIT,
             cwd=str(BACKEND_DIR),
             env={**os.environ, "PYTHONIOENCODING": "utf-8"},
         )
@@ -1160,6 +1170,7 @@ async def _run_opencode_turn(
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            limit=CLI_STREAM_READ_LIMIT,
             cwd=str(BACKEND_DIR),
             env=env,
         )
@@ -1323,6 +1334,7 @@ async def _run_cursor_turn(
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            limit=CLI_STREAM_READ_LIMIT,
             cwd=str(BACKEND_DIR),
             env={**os.environ, "PYTHONIOENCODING": "utf-8"},
         )
@@ -1455,6 +1467,7 @@ async def _run_copilot_turn(
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            limit=CLI_STREAM_READ_LIMIT,
             cwd=str(BACKEND_DIR),
             env={**os.environ, "PYTHONIOENCODING": "utf-8"},
         )
@@ -1542,6 +1555,7 @@ async def _run_amp_turn(
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            limit=CLI_STREAM_READ_LIMIT,
             cwd=str(BACKEND_DIR),
             env={**os.environ, "PYTHONIOENCODING": "utf-8"},
         )
@@ -1686,6 +1700,7 @@ async def _run_goose_turn(
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            limit=CLI_STREAM_READ_LIMIT,
             cwd=str(BACKEND_DIR),
             env=env,
         )
