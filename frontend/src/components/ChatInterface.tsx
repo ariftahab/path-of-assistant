@@ -293,6 +293,7 @@ export default function ChatInterface() {
 
   const abortRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const messagesContainerRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   // Group sessions by Build Environment (Claude Code style)
@@ -362,7 +363,13 @@ export default function ChatInterface() {
   }, []);
 
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    const container = messagesContainerRef.current;
+    if (!container) return;
+    const distanceFromBottom =
+      container.scrollHeight - container.scrollTop - container.clientHeight;
+    if (distanceFromBottom < 120) {
+      bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    }
   }, [messages]);
 
   useEffect(() => {
@@ -1396,7 +1403,7 @@ export default function ChatInterface() {
         </div>
 
         {/* Message List */}
-        <div className="flex-1 overflow-y-auto px-4 py-4">
+        <div ref={messagesContainerRef} className="flex-1 overflow-y-auto px-4 py-4">
           <div className={`${buildStageOpen ? "" : "mx-auto max-w-3xl"} space-y-5`}>
             {messages.length === 0 ? (
               <div className="flex flex-col items-center justify-center px-4 py-16 text-center">
