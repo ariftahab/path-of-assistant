@@ -300,7 +300,10 @@ export default function ChatInterface() {
   const abortRef = useRef<AbortController | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const messagesContainerRef = useRef<HTMLDivElement | null>(null);
-  const pendingScrollRestoreRef = useRef<number | null>(null);
+  const pendingScrollRestoreRef = useRef<{
+    scrollHeight: number;
+    scrollTop: number;
+  } | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   // Group sessions by Build Environment (Claude Code style)
@@ -388,16 +391,19 @@ export default function ChatInterface() {
     const container = messagesContainerRef.current;
     if (!container) return;
     if (container.scrollTop < 80 && visibleCount < messages.length) {
-      pendingScrollRestoreRef.current = container.scrollHeight;
+      pendingScrollRestoreRef.current = {
+        scrollHeight: container.scrollHeight,
+        scrollTop: container.scrollTop,
+      };
       setVisibleCount((v) => Math.min(v + MESSAGE_WINDOW_SIZE, messages.length));
     }
   };
 
   useLayoutEffect(() => {
     const container = messagesContainerRef.current;
-    const prevHeight = pendingScrollRestoreRef.current;
-    if (container && prevHeight != null) {
-      container.scrollTop = container.scrollHeight - prevHeight;
+    const prev = pendingScrollRestoreRef.current;
+    if (container && prev != null) {
+      container.scrollTop = prev.scrollTop + (container.scrollHeight - prev.scrollHeight);
       pendingScrollRestoreRef.current = null;
     }
   }, [visibleCount]);
@@ -465,6 +471,7 @@ export default function ChatInterface() {
       setActiveVariantIdx(0);
       setAttachedElements([]);
       setMessages([]);
+      setVisibleCount(MESSAGE_WINDOW_SIZE);
       setInput("");
     } catch {
       setActiveSessionId(null);
