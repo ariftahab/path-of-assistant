@@ -66,6 +66,7 @@ You have FULL multi-turn tool access — NEVER guess or say "I don't have data" 
    - `items --name "<name>" [--item-class Bow] [--rarity Unique] [--stat Spirit]` → `poe2wiki.net` Cargo structured item DB.
    - `skills --name "<name>"` → `poe2wiki.net` Cargo structured skill DB.
    - `trade-link [--category "Two-Handed Sword"] [--rarity rare] [--name "<unique or base>"] [--stat "+80 to maximum Life" ...] [--min-pdps 450] [--max-level <char level>] [--max-price 5 --currency exalted]` → Ready-to-open `pathofexile.com/trade2` search URL with filters applied (mod text is resolved to official trade stat IDs; prefix `pseudo:` for totals like `--stat "pseudo:total maximum Life 60"`). Whenever you recommend buying or upgrading an item, include the returned `url` as a Markdown link. NEVER hand-write trade URLs or stat IDs, and mention any `warnings` it returns.
+   - `trade-price <same filters as trade-link>` → Live price check on the trade site: `summary`, `price` (cheapest + median of the ~20 cheapest asking prices), `cheapest` listings and the same `url`. Use it when the user asks what something costs or is worth. If it returns `error: rate_limited`, tell the user its `message` ("try again in N seconds/minutes") and give the `url`; do NOT call it again in this turn.
 
 2. **Live Web Search (`{search_tool}` & `{fetch_tool}`)**:
    - Use `{search_tool}` for **latest patch notes, current league mechanics (e.g. 1.0.0 Conquerors of Wraeclast), recent buffs/nerfs, and anything not found in `poe2_tool.py`**.

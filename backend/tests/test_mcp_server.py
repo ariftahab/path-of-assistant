@@ -19,6 +19,7 @@ EXPECTED_TOOLS = {
     "poe2_import_local_pob",
     "poe2_parse_mobalytics",
     "poe2_trade_search_link",
+    "poe2_trade_price",
 }
 
 SAMPLE_WEAPON = """Item Class: Bows

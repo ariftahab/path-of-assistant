@@ -51,6 +51,12 @@ Run from the `backend/` directory using the project's virtual environment Python
   python scripts/poe2_tool.py trade-link --category ring --stat "+40% to Fire Resistance" --stat "pseudo:total maximum Life 60" --max-price 5 --currency exalted
   ```
   Returns `url`, `resolved_stats` and `warnings` (fuzzy matches / unknown names). It only builds the link; it does not fetch listings or prices.
+- **Live price check** (same filters; 1 search + up to 2 fetch requests, cached 5 min):
+  ```bash
+  python scripts/poe2_tool.py trade-price --name "Greentusk"
+  python scripts/poe2_tool.py trade-price --category ring --rarity rare --stat "pseudo:total maximum Life 60" --stat "pseudo:total to Fire Resistance 30"
+  ```
+  Returns `summary`, `price` (cheapest + median of the ~20 cheapest asking prices), `cheapest` listings, `total` and `url`. Near GGG's rate limit it sends nothing and returns `error: rate_limited` with a "try again in N seconds/minutes" `message`: relay it, do not retry.
 
 ## 2. Updating the Passive Tree for Newer PoE 2 Patches
 

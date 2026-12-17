@@ -41,6 +41,7 @@ from app.pob_parser import (
     import_pob2_build,
 )
 from app.tools.trade import build_trade_search_link
+from app.tools.trade_price import price_check
 from app.tools.wiki import (
     get_poe2_wiki_page,
     query_poe2_items,
@@ -79,7 +80,8 @@ mcp = _MCPServer(
         "`poe2_list_local_pob_builds` + `poe2_import_local_pob` (local desktop PoB2 XMLs, local stdio only), "
         "and `poe2_parse_mobalytics` (mobalytics.gg PoE 2 build guides). "
         "(4) Trade: `poe2_trade_search_link` builds a pathofexile.com/trade2 search URL with filters applied "
-        "(resolves mod text to official trade stat IDs)."
+        "(resolves mod text to official trade stat IDs); `poe2_trade_price` runs that search live and returns "
+        "cheapest + typical asking price (refuses with 'try again in N' instead of nearing GGG's rate limit)."
     ),
 )
 
@@ -561,7 +563,7 @@ class TradeStat(BaseModel):
         "Never hand-write trade URLs or guess stat IDs: this tool resolves mod text to official trade stat IDs.\n"
         "Behavior: Read-only; downloads and caches the public trade data endpoints (leagues/stats/items/filters) and returns "
         "`url`, `league`, `query`, `resolved_stats` (requested text -> matched stat + ID) and `warnings` (fuzzy matches, unknown names). "
-        "It never runs the search itself, so it cannot report prices or listings. Results on the site are sorted cheapest first."
+        "It never runs the search itself; for prices use `poe2_trade_price`. Results on the site are sorted cheapest first."
     ),
     annotations=_NETWORK_READONLY,
 )
@@ -636,6 +638,95 @@ async def poe2_trade_search_link(
     if stats:
         spec["stats"] = [s.model_dump(exclude_none=True) for s in stats]
     return await build_trade_search_link(spec)
+
+
+@mcp.tool(
+    title="PoE 2 Trade Price Check",
+    description=(
+        "Live price check on the official PoE 2 trade site: runs the same search `poe2_trade_search_link` builds "
+        "and reads the cheapest listings.\n"
+        "Use when: the user asks what an item costs or is worth ('how much is Greentusk', 'price of a ring with 60 life "
+        "and 30 fire res'). Takes the same filters as `poe2_trade_search_link`.\n"
+        "Behavior: Read-only; 1 search + up to 2 fetch requests to pathofexile.com, results cached 5 minutes. "
+        "Returns `summary`, `price` {currency, min, median, max, listings} (median of the ~20 cheapest asking prices, "
+        "cheapest 10% dropped), `other_currencies`, `cheapest` (up to 5 listings), `total`, `url` and `warnings`. "
+        "It never waits on GGG's rate limit: when a check would come close to it, it sends nothing and returns "
+        "`error: rate_limited` with `retry_after_seconds` and a 'try again in N seconds/minutes' `message`; relay that "
+        "message and the `url` instead of retrying. Prices are asking prices, not completed sales."
+    ),
+    annotations=_NETWORK_READONLY,
+)
+async def poe2_trade_price(
+    category: Annotated[
+        str | None,
+        Field(description="Item category, e.g. 'Two-Handed Sword', 'One-Handed Sword', 'ring', 'amulet', 'boots', 'Body Armour', 'charm', 'jewel', or a trade id like 'weapon.twosword'."),
+    ] = None,
+    rarity: Annotated[
+        Literal["normal", "magic", "rare", "unique", "nonunique"] | None,
+        Field(description="Item rarity filter. Set automatically to 'unique' when `item_name` is a unique."),
+    ] = None,
+    item_name: Annotated[
+        str | None,
+        Field(description="Unique item name (e.g. 'Greentusk', 'Hiltless') or exact base type (e.g. 'Arced Blade')."),
+    ] = None,
+    base_type: Annotated[
+        str | None,
+        Field(description="Base type, also used to pick the base of a unique that exists on several bases (e.g. 'Runeforged Arced Blade')."),
+    ] = None,
+    stats: Annotated[
+        list[TradeStat] | None,
+        Field(description="Modifier filters (all must match)."),
+    ] = None,
+    min_pdps: Annotated[float | None, Field(description="Minimum physical DPS (weapons).")] = None,
+    min_edps: Annotated[float | None, Field(description="Minimum elemental DPS (weapons).")] = None,
+    min_dps: Annotated[float | None, Field(description="Minimum total DPS (weapons).")] = None,
+    min_aps: Annotated[float | None, Field(description="Minimum attacks per second.")] = None,
+    min_armour: Annotated[float | None, Field(description="Minimum armour.")] = None,
+    min_evasion: Annotated[float | None, Field(description="Minimum evasion.")] = None,
+    min_energy_shield: Annotated[float | None, Field(description="Minimum energy shield.")] = None,
+    min_spirit: Annotated[float | None, Field(description="Minimum spirit.")] = None,
+    max_level: Annotated[int | None, Field(description="Maximum required character level (use the player's level to only show equippable items).")] = None,
+    min_item_level: Annotated[int | None, Field(description="Minimum item level.")] = None,
+    corrupted: Annotated[bool | None, Field(description="True = only corrupted, False = exclude corrupted, omit = any.")] = None,
+    max_price: Annotated[float | None, Field(description="Maximum buyout price, in `price_currency`.")] = None,
+    price_currency: Annotated[
+        str | None,
+        Field(description="Currency for `max_price`: exalted (default), divine, chaos, regal, alch, vaal, annul, mirror, exalted_divine."),
+    ] = None,
+    status: Annotated[
+        Literal["available", "securable", "onlineleague", "online", "any"] | None,
+        Field(description="'available' (default) = instant buyout + in person; 'securable' = instant buyout only."),
+    ] = None,
+    league: Annotated[
+        str | None,
+        Field(description="Trade league id, e.g. 'Conquerors of Wraeclast' or 'Standard'. Default: the current softcore league."),
+    ] = None,
+) -> dict[str, Any]:
+    spec: dict[str, Any] = {
+        "category": category,
+        "rarity": rarity,
+        "item_name": item_name,
+        "base_type": base_type,
+        "min_pdps": min_pdps,
+        "min_edps": min_edps,
+        "min_dps": min_dps,
+        "min_aps": min_aps,
+        "min_armour": min_armour,
+        "min_evasion": min_evasion,
+        "min_energy_shield": min_energy_shield,
+        "min_spirit": min_spirit,
+        "max_level": max_level,
+        "min_item_level": min_item_level,
+        "corrupted": corrupted,
+        "max_price": max_price,
+        "price_currency": price_currency,
+        "status": status,
+        "league": league,
+    }
+    spec = {k: v for k, v in spec.items() if v is not None}
+    if stats:
+        spec["stats"] = [s.model_dump(exclude_none=True) for s in stats]
+    return await price_check(spec)
 
 
 def main() -> None:

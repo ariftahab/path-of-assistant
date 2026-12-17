@@ -27,6 +27,7 @@ MCP mode exposes all deterministic PoE 2 calculation, passive tree, wiki, and bu
 | `poe2_import_local_pob` | Read and parse your latest (or selected) local PoB2 `.xml` build file. |
 | `poe2_parse_mobalytics` | Parse a `mobalytics.gg/poe-2/builds/...` guide directly over HTTP (zero API keys). |
 | `poe2_trade_search_link` | Build a ready-to-open `pathofexile.com/trade2` search URL with filters applied (category, unique/base, pDPS/defences, level cap, price cap, mod filters resolved to official trade stat IDs). |
+| `poe2_trade_price` | Live price check for the same filters: cheapest + typical (median) asking price of the ~20 cheapest listings. Near GGG's trade rate limit it sends nothing and returns "try again in N seconds/minutes". |
 
 ### ❌ Disabled / Unavailable in MCP Mode
 Because standard MCP is text/JSON tool-based, the browser-based visual workspace features from the full app are **not** available in MCP-only mode:
@@ -63,7 +64,7 @@ python3 -m venv .venv
 ./.venv/bin/python -m pip install -r requirements.txt
 ```
 
-All 13 tools work out of the box with **zero API keys and no `.env` file**.
+All 14 tools work out of the box with **zero API keys and no `.env` file**.
 
 ---
 
