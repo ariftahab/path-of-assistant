@@ -36,3 +36,4 @@ Thumbs.db
 # licensed SFX and HyperFrames caches. Finished videos ship as release assets, not in git.
 promo/
 backend/data/item_translations.json
+backend/data/trade_price_state.*

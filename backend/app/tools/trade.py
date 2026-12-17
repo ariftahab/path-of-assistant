@@ -10,8 +10,9 @@ memory produces broken searches. This module resolves human-readable mod text
 against the official public trade data endpoints
 (``/api/trade2/data/{leagues,stats,items,filters}``), which are cached in memory.
 
-It only builds URLs: it never calls the trade *search* API, never logs in and
-never sends anything to the game, so it stays within GGG's rate limits and ToS.
+This module only builds URLs: it never calls the trade *search* API, never logs
+in and never sends anything to the game. Live searches (price checks) live in
+``trade_price.py``, behind a rate-limit guard shared by every process.
 The query is embedded in the URL (``?q=<json>``), which the trade site reads on
 page load.
 """

@@ -8,17 +8,25 @@ never queues or waits. Before every price check it works out, from the limits
 the API itself reports in ``X-Rate-Limit-*`` headers, whether the whole check
 fits with one request of headroom on every rule. If it does not, it sends
 nothing and answers "try again in N seconds/minutes".
+
+The web app's agent runs every check in a new ``poe2_tool.py`` process, so the
+guard's counters and the result cache live in ``data/trade_price_state.json``
+(wall-clock times), guarded by a lock file: each process sees what the previous
+ones sent, and two processes never check at the same moment.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import math
+import os
 import statistics
 import time
 from collections import deque
-from typing import Any, Callable
+from pathlib import Path
+from typing import Any, AsyncIterator, Callable
 from urllib.parse import quote
 
 import httpx
@@ -32,6 +40,9 @@ LISTINGS_TO_READ = 20  # -> two fetch requests
 CHEAPEST_SHOWN = 5
 CACHE_TTL_SECONDS = 5 * 60
 HEADROOM = 1  # never use the last request of any rule
+STATE_PATH = Path(__file__).resolve().parents[2] / "data" / "trade_price_state.json"
+LOCK_TIMEOUT_SECONDS = 20.0
+STALE_LOCK_SECONDS = 60.0  # a crashed process's lock file is ignored after this
 
 # Limits the API reported on 2026-12-18 ("max:period:penalty", seconds). Used until the
 # first response tells us the live values, so the very first check is guarded too.
@@ -62,13 +73,62 @@ def format_wait(seconds: float) -> str:
 class RateGuard:
     """Tracks trade API rate limits per policy and refuses requests that would get close to them."""
 
-    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+    def __init__(self, clock: Callable[[], float] = time.time, state_path: Path | None = None) -> None:
+        # Wall-clock time: timestamps saved by one process must mean the same to the next one
         self.clock = clock
+        self.state_path = state_path
         self.rules: dict[str, list[tuple[int, int, int]]] = {p: _parse_triples(r) for p, r in DEFAULT_RULES.items()}
         self.sent: dict[str, deque[float]] = {p: deque() for p in DEFAULT_RULES}
         # (time of response, [(hits, period, restricted_seconds)]) as last reported by the server
         self.server_state: dict[str, tuple[float, list[tuple[int, int, int]]]] = {}
         self.blocked_until: dict[str, float] = {}
+        # query key -> (time, result); shared through the state file like the counters
+        self.cache: dict[str, tuple[float, dict[str, Any]]] = {}
+
+    # -- persistence (only with a state_path) -------------------------------------------
+    def load(self) -> None:
+        """Merge what other processes saved: their sent requests, the server's counters, blocks, cache."""
+        if not self.state_path:
+            return
+        try:
+            raw = json.loads(self.state_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        for policy, rules in (raw.get("rules") or {}).items():
+            parsed = [tuple(int(x) for x in r) for r in rules if len(r) == 3]
+            if parsed:
+                self.rules[policy] = parsed
+        for policy, times in (raw.get("sent") or {}).items():
+            merged = sorted(set(self.sent.get(policy, deque())) | {float(t) for t in times})
+            self.sent[policy] = deque(merged)
+        for policy, (at, state) in (raw.get("server_state") or {}).items():
+            if float(at) >= self.server_state.get(policy, (0.0, []))[0]:
+                self.server_state[policy] = (float(at), [tuple(int(x) for x in r) for r in state])
+        for policy, until in (raw.get("blocked_until") or {}).items():
+            self.blocked_until[policy] = max(self.blocked_until.get(policy, 0.0), float(until))
+        for key, (at, result) in (raw.get("cache") or {}).items():
+            if float(at) > self.cache.get(key, (0.0, {}))[0]:
+                self.cache[key] = (float(at), result)
+
+    def save(self) -> None:
+        if not self.state_path:
+            return
+        now = self.clock()
+        longest = {p: max((per for _, per, _ in r), default=0) for p, r in self.rules.items()}
+        data = {
+            "rules": {p: [list(r) for r in rules] for p, rules in self.rules.items()},
+            "sent": {p: [t for t in q if now - t < longest.get(p, 0)] for p, q in self.sent.items()},
+            "server_state": {p: [at, [list(r) for r in st]] for p, (at, st) in self.server_state.items()},
+            "blocked_until": {p: t for p, t in self.blocked_until.items() if t > now},
+            "cache": {k: [at, res] for k, (at, res) in self.cache.items() if now - at < CACHE_TTL_SECONDS},
+        }
+        try:
+            self.state_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.state_path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(data), encoding="utf-8")
+            os.replace(tmp, self.state_path)
+        except OSError:
+            pass
 
     def wait_needed(self, policy: str, count: int = 1) -> float:
         """Seconds until `count` more requests fit under every rule with headroom; 0 = send now."""
@@ -122,9 +182,43 @@ class RateGuard:
             self.blocked_until[policy] = max(self.blocked_until.get(policy, 0.0), now + retry)
 
 
-GUARD = RateGuard()
-_cache: dict[str, tuple[float, dict[str, Any]]] = {}
+GUARD = RateGuard(state_path=STATE_PATH)
 _lock = asyncio.Lock()
+
+
+class LockBusy(Exception):
+    pass
+
+
+@contextlib.asynccontextmanager
+async def _process_lock(guard: RateGuard) -> AsyncIterator[None]:
+    """Cross-process lock next to the state file (no-op for an in-memory guard)."""
+    if not guard.state_path:
+        yield
+        return
+    lock = guard.state_path.with_suffix(".lock")
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    deadline = time.monotonic() + LOCK_TIMEOUT_SECONDS
+    while True:
+        try:
+            fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            break
+        except FileExistsError:
+            try:
+                if time.time() - lock.stat().st_mtime > STALE_LOCK_SECONDS:
+                    lock.unlink(missing_ok=True)
+                    continue
+            except OSError:
+                continue
+            if time.monotonic() > deadline:
+                raise LockBusy() from None
+            await asyncio.sleep(0.05)
+    try:
+        yield
+    finally:
+        os.close(fd)
+        with contextlib.suppress(OSError):
+            lock.unlink()
 
 
 def summarize_listings(items: list[dict[str, Any]], total: int) -> dict[str, Any]:
@@ -210,61 +304,74 @@ async def price_check(
     base = {"url": link["url"], "league": link["league"], "warnings": link["warnings"]}
 
     key = json.dumps([link["league"], link["query"]], sort_keys=True)
-    hit = _cache.get(key)
-    if hit and time.monotonic() - hit[0] < CACHE_TTL_SECONDS:
+    try:
+        async with _lock, _process_lock(guard):
+            guard.load()
+            try:
+                return await _locked_price_check(link, base, key, client, guard)
+            finally:
+                guard.save()
+    except LockBusy:
+        return {**base, "error": "busy", "message": "Another price check is running. Try again in a few seconds."}
+
+
+async def _locked_price_check(
+    link: dict[str, Any], base: dict[str, Any], key: str, client: httpx.AsyncClient | None, guard: RateGuard
+) -> dict[str, Any]:
+    hit = guard.cache.get(key)
+    if hit and guard.clock() - hit[0] < CACHE_TTL_SECONDS:
         return {**hit[1], "cached": True}
 
-    async with _lock:
-        fetches = math.ceil(LISTINGS_TO_READ / FETCH_BATCH)
-        wait = max(guard.wait_needed("search", 1), guard.wait_needed("fetch", fetches))
-        if wait > 0:
-            return _limited(wait, link)
+    fetches = math.ceil(LISTINGS_TO_READ / FETCH_BATCH)
+    wait = max(guard.wait_needed("search", 1), guard.wait_needed("fetch", fetches))
+    if wait > 0:
+        return _limited(wait, link)
 
-        own_client = client is None
-        client = client or httpx.AsyncClient(headers=HEADERS, timeout=20.0)
-        try:
-            guard.record_sent("search")
-            resp = await client.post(SEARCH_URL.format(league=quote(link["league"])), json=link["query"])
-            guard.update("search", resp.headers, resp.status_code)
-            if resp.status_code == 429:
-                return _limited(guard.wait_needed("search"), link)
-            if resp.status_code != 200:
-                return {**base, "error": f"Trade search failed (HTTP {resp.status_code}): {resp.text[:200]}"}
-            found = resp.json()
-            ids = found.get("result") or []
-            total = int(found.get("total") or len(ids))
-            if not ids:
-                result = {**base, "summary": "No listings match these filters right now.", "total": 0,
-                          "price": None, "other_currencies": [], "cheapest": []}
-                _cache[key] = (time.monotonic(), result)
-                return {**result, "cached": False}
+    own_client = client is None
+    client = client or httpx.AsyncClient(headers=HEADERS, timeout=20.0)
+    try:
+        guard.record_sent("search")
+        resp = await client.post(SEARCH_URL.format(league=quote(link["league"])), json=link["query"])
+        guard.update("search", resp.headers, resp.status_code)
+        if resp.status_code == 429:
+            return _limited(guard.wait_needed("search"), link)
+        if resp.status_code != 200:
+            return {**base, "error": f"Trade search failed (HTTP {resp.status_code}): {resp.text[:200]}"}
+        found = resp.json()
+        ids = found.get("result") or []
+        total = int(found.get("total") or len(ids))
+        if not ids:
+            result = {**base, "summary": "No listings match these filters right now.", "total": 0,
+                      "price": None, "other_currencies": [], "cheapest": []}
+            guard.cache[key] = (guard.clock(), result)
+            return {**result, "cached": False}
 
-            items: list[dict[str, Any]] = []
-            for start in range(0, min(len(ids), LISTINGS_TO_READ), FETCH_BATCH):
-                wait = guard.wait_needed("fetch", 1)
-                if wait > 0:
-                    if items:
-                        break  # summarise what we already have rather than risk the limit
-                    return _limited(wait, link)
-                batch = ",".join(ids[start:start + FETCH_BATCH])
-                guard.record_sent("fetch")
-                fr = await client.get(FETCH_URL.format(ids=batch, query_id=found.get("id", "")))
-                guard.update("fetch", fr.headers, fr.status_code)
-                if fr.status_code == 429:
-                    if items:
-                        break
-                    return _limited(guard.wait_needed("fetch"), link)
-                if fr.status_code != 200:
-                    return {**base, "error": f"Trade fetch failed (HTTP {fr.status_code}): {fr.text[:200]}"}
-                items.extend(x for x in (fr.json().get("result") or []) if x)
-        finally:
-            if own_client:
-                await client.aclose()
+        items: list[dict[str, Any]] = []
+        for start in range(0, min(len(ids), LISTINGS_TO_READ), FETCH_BATCH):
+            wait = guard.wait_needed("fetch", 1)
+            if wait > 0:
+                if items:
+                    break  # summarise what we already have rather than risk the limit
+                return _limited(wait, link)
+            batch = ",".join(ids[start:start + FETCH_BATCH])
+            guard.record_sent("fetch")
+            fr = await client.get(FETCH_URL.format(ids=batch, query_id=found.get("id", "")))
+            guard.update("fetch", fr.headers, fr.status_code)
+            if fr.status_code == 429:
+                if items:
+                    break
+                return _limited(guard.wait_needed("fetch"), link)
+            if fr.status_code != 200:
+                return {**base, "error": f"Trade fetch failed (HTTP {fr.status_code}): {fr.text[:200]}"}
+            items.extend(x for x in (fr.json().get("result") or []) if x)
+    finally:
+        if own_client:
+            await client.aclose()
 
     result = {
         **base,
         **summarize_listings(items, total),
         "note": "Asking prices of live listings (instant buyout / in person), cheapest first; not completed sales.",
     }
-    _cache[key] = (time.monotonic(), result)
+    guard.cache[key] = (guard.clock(), result)
     return {**result, "cached": False}

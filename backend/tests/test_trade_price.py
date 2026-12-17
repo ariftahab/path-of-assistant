@@ -1,6 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
 
 import httpx
 
@@ -116,15 +122,16 @@ def _client(calls):
     return httpx.AsyncClient(transport=httpx.MockTransport(handler))
 
 
-def test_price_check_reads_two_batches_and_caches(monkeypatch):
-    monkeypatch.setattr(trade_price, "_cache", {})
+def test_price_check_reads_two_batches_and_caches(tmp_path):
     calls: list[httpx.Request] = []
     spec = {"category": "ring", "rarity": "rare", "stats": ["+60 to maximum Life"]}
+    state = tmp_path / "state.json"
 
     async def run():
         async with _client(calls) as client:
-            first = await price_check(spec, client=client, guard=RateGuard(), data=DATA)
-            second = await price_check(spec, client=client, guard=RateGuard(), data=DATA)
+            # two guards on the same state file = two poe2_tool.py processes, one after the other
+            first = await price_check(spec, client=client, guard=RateGuard(state_path=state), data=DATA)
+            second = await price_check(spec, client=client, guard=RateGuard(state_path=state), data=DATA)
         return first, second
 
     first, second = asyncio.run(run())
@@ -137,8 +144,7 @@ def test_price_check_reads_two_batches_and_caches(monkeypatch):
     assert first["cached"] is False and second["cached"] is True
 
 
-def test_price_check_sends_nothing_near_the_limit(monkeypatch):
-    monkeypatch.setattr(trade_price, "_cache", {})
+def test_price_check_sends_nothing_near_the_limit():
     clock = Clock()
     guard = RateGuard(clock)
     for _ in range(4):
@@ -157,8 +163,7 @@ def test_price_check_sends_nothing_near_the_limit(monkeypatch):
     assert out["url"].startswith("https://www.pathofexile.com/trade2/")
 
 
-def test_price_check_on_429_returns_retry_message(monkeypatch):
-    monkeypatch.setattr(trade_price, "_cache", {})
+def test_price_check_on_429_returns_retry_message():
 
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(429, headers={"retry-after": "120"}, text="Rate limit exceeded")
@@ -171,3 +176,185 @@ def test_price_check_on_429_returns_retry_message(monkeypatch):
     assert out["error"] == "rate_limited"
     assert out["retry_after_seconds"] == 120
     assert "2 minutes" in out["message"]
+
+
+# --- state shared between processes ------------------------------------------------------
+# The web app's agent runs `poe2_tool.py trade-price` as a new process for every check, so
+# everything the guard knows has to survive in the state file.
+
+
+def test_a_new_process_sees_the_searches_of_the_previous_ones(tmp_path):
+    state = tmp_path / "state.json"
+    script = (
+        "import sys; sys.path.insert(0, sys.argv[2]);"
+        "from pathlib import Path; from app.tools.trade_price import RateGuard;"
+        "g = RateGuard(state_path=Path(sys.argv[1])); g.load();"
+        "g.record_sent('search'); g.save()"
+    )
+    backend = str(Path(__file__).resolve().parents[1])
+    for _ in range(4):  # four separate processes, one search each
+        subprocess.run([sys.executable, "-c", script, str(state), backend], check=True)
+    guard = RateGuard(state_path=state)
+    guard.load()
+    assert len(guard.sent["search"]) == 4
+    wait = guard.wait_needed("search")
+    assert 0 < wait <= 10  # 4 of 5 used: the 5th would be the last one, so refuse until the oldest expires
+
+
+def test_state_survives_between_guards(tmp_path):
+    clock = Clock()
+    state = tmp_path / "state.json"
+    first = RateGuard(clock, state_path=state)
+    first.update("search", {"x-rate-limit-ip": "7:10:60", "x-rate-limit-ip-state": "5:10:0"}, 200)
+    first.update("fetch", {"retry-after": "30"}, 429)
+    first.cache["k"] = (clock.t, {"summary": "x"})
+    first.save()
+
+    second = RateGuard(clock, state_path=state)
+    second.load()
+    assert second.rules["search"] == [(7, 10, 60)]  # live limits learned by the earlier process
+    assert second.server_state["search"] == (clock.t, [(5, 10, 0)])
+    assert second.wait_needed("search", 1) == 0  # 5 + 1 <= 7 - 1
+    assert second.wait_needed("search", 2) == 10
+    assert second.wait_needed("fetch") == 30  # the 429 block is still honoured
+    assert second.cache["k"] == (clock.t, {"summary": "x"})
+
+
+def test_load_merges_instead_of_overwriting(tmp_path):
+    clock = Clock()
+    state = tmp_path / "state.json"
+    other = RateGuard(clock, state_path=state)
+    other.record_sent("search")
+    other.save()
+    clock.t += 1
+    mine = RateGuard(clock, state_path=state)
+    mine.record_sent("search")
+    mine.load()
+    assert list(mine.sent["search"]) == [1000.0, 1001.0]
+    # an older server reading in the file does not replace a newer one already held
+    mine.server_state["search"] = (clock.t, [(3, 10, 0)])
+    other.server_state["search"] = (clock.t - 1, [(1, 10, 0)])
+    other.save()
+    mine.load()
+    assert mine.server_state["search"] == (clock.t, [(3, 10, 0)])
+    # a block saved elsewhere is not shortened by a shorter one held here
+    other.blocked_until["fetch"] = clock.t + 50
+    other.save()
+    mine.blocked_until["fetch"] = clock.t + 5
+    mine.load()
+    assert mine.wait_needed("fetch") == 50
+
+
+def test_save_drops_what_has_expired(tmp_path):
+    clock = Clock()
+    state = tmp_path / "state.json"
+    guard = RateGuard(clock, state_path=state)
+    guard.record_sent("search")
+    guard.update("fetch", {"retry-after": "5"}, 429)
+    guard.cache["old"] = (clock.t, {"summary": "old"})
+    clock.t += 21600  # past the longest search window, the block and the cache TTL
+    guard.cache["new"] = (clock.t, {"summary": "new"})
+    guard.record_sent("search")
+    guard.save()
+    raw = json.loads(state.read_text(encoding="utf-8"))
+    assert raw["sent"]["search"] == [clock.t]
+    assert raw["blocked_until"] == {}
+    assert list(raw["cache"]) == ["new"]
+
+
+def test_a_broken_state_file_is_ignored(tmp_path):
+    state = tmp_path / "state.json"
+    state.write_text("{not json", encoding="utf-8")
+    guard = RateGuard(state_path=state)
+    guard.load()
+    assert guard.wait_needed("search") == 0
+
+
+def test_a_check_waits_for_another_process_and_gives_up_when_it_takes_too_long(tmp_path, monkeypatch):
+    state = tmp_path / "state.json"
+    lock = state.with_suffix(".lock")
+    lock.write_text("", encoding="utf-8")  # another process is mid-check
+    monkeypatch.setattr(trade_price, "LOCK_TIMEOUT_SECONDS", 0.2)
+    calls: list[httpx.Request] = []
+
+    async def run():
+        async with _client(calls) as client:
+            return await price_check({"category": "ring"}, client=client, guard=RateGuard(state_path=state), data=DATA)
+
+    out = asyncio.run(run())
+    assert out["error"] == "busy"
+    assert "Try again in a few seconds" in out["message"]
+    assert calls == []
+    assert lock.exists()  # someone else's lock is not removed
+
+
+def test_a_stale_lock_from_a_crashed_process_is_cleared(tmp_path):
+    state = tmp_path / "state.json"
+    lock = state.with_suffix(".lock")
+    lock.write_text("", encoding="utf-8")
+    old = time.time() - trade_price.STALE_LOCK_SECONDS - 5
+    os.utime(lock, (old, old))
+    calls: list[httpx.Request] = []
+
+    async def run():
+        async with _client(calls) as client:
+            return await price_check({"category": "ring"}, client=client, guard=RateGuard(state_path=state), data=DATA)
+
+    out = asyncio.run(run())
+    assert "error" not in out
+    assert len(calls) == 3
+    assert not lock.exists()  # released after the check
+    assert len(json.loads(state.read_text(encoding="utf-8"))["sent"]["search"]) == 1
+
+
+def test_the_default_guard_persists_to_the_data_folder():
+    assert trade_price.GUARD.state_path == trade_price.STATE_PATH
+    assert trade_price.STATE_PATH.parent.name == "data"
+    assert trade_price.GUARD.clock is time.time  # wall clock: comparable across processes
+
+
+def test_save_prunes_old_requests_even_without_a_new_one(tmp_path):
+    clock = Clock()
+    state = tmp_path / "state.json"
+    guard = RateGuard(clock, state_path=state)
+    guard.record_sent("search")
+    clock.t += 21600  # nothing sent since: only save() can drop the old timestamp
+    guard.save()
+    assert json.loads(state.read_text(encoding="utf-8"))["sent"]["search"] == []
+
+
+def test_a_cached_price_older_than_five_minutes_is_checked_again(tmp_path):
+    clock = Clock()
+    state = tmp_path / "state.json"
+    calls: list[httpx.Request] = []
+
+    async def run():
+        async with _client(calls) as client:
+            await price_check({"category": "ring"}, client=client, guard=RateGuard(clock, state_path=state), data=DATA)
+            clock.t += trade_price.CACHE_TTL_SECONDS - 1
+            fresh = await price_check({"category": "ring"}, client=client, guard=RateGuard(clock, state_path=state), data=DATA)
+            clock.t += 2
+            stale = await price_check({"category": "ring"}, client=client, guard=RateGuard(clock, state_path=state), data=DATA)
+        return fresh, stale
+
+    fresh, stale = asyncio.run(run())
+    assert fresh["cached"] is True
+    assert stale["cached"] is False
+    assert [c.method for c in calls] == ["POST", "GET", "GET"] * 2
+
+
+def test_price_check_refuses_when_search_fits_but_both_fetches_do_not():
+    clock = Clock()
+    guard = RateGuard(clock)
+    for _ in range(10):  # fetch allows 12 per 4 s: with headroom only one more fits, the check needs two
+        guard.record_sent("fetch")
+    assert guard.wait_needed("search") == 0
+    calls: list[httpx.Request] = []
+
+    async def run():
+        async with _client(calls) as client:
+            return await price_check({"category": "ring"}, client=client, guard=guard, data=DATA)
+
+    out = asyncio.run(run())
+    assert out["error"] == "rate_limited"
+    assert calls == []  # not even the search: it would be wasted without its fetches
