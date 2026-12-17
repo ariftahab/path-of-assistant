@@ -193,7 +193,13 @@ def resolve_stat(
     def rank(e: dict[str, Any]) -> tuple[int, int]:
         return (type_rank.get(e["type"], 99), len(e["norm"]))
 
+    def wording(norm: str) -> str:
+        # Same words, number placement ignored: 'total maximum life #' == '# total maximum life'.
+        return _SPACES_RE.sub(" ", norm.replace("#", " ").replace("%", " ")).strip()
+
     exact = sorted((e for e in entries if e["norm"] == query), key=rank)
+    if not exact:
+        exact = sorted((e for e in entries if wording(e["norm"]) == wording(query)), key=rank)
     if exact:
         best = exact[0]
         return {

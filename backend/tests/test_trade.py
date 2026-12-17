@@ -103,6 +103,9 @@ def test_resolve_stat_prefers_explicit_exact_match():
 def test_resolve_stat_fuzzy_pseudo_and_ids():
     hit = resolve_stat("total maximum life", DATA["stats"], "pseudo")
     assert hit["id"] == "pseudo.pseudo_total_life"
+    # Number placed after the words still counts as an exact (non-fuzzy) match.
+    trailing = resolve_stat("total maximum Life 50", DATA["stats"], "pseudo")
+    assert trailing["id"] == "pseudo.pseudo_total_life" and trailing["exact"] is True
     assert resolve_stat("explicit.stat_3372524247", DATA["stats"])["text"] == "#% to Fire Resistance"
     assert "error" in resolve_stat("completely unknown modifier", DATA["stats"])
 
