@@ -8,6 +8,8 @@ Usage (from backend/):
   python scripts/poe2_tool.py tree-search [--query ...] [--type all|keystone|notable|ascendancy|small] [--class ...] [--ascendancy ...]
   python scripts/poe2_tool.py tree-path --start <ClassOrNode> --targets <Node1> [Node2 ...]
   python scripts/poe2_tool.py tree-nearby --anchor <ClassOrNode> [--max-distance 8] [--filter ...]
+  python scripts/poe2_tool.py trade-link [--category ...] [--rarity ...] [--name ...] [--stat "+80 to maximum Life" ...]
+                                         [--min-pdps N] [--max-level N] [--max-price N --currency exalted] [--league ...]
 """
 
 from __future__ import annotations
@@ -21,6 +23,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.passive_tree import get_passive_tree
+from app.tools.trade import EQUIPMENT_FILTERS, build_trade_search_link
 from app.tools.wiki import (
     get_poe2_wiki_page,
     query_poe2_items,
@@ -70,6 +73,32 @@ def main() -> None:
     p_tn.add_argument("--filter", dest="stat_filter", default=None)
     p_tn.add_argument("--limit", type=int, default=12)
 
+    p_tr = sub.add_parser("trade-link", help="Build a pathofexile.com/trade2 search URL with filters applied")
+    p_tr.add_argument("--league", default=None, help="Trade league (default: current softcore league)")
+    p_tr.add_argument("--category", default=None, help="e.g. 'Two-Handed Sword', 'ring', 'boots', 'weapon.onesword'")
+    p_tr.add_argument("--rarity", default=None, choices=["normal", "magic", "rare", "unique", "nonunique"])
+    p_tr.add_argument("--name", dest="item_name", default=None, help="Unique name or base type, e.g. 'Greentusk'")
+    p_tr.add_argument("--base", dest="base_type", default=None, help="Base type, e.g. 'Runeforged Arced Blade'")
+    p_tr.add_argument(
+        "--stat",
+        dest="stats",
+        action="append",
+        default=[],
+        help="Mod text; numbers become the minimum (e.g. '+80 to maximum Life'). Repeatable. "
+        "Prefix with 'pseudo:' for pseudo stats (e.g. 'pseudo:total maximum Life 60').",
+    )
+    for key in EQUIPMENT_FILTERS:
+        p_tr.add_argument(f"--min-{key.replace('_', '-')}", dest=f"min_{key}", type=float, default=None)
+    p_tr.add_argument("--max-level", type=int, default=None, help="Max required character level")
+    p_tr.add_argument("--min-item-level", type=int, default=None)
+    p_tr.add_argument("--corrupted", choices=["yes", "no"], default=None)
+    p_tr.add_argument("--max-price", type=float, default=None)
+    p_tr.add_argument("--currency", dest="price_currency", default=None, help="exalted (default), divine, chaos...")
+    p_tr.add_argument(
+        "--status", default=None, choices=["available", "securable", "onlineleague", "online", "any"],
+        help="securable = instant buyout only; available (default) = buyout + in person",
+    )
+
     args = parser.parse_args()
 
     if args.cmd == "wiki-search":
@@ -112,6 +141,23 @@ def main() -> None:
             stat_filter=args.stat_filter,
             limit=args.limit,
         )
+    elif args.cmd == "trade-link":
+        spec = {
+            k: (int(v) if isinstance(v, float) and v.is_integer() else v)
+            for k, v in vars(args).items()
+            if k != "cmd" and v is not None and v != []
+        }
+        if args.corrupted:
+            spec["corrupted"] = args.corrupted == "yes"
+        stats = []
+        for raw in args.stats:
+            if raw.lower().startswith("pseudo:"):
+                stats.append({"text": raw.split(":", 1)[1].strip(), "type": "pseudo"})
+            else:
+                stats.append(raw)
+        if stats:
+            spec["stats"] = stats
+        out = asyncio.run(build_trade_search_link(spec))
     else:
         out = {"error": "Unknown command"}
 

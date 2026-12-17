@@ -34,10 +34,11 @@
   - **Passive Tree Graph Engine:** Exact BFS shortest-path point cost and summed route stats across all 5,422 nodes.
   - **`Ctrl+C` Item DPS & Resistance Parser:** Deterministic pDPS, eDPS, Total DPS, Crit, and Resistance calculations before the LLM analyzes your gear.
   - **`poe2wiki.net` MediaWiki + Cargo API:** Live structured item & skill database queries with 12-hour caching.
+  - **Trade Search Links:** Ready-to-open `pathofexile.com/trade2` searches with filters already applied (category, unique/base, pDPS/defences, level and price caps, mods resolved to official trade stat IDs). Link-only: it never queries listings, so it stays within GGG rate limits.
 - **Pluggable Local CLI Runtime (`CLI_PROVIDER` — 10 CLIs supported):**
   - Choose your local CLI during setup: **Antigravity (`agy`)** *(recommended default)*, **Google Gemini CLI (`gemini`)**, **OpenAI Codex CLI (`codex`)**, **OpenCode CLI (`opencode`)**, **Cursor Agent CLI (`cursor`)**, **GitHub Copilot CLI (`copilot`)**, **Qwen Code CLI (`qwen`)**, **Sourcegraph Amp CLI (`amp`)**, **Block Goose CLI (`goose`)**, or **Claude Code CLI (`claude`)** *(⚠️ note: Anthropic's Consumer ToS prohibits routing Pro/Max OAuth subscriptions through third-party apps; use `claude` CLI at your own risk or with API auth)*.
 - **MCP Server Mode (`backend/mcp_server.py` — [`mcp-setup.md`](mcp-setup.md)):**
-  - Can also be installed as a standalone `stdio` MCP server for Antigravity, Claude Desktop, Claude Code, Cursor, Codex, or Gemini CLI (exposes all 12 deterministic PoE 2 tools; visual web UI panels like Passive Tree Canvas, Paperdoll, and Drag-to-Chat are only available in the full Hybrid Workspace).
+  - Can also be installed as a standalone `stdio` MCP server for Antigravity, Claude Desktop, Claude Code, Cursor, Codex, or Gemini CLI (exposes all 13 deterministic PoE 2 tools; visual web UI panels like Passive Tree Canvas, Paperdoll, and Drag-to-Chat are only available in the full Hybrid Workspace).
   - Browse tools, inspect quality score, or test online via [Glama MCP Server Listing](https://glama.ai/mcp/servers/ariftahab/path-of-assistant):
 
   [![Path of Assistant MCP server](https://glama.ai/mcp/servers/ariftahab/path-of-assistant/badges/score.svg)](https://glama.ai/mcp/servers/ariftahab/path-of-assistant)
@@ -97,9 +98,9 @@ path-of-assistant/
 │   │   ├── pob_parser.py         # Path of Building 2 (code / pobb.in / local XML + PlayerStat & Config)
 │   │   ├── mobalytics_parser.py  # Visual Mobalytics build extractor
 │   │   ├── sessions.py           # SQLite Build Environments & chat history
-│   │   └── tools/                # poe2wiki.net MediaWiki + Cargo API tools
+│   │   └── tools/                # poe2wiki.net MediaWiki + Cargo API tools, trade2 search link builder
 │   ├── data/tree.json            # PoE 2 v1.0 Passive Skill Tree (5,422 nodes)
-│   ├── mcp_server.py             # Standalone MCP stdio server (12 PoE 2 tools)
+│   ├── mcp_server.py             # Standalone MCP stdio server (13 PoE 2 tools)
 │   ├── scripts/
 │   │   ├── poe2_tool.py          # CLI wrapper for all deterministic PoE 2 tools
 │   │   └── update_tree.py        # Refresh tree.json for future PoE 2 patches

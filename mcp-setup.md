@@ -11,7 +11,7 @@
 
 MCP mode exposes all deterministic PoE 2 calculation, passive tree, wiki, and build-import engines directly to your AI client over `stdio` — **without** running FastAPI or the Next.js web UI.
 
-### ✅ Available in MCP Mode (12 Tools)
+### ✅ Available in MCP Mode (13 Tools)
 | Tool Name | Capability |
 | --- | --- |
 | `poe2_tree_search` | Offline search across all 5,422 PoE 2 v1.0 Passive Skill Tree nodes (by name, stat, type, class, or ascendancy). |
@@ -26,6 +26,7 @@ MCP mode exposes all deterministic PoE 2 calculation, passive tree, wiki, and bu
 | `poe2_list_local_pob_builds` | List saved local Path of Building 2 (`.xml`) builds on your PC. |
 | `poe2_import_local_pob` | Read and parse your latest (or selected) local PoB2 `.xml` build file. |
 | `poe2_parse_mobalytics` | Parse a `mobalytics.gg/poe-2/builds/...` guide directly over HTTP (zero API keys). |
+| `poe2_trade_search_link` | Build a ready-to-open `pathofexile.com/trade2` search URL with filters applied (category, unique/base, pDPS/defences, level cap, price cap, mod filters resolved to official trade stat IDs). |
 
 ### ❌ Disabled / Unavailable in MCP Mode
 Because standard MCP is text/JSON tool-based, the browser-based visual workspace features from the full app are **not** available in MCP-only mode:
@@ -62,7 +63,7 @@ python3 -m venv .venv
 ./.venv/bin/python -m pip install -r requirements.txt
 ```
 
-All 12 tools work out of the box with **zero API keys and no `.env` file**.
+All 13 tools work out of the box with **zero API keys and no `.env` file**.
 
 ---
 

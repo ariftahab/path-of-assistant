@@ -43,6 +43,15 @@ Run from the `backend/` directory using the project's virtual environment Python
   python scripts/poe2_tool.py skills --name "Spark" --weapon Wand --stat "Projectile"
   ```
 
+### Official `pathofexile.com/trade2` Search Links
+- **Build a trade search URL with filters applied** (never hand-write trade URLs or stat IDs; mod text is resolved to official trade stat IDs):
+  ```bash
+  python scripts/poe2_tool.py trade-link --category "Two-Handed Sword" --rarity rare --min-pdps 450 --stat "+80 to maximum Life" --max-level 45
+  python scripts/poe2_tool.py trade-link --name "Greentusk" --corrupted no
+  python scripts/poe2_tool.py trade-link --category ring --stat "+40% to Fire Resistance" --stat "pseudo:total maximum Life 60" --max-price 5 --currency exalted
+  ```
+  Returns `url`, `resolved_stats` and `warnings` (fuzzy matches / unknown names). It only builds the link; it does not fetch listings or prices.
+
 ## 2. Updating the Passive Tree for Newer PoE 2 Patches
 
 ```bash
