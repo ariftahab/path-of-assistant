@@ -56,7 +56,8 @@ Run from the `backend/` directory using the project's virtual environment Python
   python scripts/poe2_tool.py trade-price --name "Greentusk"
   python scripts/poe2_tool.py trade-price --category ring --rarity rare --stat "pseudo:total maximum Life 60" --stat "pseudo:total to Fire Resistance 30"
   ```
-  Returns `summary`, `price` (cheapest + median of the ~20 cheapest asking prices), `cheapest` listings, `total` and `url`. Near GGG's rate limit it sends nothing and returns `error: rate_limited` with a "try again in N seconds/minutes" `message`: relay it, do not retry.
+  Returns `summary`, `price` (cheapest + median of the ~20 cheapest asking prices), `cheapest` listings, `total` and `url`. Near GGG's rate limit it sends nothing and returns `error: rate_limited` with a "try again in N seconds/minutes" `message`: relay it, do not retry. If a filter cannot be matched it also sends nothing and returns `error: unresolved_filters` with the `unresolved` list.
+- Pass `--category`, `--name` and `--stat` in **English** PoE 2 terms. Exact lines from the Turkish client (`--category "Yüzük" --stat "Maksimum cana +60"`) are translated with the game's own text table; other languages are not.
 
 ## 2. Updating the Passive Tree for Newer PoE 2 Patches
 

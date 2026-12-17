@@ -302,8 +302,21 @@ async def price_check(
         return {"error": f"Could not load official trade data from pathofexile.com: {exc}"}
     link = build_trade_query(spec, data)
     base = {"url": link["url"], "league": link["league"], "warnings": link["warnings"]}
+    if link.get("unresolved"):
+        # A dropped filter would price a broader search (any ring instead of the ring asked for),
+        # so nothing is sent and no rate-limit budget is spent.
+        return {
+            **base,
+            "error": "unresolved_filters",
+            "unresolved": link["unresolved"],
+            "message": (
+                "No price check was sent because these filters could not be matched: "
+                + "; ".join(link["unresolved"])
+                + ". Use English PoE 2 names and mod text (exact lines from the Turkish client also work) and try again."
+            ),
+        }
 
-    key = json.dumps([link["league"], link["query"]], sort_keys=True)
+    key =json.dumps([link["league"], link["query"]], sort_keys=True)
     try:
         async with _lock, _process_lock(guard):
             guard.load()

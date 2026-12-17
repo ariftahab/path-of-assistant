@@ -221,3 +221,41 @@ def test_weapon_search_uses_the_local_twin_of_a_mod():
     # A stat without a local twin is unchanged on weapons
     life = build_trade_query({"category": "Two-Handed Sword", "stats": ["+80 to maximum Life"]}, DATA)
     assert life["query"]["query"]["stats"][0]["filters"][0]["id"] == "explicit.stat_3299347043"
+
+
+def test_turkish_game_text_is_translated_with_the_games_own_table():
+    # Lines exactly as the Turkish client shows them (data/item_text_turkish.json).
+    out = build_trade_query(
+        {
+            "category": "Yüzük",
+            "stats": ["Maksimum cana +60", "Ateş Direncine +%30"],
+        },
+        DATA,
+    )
+    payload = _decoded_payload(out["url"])
+    assert payload["query"]["filters"]["type_filters"]["filters"]["category"] == {"option": "accessory.ring"}
+    stats = payload["query"]["stats"][0]["filters"]
+    assert stats == [
+        {"id": "explicit.stat_3299347043", "disabled": False, "value": {"min": 60}},
+        {"id": "explicit.stat_3372524247", "disabled": False, "value": {"min": 30}},
+    ]
+    assert out["resolved_stats"][0]["translated"] == "+60 to maximum Life"
+    assert out["unresolved"] == []
+    assert {"from": "Yüzük", "to": "Rings"} in out["translations"]
+
+
+def test_turkish_unique_and_category_names():
+    out = build_trade_query({"item_name": "Yeşildiş", "category": "çift elli kılıç"}, DATA)
+    payload = _decoded_payload(out["url"])
+    assert payload["query"]["name"] == "Greentusk"
+    assert payload["query"]["filters"]["type_filters"]["filters"]["category"] == {"option": "weapon.twosword"}
+    assert out["unresolved"] == []
+
+
+def test_unmatched_filters_are_listed_as_unresolved():
+    out = build_trade_query(
+        {"category": "кольцо", "item_name": "Nope", "stats": ["+60 zu maximalem Leben", "+60 to maximum Life"]},
+        DATA,
+    )
+    assert out["unresolved"] == ["item_name: Nope", "category: кольцо", "stat: +60 zu maximalem Leben"]
+    assert len(out["resolved_stats"]) == 1

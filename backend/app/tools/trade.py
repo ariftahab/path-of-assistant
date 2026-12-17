@@ -15,6 +15,10 @@ in and never sends anything to the game. Live searches (price checks) live in
 ``trade_price.py``, behind a rate-limit guard shared by every process.
 The query is embedded in the URL (``?q=<json>``), which the trade site reads on
 page load.
+
+Names and mod lines from the Turkish client ('Yüzük', 'Yeşildiş', 'Maksimum cana +60')
+are translated with the game's own text table (``app.item_text_table``) when the
+English lookup finds nothing. Anything still unmatched is listed in ``unresolved``.
 """
 
 from __future__ import annotations
@@ -124,6 +128,48 @@ async def load_trade_data(kinds: tuple[str, ...] = DATA_KINDS) -> dict[str, Any]
         for kind in kinds:
             out[kind] = _data_cache[kind][1]
     return out
+
+
+# --------------------------------------------------------------------------- #
+# Game-client text (Turkish) -> English
+# --------------------------------------------------------------------------- #
+_TURKISH_PLURAL_RE = re.compile(r"(ler|lar)$")
+
+
+def _game_table():
+    from app.item_text_table import load_table
+
+    return load_table("turkish")
+
+
+def translate_game_mod(text: str) -> str | None:
+    """'Maksimum cana +60' -> '+60 to maximum Life', using the Turkish client's own templates."""
+    table = _game_table()
+    if table is None:
+        return None
+    # The client writes signed percentages as '%+30'; people often type '+%30'.
+    for variant in dict.fromkeys((text, text.replace("+%", "%+"), text.replace("-%", "%-"))):
+        english = table.mod_line(variant)
+        if english and english != variant:
+            return english
+    return None
+
+
+def translate_game_name(text: str, kind: str) -> str | None:
+    """Turkish item class ('Yüzük'), unique name ('Yeşildiş') or base type -> English."""
+    table = _game_table()
+    if table is None:
+        return None
+    low = (text or "").strip().lower()
+    if kind == "category":
+        lookups = (table.item_classes,)
+    else:
+        lookups = (table.words, table.base_types)
+    for candidate in dict.fromkeys((low, _TURKISH_PLURAL_RE.sub("", low))):
+        for mapping in lookups:
+            if candidate in mapping:
+                return mapping[candidate]
+    return None
 
 
 # --------------------------------------------------------------------------- #
@@ -321,6 +367,19 @@ def _range(min_value: Any = None, max_value: Any = None) -> dict[str, Any] | Non
 def build_trade_query(spec: dict[str, Any], data: dict[str, Any]) -> dict[str, Any]:
     """Build the trade2 query JSON + URL from a friendly spec and official trade data."""
     warnings: list[str] = []
+    unresolved: list[str] = []
+    translations: list[dict[str, str]] = []
+
+    def find_item(name: str) -> dict[str, Any]:
+        found = resolve_item_name(name, data.get("items", []))
+        if found["kind"] == "unknown":
+            english = translate_game_name(name, "item")
+            if english:
+                found = resolve_item_name(english, data.get("items", []))
+                if found["kind"] != "unknown":
+                    translations.append({"from": name, "to": english})
+        return found
+
     query: dict[str, Any] = {
         "status": {"option": spec.get("status") if spec.get("status") in STATUS_OPTIONS else "available"},
         "stats": [{"type": "and", "filters": [], "disabled": False}],
@@ -337,10 +396,11 @@ def build_trade_query(spec: dict[str, Any], data: dict[str, Any]) -> dict[str, A
         warnings.append(f"League '{league}' is not an active trade league; valid: {sorted(valid_leagues)}.")
 
     if spec.get("item_name"):
-        found = resolve_item_name(spec["item_name"], data.get("items", []))
+        found = find_item(spec["item_name"])
         if found["kind"] == "unique":
             query["name"] = found["name"]
-            base = str(spec.get("base_type") or "").strip().lower()
+            base = str(spec.get("base_type") or "").strip()
+            base = (translate_game_name(base, "item") or base).lower() if base else ""
             by_lower = {t.lower(): t for t in found["types"]}
             if base and base in by_lower:
                 query["type"] = by_lower[base]
@@ -365,25 +425,34 @@ def build_trade_query(spec: dict[str, Any], data: dict[str, Any]) -> dict[str, A
             query["type"] = found["type"]
         else:
             warnings.append(f"Item '{spec['item_name']}' was not found in trade item data; ignored.")
+            unresolved.append(f"item_name: {spec['item_name']}")
     elif spec.get("base_type"):
-        found = resolve_item_name(spec["base_type"], data.get("items", []))
+        found = find_item(spec["base_type"])
         if found["kind"] == "base":
             query["type"] = found["type"]
         else:
             warnings.append(f"Base type '{spec['base_type']}' was not found in trade item data; ignored.")
+            unresolved.append(f"base_type: {spec['base_type']}")
 
     if spec.get("category"):
         cat = resolve_category(spec["category"], data.get("filters", []))
+        if not cat:
+            english = translate_game_name(spec["category"], "category")
+            cat = resolve_category(english, data.get("filters", [])) if english else None
+            if cat:
+                translations.append({"from": spec["category"], "to": english})
         if cat:
             put("type_filters", "category", {"option": cat})
         else:
             warnings.append(f"Unknown item category '{spec['category']}'; ignored.")
+            unresolved.append(f"category: {spec['category']}")
     if spec.get("rarity"):
         rarity = str(spec["rarity"]).lower()
         if rarity in {"normal", "magic", "rare", "unique", "nonunique"}:
             put("type_filters", "rarity", {"option": rarity})
         else:
             warnings.append(f"Unknown rarity '{spec['rarity']}'; ignored.")
+            unresolved.append(f"rarity: {spec['rarity']}")
     if spec.get("min_item_level") is not None:
         put("type_filters", "ilvl", {"min": _num(spec["min_item_level"])})
 
@@ -403,6 +472,7 @@ def build_trade_query(spec: dict[str, Any], data: dict[str, Any]) -> dict[str, A
         currency = CURRENCY_ALIASES.get(currency, currency)
         if currency not in PRICE_CURRENCIES:
             warnings.append(f"Unknown currency '{currency}'; using exalted.")
+            unresolved.append(f"price_currency: {currency}")
             currency = "exalted"
         put("trade_filters", "price", {"max": _num(spec["max_price"]), "option": currency})
 
@@ -416,13 +486,24 @@ def build_trade_query(spec: dict[str, Any], data: dict[str, Any]) -> dict[str, A
         if not text:
             continue
         hit = resolve_stat(text, data.get("stats", []), item.get("type"), prefer_local=prefer_local)
+        english = None
+        if "error" in hit or not hit["exact"]:
+            # A line from the Turkish client: translate it with the game's text, then resolve that.
+            english = translate_game_mod(text)
+            if english:
+                translated_hit = resolve_stat(english, data.get("stats", []), item.get("type"), prefer_local=prefer_local)
+                if "error" not in translated_hit:
+                    hit = translated_hit
+                else:
+                    english = None
         if "error" in hit:
             warnings.append(hit["error"])
+            unresolved.append(f"stat: {text}")
             continue
         min_value = item.get("min")
         if min_value is None and "max" not in item:
             # '+85 to maximum Life' means "at least 85".
-            min_value = first_number(text)
+            min_value = first_number(english or text)
         value = _range(min_value, item.get("max"))
         stat_filter: dict[str, Any] = {"id": hit["id"], "disabled": False}
         if value:
@@ -431,6 +512,7 @@ def build_trade_query(spec: dict[str, Any], data: dict[str, Any]) -> dict[str, A
         resolved_stats.append(
             {
                 "requested": text,
+                **({"translated": english} if english else {}),
                 "matched": hit["text"],
                 "id": hit["id"],
                 "type": hit["type"],
@@ -456,6 +538,8 @@ def build_trade_query(spec: dict[str, Any], data: dict[str, Any]) -> dict[str, A
         "league": league,
         "query": payload,
         "resolved_stats": resolved_stats,
+        "translations": translations,
+        "unresolved": unresolved,
         "warnings": warnings,
         "note": (
             "Open the URL in a browser; the trade site applies every filter on load. "

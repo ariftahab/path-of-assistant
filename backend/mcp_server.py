@@ -539,8 +539,10 @@ class TradeStat(BaseModel):
     text: str = Field(
         min_length=1,
         description=(
-            "Mod text as shown in game or on the trade site, e.g. '+80 to maximum Life', '#% increased Movement Speed', "
-            "'Adds 3 to 7 Physical Damage to Attacks', or an exact stat ID like 'explicit.stat_3299347043'."
+            "Mod text in English as shown in game or on the trade site, e.g. '+80 to maximum Life', '#% increased Movement Speed', "
+            "'Adds 3 to 7 Physical Damage to Attacks', or an exact stat ID like 'explicit.stat_3299347043'. "
+            "Exact lines from the Turkish client ('Maksimum cana +60') are also translated with the game's own text; "
+            "translate any other language to English PoE 2 terms first."
         ),
     )
     min: float | None = Field(
@@ -652,7 +654,10 @@ async def poe2_trade_search_link(
         "cheapest 10% dropped), `other_currencies`, `cheapest` (up to 5 listings), `total`, `url` and `warnings`. "
         "It never waits on GGG's rate limit: when a check would come close to it, it sends nothing and returns "
         "`error: rate_limited` with `retry_after_seconds` and a 'try again in N seconds/minutes' `message`; relay that "
-        "message and the `url` instead of retrying. Prices are asking prices, not completed sales."
+        "message and the `url` instead of retrying. If a filter cannot be matched it also sends nothing and returns "
+        "`error: unresolved_filters` with the `unresolved` list: fix those (English names and mod text) and call again; if it still fails, give no price and tell "
+        "the user which filter was not found (suggest English names or the item copied with Ctrl+C). "
+        "Prices are asking prices, not completed sales."
     ),
     annotations=_NETWORK_READONLY,
 )
