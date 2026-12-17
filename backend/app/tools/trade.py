@@ -46,7 +46,6 @@ CATEGORY_ALIASES = {
     "1h sword": "weapon.onesword",
     "one handed sword": "weapon.onesword",
     "one-handed sword": "weapon.onesword",
-    "sword": "weapon.onesword",
     "2h axe": "weapon.twoaxe",
     "2h mace": "weapon.twomace",
     "1h axe": "weapon.oneaxe",
@@ -145,7 +144,8 @@ def first_number(text: str) -> float | None:
     if not nums:
         return None
     value = (nums[0] + nums[1]) / 2 if len(nums) >= 2 and "# to #" in normalize_mod_text(text) else nums[0]
-    value = round(abs(value), 2)
+    # Keep the sign: '-10% to Fire Resistance' really means a minimum of -10.
+    value = round(value, 2)
     return int(value) if float(value).is_integer() else value
 
 
@@ -241,8 +241,12 @@ def resolve_category(category: str, filters_data: list[dict[str, Any]]) -> str |
                 if opt.get("id"):
                     options[key(opt["id"])] = opt["id"]
                     options[key(str(opt.get("text", "")))] = opt["id"]
+    # An alias only counts when its target is a real category in the live data,
+    # so a stale alias never produces a silently broken filter.
+    official = set(options.values())
     for alias, cat in CATEGORY_ALIASES.items():
-        options.setdefault(key(alias), cat)
+        if cat in official:
+            options.setdefault(key(alias), cat)
     for candidate in (wanted, wanted.rstrip("s")):
         if candidate in options:
             return options[candidate]
@@ -318,18 +322,27 @@ def build_trade_query(spec: dict[str, Any], data: dict[str, Any]) -> dict[str, A
         found = resolve_item_name(spec["item_name"], data.get("items", []))
         if found["kind"] == "unique":
             query["name"] = found["name"]
-            base = spec.get("base_type")
-            if base and base in found["types"]:
-                query["type"] = base
+            base = str(spec.get("base_type") or "").strip().lower()
+            by_lower = {t.lower(): t for t in found["types"]}
+            if base and base in by_lower:
+                query["type"] = by_lower[base]
             else:
+                if base:
+                    warnings.append(
+                        f"'{found['name']}' does not exist on base '{spec['base_type']}'; bases: {found['types']}."
+                    )
                 query["type"] = found["types"][0]
                 if len(found["types"]) > 1:
                     warnings.append(
                         f"'{found['name']}' exists on several bases {found['types']}; using '{query['type']}'. "
                         "Pass base_type to pick another."
                     )
-            if not spec.get("rarity"):
-                spec = {**spec, "rarity": "unique"}
+            if spec.get("rarity") and str(spec["rarity"]).lower() != "unique":
+                # A unique name with any other rarity can never match a listing.
+                warnings.append(
+                    f"'{found['name']}' is a unique; rarity '{spec['rarity']}' was replaced with 'unique'."
+                )
+            spec = {**spec, "rarity": "unique"}
         elif found["kind"] == "base":
             query["type"] = found["type"]
         else:
@@ -363,9 +376,6 @@ def build_trade_query(spec: dict[str, Any], data: dict[str, Any]) -> dict[str, A
 
     if spec.get("max_level") is not None:
         put("req_filters", "lvl", {"max": _num(spec["max_level"])})
-    for attr in ("str", "dex", "int"):
-        if spec.get(f"max_{attr}") is not None:
-            put("req_filters", attr, {"max": _num(spec[f"max_{attr}"])})
 
     if spec.get("corrupted") is not None:
         put("misc_filters", "corrupted", {"option": "true" if spec["corrupted"] else "false"})

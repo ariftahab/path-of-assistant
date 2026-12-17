@@ -179,3 +179,30 @@ def test_explicit_min_max_override_text_number():
     out = build_trade_query({"stats": [{"text": "+10 to maximum Life", "min": 50, "max": 90}]}, DATA)
     assert out["query"]["query"]["stats"][0]["filters"][0]["value"] == {"min": 50, "max": 90}
     assert unquote(out["url"]).count('"min":50') == 1
+
+
+def test_alias_only_used_when_its_category_exists():
+    # 'helmet' maps to armour.helmet, which this data slice does not offer.
+    assert resolve_category("helmet", DATA["filters"]) is None
+    assert resolve_category("2h sword", DATA["filters"]) == "weapon.twosword"
+    # Plain 'sword' is ambiguous (one- or two-handed), so it is not guessed.
+    assert resolve_category("sword", DATA["filters"]) is None
+
+
+def test_unique_with_other_rarity_is_forced_to_unique_with_warning():
+    out = build_trade_query({"item_name": "Greentusk", "rarity": "rare"}, DATA)
+    q = out["query"]["query"]
+    assert q["filters"]["type_filters"]["filters"]["rarity"] == {"option": "unique"}
+    assert any("is a unique" in w for w in out["warnings"])
+
+
+def test_unique_base_is_case_insensitive_and_unknown_base_warns():
+    picked = build_trade_query({"item_name": "Hiltless", "base_type": "runeforged arced blade"}, DATA)
+    assert picked["query"]["query"]["type"] == "Runeforged Arced Blade"
+    wrong = build_trade_query({"item_name": "Greentusk", "base_type": "Corroded Blade"}, DATA)
+    assert wrong["query"]["query"]["type"] == "Sanctuary Sword"
+    assert any("does not exist on base" in w for w in wrong["warnings"])
+
+
+def test_negative_values_keep_their_sign():
+    assert first_number("-10% to Fire Resistance") == -10
