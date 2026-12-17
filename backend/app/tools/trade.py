@@ -27,6 +27,7 @@ import asyncio
 import json
 import re
 import time
+from functools import lru_cache
 from typing import Any
 from urllib.parse import quote
 
@@ -142,6 +143,25 @@ def _game_table():
     return load_table("turkish")
 
 
+def _tr_key(text: str) -> str:
+    """Case-fold Turkish text so 'İşlenmemiş', 'işlenmemiş' and 'IŞLENMEMIŞ' compare equal.
+
+    Python lowercases 'İ' to 'i' + U+0307 and 'I' to 'i' (not 'ı'), so dotted and
+    dotless i are folded to one letter on both sides of the comparison.
+    """
+    return (text or "").strip().lower().replace("\u0307", "").replace("ı", "i")
+
+
+@lru_cache(maxsize=4)
+def _name_maps(table_id: int) -> dict[str, dict[str, str]]:
+    table = _game_table()
+    return {
+        "category": {_tr_key(k): v for k, v in table.item_classes.items()},
+        "item": {**{_tr_key(k): v for k, v in table.base_types.items()},
+                 **{_tr_key(k): v for k, v in table.words.items()}},
+    }
+
+
 def translate_game_mod(text: str) -> str | None:
     """'Maksimum cana +60' -> '+60 to maximum Life', using the Turkish client's own templates."""
     table = _game_table()
@@ -160,15 +180,11 @@ def translate_game_name(text: str, kind: str) -> str | None:
     table = _game_table()
     if table is None:
         return None
-    low = (text or "").strip().lower()
-    if kind == "category":
-        lookups = (table.item_classes,)
-    else:
-        lookups = (table.words, table.base_types)
-    for candidate in dict.fromkeys((low, _TURKISH_PLURAL_RE.sub("", low))):
-        for mapping in lookups:
-            if candidate in mapping:
-                return mapping[candidate]
+    mapping = _name_maps(id(table))["category" if kind == "category" else "item"]
+    key = _tr_key(text)
+    for candidate in dict.fromkeys((key, _TURKISH_PLURAL_RE.sub("", key))):
+        if candidate in mapping:
+            return mapping[candidate]
     return None
 
 

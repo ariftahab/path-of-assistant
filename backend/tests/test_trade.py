@@ -259,3 +259,12 @@ def test_unmatched_filters_are_listed_as_unresolved():
     )
     assert out["unresolved"] == ["item_name: Nope", "category: кольцо", "stat: +60 zu maximalem Leben"]
     assert len(out["resolved_stats"]) == 1
+
+
+def test_turkish_names_ignore_dotted_and_dotless_i_case():
+    from app.tools.trade import translate_game_name
+
+    for typed in ("İşlenmemiş Yetenek Taşı", "işlenmemiş yetenek taşı", "İŞLENMEMİŞ YETENEK TAŞI", "IŞLENMEMIŞ YETENEK TAŞI"):
+        assert translate_game_name(typed, "category") == "Uncut Skill Gems", typed
+    assert translate_game_name("yüzükler", "category") == "Rings"
+    assert translate_game_name("YEŞİLDİŞ", "item") == "Greentusk"
