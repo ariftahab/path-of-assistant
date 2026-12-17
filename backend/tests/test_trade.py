@@ -36,6 +36,8 @@ DATA = {
                 {"id": "explicit.stat_3372524247", "text": "#% to Fire Resistance", "type": "explicit"},
                 {"id": "explicit.stat_3032590688", "text": "Adds # to # Physical Damage to Attacks", "type": "explicit"},
                 {"id": "explicit.stat_2250533757", "text": "#% increased Movement Speed", "type": "explicit"},
+                {"id": "explicit.stat_681332047", "text": "#% increased Attack Speed", "type": "explicit"},
+                {"id": "explicit.stat_210067635", "text": "#% increased Attack Speed (Local)", "type": "explicit"},
             ],
         },
         {
@@ -206,3 +208,16 @@ def test_unique_base_is_case_insensitive_and_unknown_base_warns():
 
 def test_negative_values_keep_their_sign():
     assert first_number("-10% to Fire Resistance") == -10
+
+
+def test_weapon_search_uses_the_local_twin_of_a_mod():
+    bow = build_trade_query({"category": "Two-Handed Sword", "stats": ["12% increased Attack Speed"]}, DATA)
+    assert bow["query"]["query"]["stats"][0]["filters"][0]["id"] == "explicit.stat_210067635"
+    assert bow["resolved_stats"][0]["matched"] == "#% increased Attack Speed (Local)"
+    ring = build_trade_query({"category": "ring", "stats": ["12% increased Attack Speed"]}, DATA)
+    assert ring["query"]["query"]["stats"][0]["filters"][0]["id"] == "explicit.stat_681332047"
+    no_category = build_trade_query({"stats": ["12% increased Attack Speed"]}, DATA)
+    assert no_category["query"]["query"]["stats"][0]["filters"][0]["id"] == "explicit.stat_681332047"
+    # A stat without a local twin is unchanged on weapons
+    life = build_trade_query({"category": "Two-Handed Sword", "stats": ["+80 to maximum Life"]}, DATA)
+    assert life["query"]["query"]["stats"][0]["filters"][0]["id"] == "explicit.stat_3299347043"
