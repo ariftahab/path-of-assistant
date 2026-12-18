@@ -1,0 +1,117 @@
+{
+  "title": "Rage Totems Shaman - Endgame",
+  "build_name": "POEGUY_ABRACADABRA",
+  "level": 94,
+  "class": "Druid / Shaman",
+  "guide_url": "https://www.poe-vault.com/poe2/druid/shaman/rage-totems-build-guide",
+  "poe_ninja_url": "https://poe.ninja/poe2/pob/2e7f7",
+  "summary_cards": [
+    {"title": "MAIN SKILL", "value": "Ancestral Warrior Totem", "sub": "linked with Sunder - main damage"},
+    {"title": "KEYSTONES", "value": "Ancestral Bond + Giant's Blood", "sub": "Spirit-based totems; 2H mace in one hand"},
+    {"title": "ASCENDANCY", "value": "Sacred Flow", "sub": "Reactive Growth > Avatar of Evolution > Wisdom of the Maji"},
+    {"title": "PASSIVES", "value": "144 allocations", "sub": "POEGUY_ABRACADABRA poe.ninja build"},
+    {"title": "RESISTS", "value": "75% caps / ~60% chaos", "sub": "Fire, Cold, Lightning capped; chaos around 60%"},
+    {"title": "FLASKS", "value": "Ultimate Life + Mana", "sub": "prefix increased recovery; suffix charges per second"}
+  ],
+  "mechanics": [
+    "Totem build: Ancestral Bond removes the Charge cost and you rely on Spirit to summon multiple Ancestral Warrior Totems.",
+    "Summoning totems is free, but totem attacks cost resources: sustain is split between Mana and Life, with Font of Mana support leeching mana for you while you stay near your totems.",
+    "Main damage scaling: Physical Damage, Gem Levels and maximum Rage stacking.",
+    "Defence: stack Armour (no shield), '+#% of Armour also applies to Elemental Damage', reduced Critical Damage taken, maximum Resistances, Life Regeneration from totem nodes; totems redirect/absorb part of damage taken.",
+    "Shaman Ascendancy adds extra Spirit and strong defensive layers and enables Bonded rune modifiers (Wisdom of the Maji)."
+  ],
+  "rotation": [
+    "Clear: place Ancestral Warrior Totems and keep moving while they attack. Spread totems out for better clear and survival.",
+    "Bossing: cast Thunderstorm over your totems to Overgrow them (more damage) and use Armour Breaker to break enemy armour with one hit.",
+    "Stay close to your totems so Font of Mana leech reaches you; moving too far stops the leech."
+  ],
+  "tips": [
+    "Level and quality BOTH Ancestral Warrior Totem and Sunder; consider corrupting Sunder for +1 gem level after 20% quality.",
+    "Thunderstorm: keep it at level 5 to avoid too much Intelligence requirement; use once Tawhoa's Overgrowth is allocated.",
+    "Rigwald's Ferocity: put your weapon in Weapon Slot II, otherwise you get a significant damage penalty. Replace Heft with Rigwald's Ferocity later.",
+    "Purity of Fire/Ice/Lightning comes from the rare sceptre; extra unreserved Spirit can hold Vitality I/II or Clarity I/II for sustain.",
+    "Berserk is a big damage boost - make sure you have enough life regeneration (Ornate Plate + tree + Vitality supports)."
+  ],
+  "gems": [
+    {"name": "Ancestral Warrior Totem", "role": "MAIN DAMAGE", "supports": ["Sunder", "Heavy Swing", "Font of Mana", "Brutality II", "Rigwald's Ferocity"], "note": "Supports are listed in socket priority order. Each totem also attacks with Sunder. Replace Heft with Rigwald's Ferocity later; weapon must be in Weapon Slot II."},
+    {"name": "Armour Breaker", "role": "BOSSING", "supports": ["Ancestral Call II", "Uruk's Smelting", "Martial Tempo II", "Break Posture"], "note": "Breaks enemy armour in one hit; use on bosses."},
+    {"name": "Thunderstorm", "role": "OVERGROW", "supports": ["Arcane Tempo II", "Persistence II", "Magnified Effect II"], "note": "Used over totems to Overgrow them; keep gem at level 5 to limit Intelligence requirement."},
+    {"name": "Purity of Ice", "role": "AURA (SCEPTRE)", "supports": ["Her Declaration", "Vitality", "Clarity"], "note": "Sceptre can provide Purity of Fire / Ice / Lightning. Extra Spirit: Vitality or Clarity helps sustain."},
+    {"name": "Leap Slam", "role": "MOBILITY", "supports": ["Holy Descent", "Martial Tempo II"], "note": "Movement skill."},
+    {"name": "Berserk", "role": "SPIRIT BUFF", "supports": [], "note": "Significant damage boost; needs enough life regeneration to sustain."}
+  ],
+  "keystones": ["Ancestral Bond", "Giant's Blood"],
+  "notables": [
+    "Sacred Flow", "Reactive Growth", "Avatar of Evolution", "Wisdom of the Maji",
+    "Ancestral Alacrity", "Ancestral Blockade", "Ancestral Boon", "Arohongui's Crescent",
+    "Battle Trance", "Brutal", "Brute Strength", "Crushing Verdict", "Efficient Inscriptions",
+    "Hinekora's Protection", "Ikiaho's Teachings", "Price of Freedom", "Ramako's Solstice",
+    "Relentless", "Relentless Vindicator", "Rongokurai's Grace", "Splitting Ground",
+    "Tasalio's Torrent", "Tawhoa's Cultivation", "Tawhoa's Overgrowth", "Tempered Defences",
+    "Tukohama's Fury", "Valako's Tempest", "Sturdy Metal"
+  ],
+  "gear": [
+    {"slot": "Helmet", "base": "Armour base (rare helmet - guide says stick with this, Crown of Eyes still being tested)",
+     "affixes": ["1. Maximum Life", "2. Increased Armour / Flat Armour", "3. Resistances", "4. Strength", "5. Maximum Mana or Mana Regen (optional)"],
+     "notes": "Mandatory: Idol of Eeshta (reduces skill Mana Costs and Totem Spirit Reservation - needs Wisdom of the Maji). Second socket: Tzamoto's Soul Core of Ferocity (+4 Maximum Rage)."},
+    {"slot": "Body Armour", "base": "Ornate Plate (rare Armour base) - aim for high life, 1700+ Armour and life regen",
+     "affixes": ["1. Increased Armour / Flat Armour", "2. Spirit", "3. Resistances", "4. Strength, Life Regen or '+#% of Armour also applies to Elemental Damage' (optional)"],
+     "notes": "Sockets: Idol of Maxarius (mandatory: +1 Charm slot and +1 Thunderstorm charge) + Soul Core of Jiquani (5% max Life) or Amanamu's Gaze; extra: Atziri's Soul Core of Vitality. Corruption can add a socket."},
+    {"slot": "Gloves", "base": "Armour base (rare)",
+     "affixes": ["1. +2 to Level of all Melee Skills (Mandatory)", "2. Maximum Life", "3. Strength", "4. Resistances", "5. '+#% of Armour also applies to Elemental Damage', adds Physical Damage to Attacks or Attack Speed (optional)"],
+     "notes": "Sockets: The Greatwolf's Rune of Claws (adds 5-12 Physical Damage) or Cadigan's Epiphany (extra jewel socket). Corruption can add a socket."},
+    {"slot": "Boots", "base": "Armour base (rare)",
+     "affixes": ["1. Movement Speed", "2. Maximum Life", "3. Strength", "4. Resistances", "5. '+#% of Armour also applies to Elemental Damage' or Strength (optional)"],
+     "notes": "If 35% Movement Speed: socket Farrul's Rune of the Chase (+5% MS). With Mageblood + Legacy of Sulphur: Emergent Vigour. Corruption can add a socket."},
+    {"slot": "Weapon", "base": "The Hammer of Faith (unique two-handed mace) or a rare two-handed mace",
+     "affixes": ["1. High Physical Damage DPS", "2. +# to Level of all Attack Skills / Melee Skills"],
+     "notes": "Used with Giant's Blood keystone (2H mace in one hand). If Strength is lacking, pick lower requirement or get Strength on rares. Optional 30% quality with Vaal Infusers. Sockets: 1x Fenumu's Rune of Agony + 1x Farrul's Rune of the Hunt; upgrade Iron Rune to Perfect with Masterwork Rune."},
+    {"slot": "Sceptre", "base": "Rare sceptre with Purity of Fire, Purity of Ice or Purity of Lightning",
+     "affixes": ["1. Spirit (as much as possible)", "2. Maximum Mana or Mana Regen (optional)"],
+     "notes": "Provides a free Purity aura. Socket Rune of Liberation (+1 Charm slot); if extra socket: Rabbit Idol (15% increased Spirit). Corruption can add a socket."},
+    {"slot": "Amulet", "base": "Rare amulet",
+     "affixes": ["1. +# to Level of all Melee Skills (ideally +3 or +4)", "2. Maximum Life", "3. Spirit", "4. Mana Regen, Maximum Mana or Strength (optional)"],
+     "notes": "Anoint: budget Bestial Rage (extra damage) / best Efficient Inscriptions (more totems via cheaper Spirit reservation)."},
+    {"slot": "Rings", "base": "Rare rings",
+     "affixes": ["1. Maximum Life", "2. Adds # to # Physical Damage to Attacks", "3. Resistances", "4. All Attributes, Mana Regen, Maximum Mana or Strength"],
+     "notes": "Flat Physical Damage to Attacks works with your totems. Use catalysts on rings to boost stats."},
+    {"slot": "Belt", "base": "Rare belt with Armour (Mageblood is the later best-in-slot)",
+     "affixes": ["1. Maximum Life", "2. Resistances", "3. Strength", "4. 200+ Armour, Maximum Mana or Mana Regen (optional)"],
+     "notes": "Min-max: Mageblood (Quicksilver / Sulphur / Silver flasks work with totems)."},
+    {"slot": "Jewels", "base": "Ruby Jewel (rare)",
+     "affixes": ["Increased Attack Damage", "Totem Damage", "Global Physical Damage", "Melee Damage", "Increased Life Regeneration", "Increased Armour", "Totem Placement Speed", "Maximum Rage"],
+     "notes": "Min-max: Heart of the Well (increased Armour from equipped Body Armour), Prism of Belief Diamond (+# to Level of all Sunder Skills), Megalomaniac Diamond, Pale Sovereign's Demand. Avoid Energy Shield bases; hybrid Armour/Evasion is fine with Iron Reflexes."}
+  ],
+  "flasks_charms": [
+    "Ultimate Life Flask and Ultimate Mana Flask: prefix Increased Amount Recovered; suffix # Charges gained per second.",
+    "No Charms in this setup - Sacred Flow gives +40 Spirit per empty Charm slot.",
+    "Optional rich upgrade: Rite of Passage charm with Spirit of the Boar (sacrifices 40 Spirit)."
+  ],
+  "endgame_checks": [
+    "Fire, Cold and Lightning Resistances capped at 75% (use the character sheet in game).",
+    "Chaos Resistance around 60%.",
+    "All 4 Ascendancy nodes unlocked: Sacred Flow, Reactive Growth, Avatar of Evolution, Wisdom of the Maji.",
+    "Ancestral Warrior Totem and Sunder levelled/quality; use Perfect Jeweller's Orbs for max supports on the main skill.",
+    "Campaign side quests completed (Valley of the Titans +1 Charm slot, Venom Draught, elemental Tattoos, Shark Fin / Rakiata's Lesson).",
+    "Charm slots empty (or only Rite of Passage with Spirit of the Boar).",
+    "Endgame gear bases: Ornate Plate with 1700+ Armour; Armour pieces with life/res/strength; The Hammer of Faith or high physical rare 2H mace.",
+    "Mandatory runes/idols socketed: Idol of Eeshta (helmet), Idol of Maxarius (body), Rune of Liberation (sceptre).",
+    "Enough Life Regeneration to sustain Berserk.",
+    "Weapon is in Weapon Slot II if using Rigwald's Ferocity."
+  ],
+  "common_mistakes": [
+    "Using Charms: you lose a lot of Spirit from Sacred Flow.",
+    "Forgetting to level Ancestral Warrior Totem and Sunder, or not using Perfect Jeweller's Orbs for max support gems.",
+    "Not unlocking all Ascendancy points / wrong Ascendancy.",
+    "Fire, Cold, Lightning resistances not capped at 75% (and low Chaos Resistance).",
+    "Skipping campaign side-quests for permanent bonuses.",
+    "Weapon in the wrong slot with Rigwald's Ferocity (big damage loss)."
+  ],
+  "waystone_avoid": [
+    "Players have 60% less Recovery Rate of Life and Energy Shield (deadly).",
+    "Monster Damage Penetrates 25% Elemental Resistances (deadly).",
+    "-15% maximum Player Resistances.",
+    "Monsters have 400% increased Critical Hit Chance and +45% Monster Critical Damage Bonus.",
+    "Monsters deal 40% of Damage as Extra Chaos (fine if Chaos Resistance is 75%)."
+  ]
+}

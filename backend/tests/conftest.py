@@ -12,4 +12,5 @@ def _no_real_pob2_engine(monkeypatch):
     monkeypatch.setattr(pob_engine, "warm_up", lambda: None)
     monkeypatch.setattr(pob_engine, "available", lambda: True)
     monkeypatch.setattr(pob_engine, "compare_item", lambda build_xml, item_text: None)
+    monkeypatch.setattr(pob_engine, "audit_items", lambda build_xml: None)
     monkeypatch.setattr(pob_engine, "equip_item", lambda build_xml, item_text, slot: None)

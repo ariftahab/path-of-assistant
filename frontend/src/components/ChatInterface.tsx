@@ -64,6 +64,7 @@ import BuildMemoryModal from "./BuildMemoryModal";
 import EquipmentPaperdoll from "./EquipmentPaperdoll";
 import ChatItemComparison from "./ChatItemComparison";
 import ChatToolbar from "./ChatToolbar";
+import ItemAnalyzerPanel from "./ItemAnalyzerPanel";
 import ItemPasteModal from "./ItemPasteModal";
 import SettingsModal from "./SettingsModal";
 import MarkdownRenderer from "./MarkdownRenderer";
@@ -102,7 +103,7 @@ function isBuildSource(text: string): boolean {
   );
 }
 
-type WorkspaceTab = "equipment" | "skills" | "tree";
+type WorkspaceTab = "equipment" | "skills" | "tree" | "analyzer";
 
 const EMPTY_MEMORY: CharacterMemory = {
   class_name: "",
@@ -1420,7 +1421,7 @@ export default function ChatInterface() {
             )}
           </header>
 
-          {/* Workspace View Tabs (Equipment / Skills / Passive Tree) */}
+          {/* Workspace View Tabs (Equipment / Skills / Analyzer / Passive Tree) */}
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2a1618] bg-[#0c0709]/85 px-4 py-2">
             <div className="flex flex-wrap items-center gap-1.5 whitespace-nowrap">
               <button
@@ -1455,6 +1456,18 @@ export default function ChatInterface() {
               >
                 <Network className="h-3.5 w-3.5" />
                 Passive Tree
+              </button>
+              <button
+                onClick={() => setWorkspaceTab("analyzer")}
+                className={`inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-xs font-medium transition ${
+                  workspaceTab === "analyzer"
+                    ? "border border-[#7a5828] bg-[#1e130b] text-[#f3dca4]"
+                    : "text-[#9c8985] hover:text-[#f3e9dc]"
+                }`}
+                title="Rate your equipped items against the poe-vault Totems Shaman guide"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                Item Analyzer
               </button>
               {zoneChip}
             </div>
@@ -1668,14 +1681,17 @@ export default function ChatInterface() {
             ) : workspaceTab === "equipment" ? (
               <EquipmentPaperdoll
                 items={activeVariant.items}
+                sessionId={activeSessionId}
                 onSelectElement={attachElement}
               />
-            ) : (
+            ) : workspaceTab === "skills" ? (
               <SkillsGrid
                 skills={activeVariant.skills}
                 gemRequirements={activeVariant.gem_requirements}
                 onSelectElement={attachElement}
               />
+            ) : (
+              <ItemAnalyzerPanel sessionId={activeSessionId} loadedBuild={loadedBuild} />
             )}
           </div>
         </div>

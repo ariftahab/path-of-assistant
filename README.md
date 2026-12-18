@@ -28,6 +28,8 @@
   - Automatically enriches items, skills, and support gems with real `poe2wiki.net` artwork and syncs your character into Build Memory.
 - **Visual Mobalytics Build Inspector:**
   - Paste any `mobalytics.gg/poe-2/builds/...` URL to extract items, skills, passives, and guide notes.
+- **Item Analyzer (workspace tab):**
+  - Rates every equipped item of your imported PoB2 character against the poe-vault Totems Shaman leveling guide, with a snapshot of DPS, Life, Mana/regen, Spirit, Armour and resists, per-item ratings, reasons, modifiers to look for, PoB2 removal impact, parsed item details and prefix/suffix tiers. Includes the Rage Totems Shaman Endgame guide tab.
 - **Build Environments & Persistent Memory (SQLite):**
   - Organize separate builds/characters into isolated environments with persistent chat history, stateful `agy` CLI conversation resume, smart context budgeting, and pinned Build Memory (`backend/data/sessions.db`).
 - **Deterministic Local PoE 2 Tools (`backend/scripts/poe2_tool.py`):**

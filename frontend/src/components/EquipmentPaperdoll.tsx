@@ -1,14 +1,43 @@
 "use client";
 
-import { useState } from "react";
-import { GripVertical, Shield } from "lucide-react";
-import { AttachedBuildElement, MobalyticsItem } from "@/lib/api";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { GripVertical, Loader2, Shield, Sparkles } from "lucide-react";
+import {
+  AttachedBuildElement,
+  ItemAnalyzerItem,
+  ItemAnalyzerResponse,
+  MobalyticsItem,
+  analyzeSessionItems,
+} from "@/lib/api";
 import { DRAG_MIME } from "./MobalyticsPanel";
+import ItemRatingPopover, { ratingStyle } from "./ItemRatingPopover";
 
 interface EquipmentPaperdollProps {
   items: MobalyticsItem[];
+  sessionId: string | null;
   onSelectElement: (el: AttachedBuildElement) => void;
 }
+
+type PopupAnchor = { left: number; right: number; top: number; bottomLimit?: number };
+
+const POB_TO_PAPERDOLL_SLOT: Record<string, string> = {
+  "Weapon 1": "mainHand",
+  "Weapon 2": "offHand",
+  Helmet: "helmet",
+  "Body Armour": "body",
+  Gloves: "gloves",
+  Boots: "boots",
+  Amulet: "amulet",
+  Belt: "belt",
+  "Ring 1": "leftRing",
+  "Ring 2": "rightRing",
+  "Ring 3": "extraRing",
+  "Flask 1": "flask1",
+  "Flask 2": "flask2",
+  "Charm 1": "charm1",
+  "Charm 2": "charm2",
+  "Charm 3": "charm3",
+};
 
 function makeItemElement(item: MobalyticsItem): AttachedBuildElement {
   return {
@@ -38,6 +67,9 @@ interface SlotBoxProps {
   imgClass?: string;
   onSelect: (el: AttachedBuildElement) => void;
   onHover: (item: MobalyticsItem | null) => void;
+  analyses: Record<string, ItemAnalyzerItem>;
+  onPopup: (item: ItemAnalyzerItem, anchor: PopupAnchor) => void;
+  onPopupLeave: () => void;
 }
 
 function SlotBox({
@@ -47,11 +79,31 @@ function SlotBox({
   imgClass = "max-h-[82%] max-w-[82%]",
   onSelect,
   onHover,
+  analyses,
+  onPopup,
+  onPopupLeave,
 }: SlotBoxProps) {
+  const analysis = item ? analyses[item.slot] : undefined;
+  const tagStyle = analysis ? ratingStyle(analysis.rating) : null;
   const handleDragStart = (e: React.DragEvent) => {
     if (!item) return;
     e.dataTransfer.setData(DRAG_MIME, JSON.stringify(makeItemElement(item)));
     e.dataTransfer.effectAllowed = "copy";
+  };
+
+  const handleMouseEnter = (e: React.MouseEvent<HTMLDivElement>) => {
+    onHover(item || null);
+    if (item && analysis) {
+      const rect = e.currentTarget.getBoundingClientRect();
+      onPopup(analysis, { left: rect.left, right: rect.right, top: rect.top });
+    } else {
+      onPopupLeave();
+    }
+  };
+
+  const handleMouseLeave = () => {
+    onHover(null);
+    onPopupLeave();
   };
 
   return (
@@ -59,12 +111,20 @@ function SlotBox({
       draggable={Boolean(item)}
       onDragStart={handleDragStart}
       onClick={() => item && onSelect(makeItemElement(item))}
-      onMouseEnter={() => onHover(item || null)}
-      onMouseLeave={() => onHover(null)}
+      onMouseEnter={handleMouseEnter}
+      onMouseLeave={handleMouseLeave}
       className={`group relative flex flex-col items-center justify-center rounded-sm border transition ${rarityBorder(
         item
       )} ${item ? "cursor-grab active:cursor-grabbing" : "opacity-55"} ${className}`}
     >
+      {analysis && tagStyle && (
+        <span
+          className="pointer-events-none absolute -top-2 left-1/2 z-20 -translate-x-1/2 whitespace-nowrap rounded-full px-1.5 py-[1px] text-[8px] font-bold uppercase tracking-wide shadow-sm"
+          style={{ backgroundColor: tagStyle.badgeBg, color: tagStyle.badgeFg }}
+        >
+          {analysis.rating}
+        </span>
+      )}
       {item ? (
         <>
           <GripVertical className="pointer-events-none absolute right-1 top-1 h-3 w-3 text-white/30 opacity-0 transition group-hover:opacity-100" />
@@ -97,9 +157,50 @@ function SlotBox({
 
 export default function EquipmentPaperdoll({
   items,
+  sessionId,
   onSelectElement,
 }: EquipmentPaperdollProps) {
   const [hovered, setHovered] = useState<MobalyticsItem | null>(null);
+  const [analysis, setAnalysis] = useState<ItemAnalyzerResponse | null>(null);
+  const [analyzing, setAnalyzing] = useState(false);
+  const [analyzeError, setAnalyzeError] = useState<string | null>(null);
+  const [popup, setPopup] = useState<{ item: ItemAnalyzerItem; anchor: PopupAnchor } | null>(null);
+  const inspectorRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setAnalysis(null);
+    setAnalyzeError(null);
+    setPopup(null);
+  }, [sessionId, items]);
+
+  const analyses = useMemo(() => {
+    const out: Record<string, ItemAnalyzerItem> = {};
+    for (const item of analysis?.items ?? []) {
+      const slot = POB_TO_PAPERDOLL_SLOT[item.slot];
+      if (slot) out[slot] = item;
+    }
+    return out;
+  }, [analysis]);
+
+  const showPopup = (item: ItemAnalyzerItem, anchor: PopupAnchor) => {
+    const bottomLimit = inspectorRef.current?.getBoundingClientRect().top;
+    setPopup({ item, anchor: { ...anchor, bottomLimit } });
+  };
+  const hidePopup = () => setPopup(null);
+
+  const runItemAnalyzer = async () => {
+    if (analyzing || !sessionId) return;
+    setAnalyzing(true);
+    setAnalyzeError(null);
+    try {
+      setAnalysis(await analyzeSessionItems(sessionId));
+    } catch (err) {
+      setAnalysis(null);
+      setAnalyzeError(err instanceof Error ? err.message : "Item Analyzer failed.");
+    } finally {
+      setAnalyzing(false);
+    }
+  };
 
   // Rune mods are also among `modifiers`; older imports hold a "Rune: <name>" line per rune there instead
   const hoveredRuneMods = hovered?.rune_mods ?? [];
@@ -123,10 +224,34 @@ export default function EquipmentPaperdoll({
 
   return (
     <div className="flex flex-col items-center py-4 [overflow-anchor:none]">
-      <div className="mb-3 text-xs text-[#9c8985]">
-        <span className="text-[#dfba78]">Drag</span> or <span className="text-[#dfba78]">click</span>{" "}
-        any gear piece to ask Assistant about its role, synergies, or upgrades.
+      <div className="mb-3 flex flex-wrap items-center justify-center gap-2.5 text-xs text-[#9c8985]">
+        <span>
+          <span className="text-[#dfba78]">Drag</span> or <span className="text-[#dfba78]">click</span>{" "}
+          any gear piece to ask Assistant about its role, synergies, or upgrades.
+        </span>
+        <button
+          type="button"
+          onClick={() => void runItemAnalyzer()}
+          disabled={analyzing || !sessionId}
+          className="inline-flex items-center gap-1.5 rounded border border-[#5c4527] bg-[#18110a] px-2.5 py-1 text-[11px] font-medium text-[#dfba78] transition hover:border-[#dfba78] disabled:opacity-50"
+          title="Rate every equipped item with your installed Path of Building 2"
+        >
+          {analyzing ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-[#dfba78]" />
+          ) : (
+            <Sparkles className="h-3.5 w-3.5 text-[#dfba78]" />
+          )}
+          {analysis ? "Re-run item analyzer" : "Run item analyzer"}
+        </button>
+        {analysis && (
+          <span className="text-[11px] text-[#8a7a5a]">Hover an item for its rating details</span>
+        )}
       </div>
+      {analyzeError && (
+        <div className="mb-3 max-w-xl rounded border border-[#8f2929]/60 bg-[#240d0f] px-3 py-1.5 text-xs text-[#f2a7a7]">
+          {analyzeError}
+        </div>
+      )}
 
       {/* Authentic PoE 2 Character Equipment Paperdoll */}
       <div className="w-full overflow-x-auto pb-1">
@@ -140,6 +265,9 @@ export default function EquipmentPaperdoll({
             className="col-start-1 row-start-1 row-span-2"
             onSelect={onSelectElement}
             onHover={setHovered}
+            analyses={analyses}
+            onPopup={showPopup}
+            onPopupLeave={hidePopup}
           />
 
           {/* Helmet (col 3, row 1) */}
@@ -149,6 +277,9 @@ export default function EquipmentPaperdoll({
             className="col-start-3 row-start-1"
             onSelect={onSelectElement}
             onHover={setHovered}
+            analyses={analyses}
+            onPopup={showPopup}
+            onPopupLeave={hidePopup}
           />
 
           {/* Off Hand (col 5, rows 1-2) */}
@@ -158,6 +289,9 @@ export default function EquipmentPaperdoll({
             className="col-start-5 row-start-1 row-span-2"
             onSelect={onSelectElement}
             onHover={setHovered}
+            analyses={analyses}
+            onPopup={showPopup}
+            onPopupLeave={hidePopup}
           />
 
           {/* Left Ring (col 2, row 2) */}
@@ -167,6 +301,9 @@ export default function EquipmentPaperdoll({
             className="col-start-2 row-start-2"
             onSelect={onSelectElement}
             onHover={setHovered}
+            analyses={analyses}
+            onPopup={showPopup}
+            onPopupLeave={hidePopup}
           />
 
           {/* Body Armour (col 3, rows 2-3) */}
@@ -176,6 +313,9 @@ export default function EquipmentPaperdoll({
             className="col-start-3 row-start-2 row-span-2"
             onSelect={onSelectElement}
             onHover={setHovered}
+            analyses={analyses}
+            onPopup={showPopup}
+            onPopupLeave={hidePopup}
           />
 
           {/* Amulet (col 4, row 1 bottom-aligned) */}
@@ -186,6 +326,9 @@ export default function EquipmentPaperdoll({
               className="h-[58px] w-full"
               onSelect={onSelectElement}
               onHover={setHovered}
+            analyses={analyses}
+            onPopup={showPopup}
+            onPopupLeave={hidePopup}
             />
           </div>
 
@@ -196,6 +339,9 @@ export default function EquipmentPaperdoll({
             className="col-start-4 row-start-2"
             onSelect={onSelectElement}
             onHover={setHovered}
+            analyses={analyses}
+            onPopup={showPopup}
+            onPopupLeave={hidePopup}
           />
 
           {/* Gloves (col 1-2 right-aligned, row 3) */}
@@ -206,6 +352,9 @@ export default function EquipmentPaperdoll({
               className="h-full w-[112px]"
               onSelect={onSelectElement}
               onHover={setHovered}
+            analyses={analyses}
+            onPopup={showPopup}
+            onPopupLeave={hidePopup}
             />
           </div>
 
@@ -217,6 +366,9 @@ export default function EquipmentPaperdoll({
               className="h-full w-[112px]"
               onSelect={onSelectElement}
               onHover={setHovered}
+            analyses={analyses}
+            onPopup={showPopup}
+            onPopupLeave={hidePopup}
             />
           </div>
 
@@ -227,6 +379,9 @@ export default function EquipmentPaperdoll({
             className="col-start-3 row-start-4"
             onSelect={onSelectElement}
             onHover={setHovered}
+            analyses={analyses}
+            onPopup={showPopup}
+            onPopupLeave={hidePopup}
           />
         </div>
 
@@ -238,6 +393,9 @@ export default function EquipmentPaperdoll({
             className="h-[88px] w-[54px]"
             onSelect={onSelectElement}
             onHover={setHovered}
+            analyses={analyses}
+            onPopup={showPopup}
+            onPopupLeave={hidePopup}
           />
           <SlotBox
             item={bySlot.charm1}
@@ -245,6 +403,9 @@ export default function EquipmentPaperdoll({
             className="h-[54px] w-[54px]"
             onSelect={onSelectElement}
             onHover={setHovered}
+            analyses={analyses}
+            onPopup={showPopup}
+            onPopupLeave={hidePopup}
           />
           <SlotBox
             item={bySlot.charm2}
@@ -252,6 +413,9 @@ export default function EquipmentPaperdoll({
             className="h-[54px] w-[54px]"
             onSelect={onSelectElement}
             onHover={setHovered}
+            analyses={analyses}
+            onPopup={showPopup}
+            onPopupLeave={hidePopup}
           />
           <SlotBox
             item={bySlot.charm3}
@@ -259,6 +423,9 @@ export default function EquipmentPaperdoll({
             className="h-[54px] w-[54px]"
             onSelect={onSelectElement}
             onHover={setHovered}
+            analyses={analyses}
+            onPopup={showPopup}
+            onPopupLeave={hidePopup}
           />
           <SlotBox
             item={bySlot.flask2}
@@ -266,13 +433,19 @@ export default function EquipmentPaperdoll({
             className="h-[88px] w-[54px]"
             onSelect={onSelectElement}
             onHover={setHovered}
+            analyses={analyses}
+            onPopup={showPopup}
+            onPopupLeave={hidePopup}
           />
         </div>
         </div>
       </div>
 
       {/* Live Hover Stat Inspector Strip (fixed height prevents scroll-bottom hover jitter) */}
-      <div className="mt-3 h-[120px] w-full max-w-[560px] overflow-y-auto rounded-lg border border-[#33181a] bg-[#0e0809]/95 px-4 py-2.5 text-xs">
+      <div
+        ref={inspectorRef}
+        className="mt-3 h-[120px] w-full max-w-[560px] overflow-y-auto rounded-lg border border-[#33181a] bg-[#0e0809]/95 px-4 py-2.5 text-xs"
+      >
         {hovered ? (
           <div>
             <div className="flex items-center justify-between gap-2">
@@ -310,6 +483,8 @@ export default function EquipmentPaperdoll({
           </div>
         )}
       </div>
+
+      {popup && <ItemRatingPopover item={popup.item} anchor={popup.anchor} />}
     </div>
   );
 }

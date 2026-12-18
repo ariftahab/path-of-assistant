@@ -272,3 +272,131 @@ function poa_compare(itemText)
 		slots = slots,
 	})
 end
+
+-- ---------------------------------------------------------------------------
+-- Item Analyzer: snapshot stats and the effect of removing each equipped item
+-- ---------------------------------------------------------------------------
+local AUDIT_STAT_KEYS = {
+	"FullDPS", "CombinedDPS", "TotalDPS", "TotalDotDPS", "AverageDamage",
+	"Life", "LifeRegen", "EnergyShield", "Mana", "ManaRegen", "ManaPerSecondCost",
+	"ManaUnreserved", "Spirit", "SpiritUnreserved", "Armour", "PhysicalDamageReduction",
+	"Evasion", "Ward", "FireResist", "ColdResist", "LightningResist", "ChaosResist",
+	"FireResistOverCap", "ColdResistOverCap", "LightningResistOverCap", "ChaosResistOverCap",
+	"EmptyCharms", "MovementSpeedMod", "EffectiveMovementSpeedMod", "TotalEHP",
+}
+
+local AUDIT_DELTA_KEYS = {
+	"CombinedDPS", "FullDPS", "TotalDPS", "TotalDotDPS",
+	"Life", "Mana", "ManaRegen", "ManaPerSecondCost", "LifeRegen",
+	"Spirit", "SpiritUnreserved", "Armour", "Evasion", "EnergyShield",
+	"PhysicalDamageReduction", "FireResist", "ColdResist", "LightningResist",
+	"ChaosResist", "MovementSpeedMod",
+}
+
+local function round4(v)
+	return math.floor(v * 10000 + 0.5) / 10000
+end
+
+local function pickAuditStats(output)
+	local stats = { }
+	if type(output) ~= "table" then return stats end
+	for _, key in ipairs(AUDIT_STAT_KEYS) do
+		local v = output[key]
+		if type(v) == "number" and v == v and v ~= math.huge and v ~= -math.huge then
+			stats[key] = round4(v)
+		elseif type(v) == "boolean" then
+			stats[key] = v
+		end
+	end
+	return stats
+end
+
+local function auditDiff(base, output)
+	local diffs = { }
+	if type(output) ~= "table" then return diffs end
+	for _, key in ipairs(AUDIT_DELTA_KEYS) do
+		local before = base[key]
+		local after = output[key]
+		if type(after) == "number" and after == after and after ~= math.huge and after ~= -math.huge then
+			if type(before) == "number" then
+				local delta = after - before
+				if math.abs(delta) > 0.0001 then diffs[key] = round4(delta) end
+			elseif before == nil and math.abs(after) > 0.0001 then
+				diffs[key] = round4(after)
+			end
+		end
+	end
+	return diffs
+end
+
+function poa_audit()
+	local build = currentBuild()
+	if not build or not build.itemsTab or not build.calcsTab then
+		return json.encode({ ok = false, error = "No build loaded." })
+	end
+	local itemsTab = build.itemsTab
+	local calcsTab = build.calcsTab
+	if not calcsTab.mainOutput then
+		return json.encode({ ok = false, error = "PoB2 could not calculate this build." })
+	end
+	local calcFunc, calcBase = calcsTab:GetMiscCalculator()
+	if not calcFunc or not calcBase then
+		return json.encode({ ok = false, error = "PoB2 could not calculate this build." })
+	end
+	local useFullDPS = (calcBase.FullDPS or 0) > 0
+	local base = useFullDPS and calcFunc({ }, true) or calcBase
+	local out = {
+		ok = true,
+		base = pickAuditStats(base),
+		minion = pickAuditStats(base.Minion),
+		slots = { },
+		mainSkill = { socketGroup = build.mainSocketGroup },
+	}
+	local env = calcsTab.mainEnv
+	if env and env.player and env.player.mainSkill then
+		local ms = env.player.mainSkill
+		out.mainSkill.name = ms.activeEffect and ms.activeEffect.grantedEffect and ms.activeEffect.grantedEffect.name or ms.name
+	end
+	local sg = build.skillsTab and build.skillsTab.socketGroupList and build.skillsTab.socketGroupList[build.mainSocketGroup]
+	if sg then
+		local gems = { }
+		for _, gem in ipairs(sg.gemList or { }) do
+			if gem.enabled ~= false and gem.grantedEffect then
+				table.insert(gems, gem.grantedEffect.name)
+			end
+		end
+		out.mainSkill.gems = gems
+	end
+	for slotName, slot in pairs(itemsTab.slots) do
+		local item = slot.selItemId and itemsTab.items[slot.selItemId]
+		if item and slot.selItemId ~= 0 then
+			local entry = {
+				slotName = slotName,
+				label = slot.label,
+				selItemId = slot.selItemId,
+				weaponSet = slot.weaponSet,
+				inactive = slot.inactive,
+				nodeId = slot.nodeId,
+				itemName = item.name,
+				baseName = item.baseName,
+				rarity = item.rarity,
+				typeLine = item.typeLine,
+				itemLevel = item.itemLevel or (item.base and item.base.dropLevel),
+			}
+			local okRaw, raw = pcall(function() return item:BuildRaw() end)
+			if okRaw and raw then entry.raw = raw end
+			local ok, output = pcall(calcFunc, { repSlotName = slotName, repItem = nil }, useFullDPS)
+			if ok and type(output) == "table" then
+				entry.remove = {
+					stats = pickAuditStats(output),
+					deltas = auditDiff(base, output),
+				}
+			else
+				entry.remove = { error = tostring(output) }
+			end
+			table.insert(out.slots, entry)
+		end
+	end
+	table.sort(out.slots, function(a, b) return tostring(a.slotName) < tostring(b.slotName) end)
+	return json.encode(out)
+end

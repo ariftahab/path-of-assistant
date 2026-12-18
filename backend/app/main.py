@@ -25,6 +25,7 @@ from app.agent import stream_poe2_chat
 from app.app_settings import router as app_settings_router
 from app.cache import cache
 from app.config import get_settings
+from app.item_analyzer import analyze_audit, get_endgame_guide
 from app.item_compare import SLOT_LABELS, character_unavailable, compare_item_against_build, normalise_slot
 from app.item_parser import NOT_AN_ITEM_MESSAGE, looks_like_item_copy, parse_poe2_items, parse_single_item
 from app.item_translate import (
@@ -169,6 +170,10 @@ class ParseItemRequest(BaseModel):
     raw_text: str = Field(..., min_length=1, max_length=20000)
 
 
+class ItemAnalyzerRequest(BaseModel):
+    session_id: str | None = None
+
+
 class OverlayCompareRequest(BaseModel):
     raw_text: str = Field(..., min_length=1, max_length=20000)
     session_id: str | None = None
@@ -291,6 +296,60 @@ async def passive_tree_layout_endpoint():
 async def parse_item_endpoint(req: ParseItemRequest):
     items = parse_poe2_items(req.raw_text)
     return {"count": len(items), "items": items}
+
+
+@app.get("/api/item-analyzer/endgame")
+async def item_analyzer_endgame_endpoint():
+    return get_endgame_guide()
+
+
+@app.post("/api/item-analyzer/audit")
+async def item_analyzer_audit_endpoint(req: ItemAnalyzerRequest):
+    """Rate every equipped item of a session's PoB2 build with the user's installed PoB2."""
+    if req.session_id:
+        session = session_store.get_session(req.session_id, include_messages=False, include_build=True)
+        if not session:
+            raise HTTPException(status_code=404, detail="That session does not exist.")
+    else:
+        session = _resolve_active_overlay_session(None)
+    if not session:
+        raise HTTPException(status_code=400, detail="Open a PoB2 character session first.")
+    loaded_build = session.get("loaded_build")
+    if not loaded_build:
+        raise HTTPException(
+            status_code=400,
+            detail="No build is loaded in this session. Import a character from Path of Building 2 first.",
+        )
+    if not pob_engine.available():
+        why = getattr(pob_engine, "unavailable_reason", lambda: None)() or {"code": "pob2_not_installed"}
+        if why.get("code") == "engine_paused":
+            minutes = max(1, int((float(why.get("retry_in_s") or 0) + 59) // 60))
+            detail = (
+                f"The PoB2 engine is paused for about {minutes} more minute"
+                f"{'s' if minutes != 1 else ''} after repeated failures. Try again then."
+            )
+        else:
+            detail = "Path of Building 2 was not found on this PC, so the Item Analyzer cannot calculate item impact."
+        raise HTTPException(status_code=503, detail=detail)
+    xml_text = read_build_xml(loaded_build)
+    if not xml_text:
+        if _is_pob2_build(loaded_build):
+            detail = (
+                "This session has no PoB2 build snapshot. Import the build from PoB2 again or press "
+                "Refresh PoB2, then run the audit."
+            )
+        else:
+            detail = (
+                "This session's build is not a PoB2 build (for example a Mobalytics guide), so the Item "
+                "Analyzer cannot audit it. Import your character from Path of Building 2 to use it."
+            )
+        raise HTTPException(status_code=400, detail=detail)
+    data = await asyncio.to_thread(pob_engine.audit_items, xml_text)
+    if not data or data.get("error"):
+        reason = data.get("error") if data else (getattr(pob_engine, "last_error", "") or "")
+        detail = "PoB2 could not audit this build" + (f": {reason}" if reason else ".")
+        raise HTTPException(status_code=502, detail=detail)
+    return analyze_audit(data, loaded_build=loaded_build)
 
 
 @app.get("/api/sessions")

@@ -13,6 +13,7 @@ This repository is a local-first **Path of Exile 2** Hybrid Workspace (FastAPI b
 - `backend/app/main.py` — FastAPI API (`/api/chat`, `/api/sessions`, `/api/mobalytics/parse`, `/api/pob/import`, `/api/pob/sync-local`, `/api/passive-tree/layout`) + `/api/overlay/*` (state, compare-item, config, launch, SSE events) + serves static `frontend/out`.
 - `backend/app/passive_tree.py` + `backend/data/tree.json` — PoE 2 v1.0 Passive Skill Tree (5,422 nodes, BFS shortest-path & stat aggregation).
 - `backend/app/item_parser.py` — Deterministic PoE 2 `Ctrl+C` item DPS & resistance parser.
+- `backend/app/item_analyzer.py` — Item Analyzer: rates every equipped item of the session's PoB2 build against the poe-vault Totems Shaman guide (uses `pob_engine.audit_items` / `poa_audit` for removal deltas, affix tiers from PoB2's `ModItem.lua` / `ModFlask.lua`, plus the endgame guide JSON `backend/data/item_analyzer_endgame.json`). UI: workspace tab `ItemAnalyzerPanel.tsx` + `EndgameGuidePanel.tsx`.
 - `backend/app/pob_parser.py` — Path of Building 2 share code, `pobb.in`, and local XML importer (extracts authoritative `<PlayerStat>` & `<Config>` + `poe2wiki.net` artwork enrichment).
 - `backend/app/mobalytics_parser.py` — Visual Mobalytics build inspector.
 - `backend/app/sessions.py` — SQLite Build Environments & persistent chat memory (`backend/data/sessions.db`, gitignored).

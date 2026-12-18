@@ -32,6 +32,8 @@ LOAD_TIMEOUT_S = 30.0
 COMPARE_TIMEOUT_S = 10.0
 # An equip recalculates, saves and re-loads the build inside the worker
 EQUIP_TIMEOUT_S = 30.0
+# An item audit asks PoB2 for one removal calculation per equipped slot
+AUDIT_TIMEOUT_S = 30.0
 # After PoB2 fails to start (e.g. a PoB2 update changed its internals) stop retrying for a while,
 # so every in-game Ctrl+C does not wait on a doomed boot.
 FAILURE_BACKOFF_S = 600.0
@@ -302,6 +304,12 @@ class PobEngine:
             return None
         payload = {"op": "compare", "item": pob_safe_item_text(item_text)}
         return self._run_item_op(build_xml, payload, COMPARE_TIMEOUT_S, "compare")
+
+    def audit_items(self, build_xml: str) -> dict[str, Any] | None:
+        """Snapshot the loaded build and the PoB2 stat change from removing each equipped item."""
+        if not build_xml or not self.available():
+            return None
+        return self._run_item_op(build_xml, {"op": "audit"}, AUDIT_TIMEOUT_S, "audit")
 
     def equip_item(self, build_xml: str, item_text: str, slot: str) -> dict[str, Any] | None:
         """Put ``item_text`` into ``slot`` (a PoB2 slot name such as "Ring 2") of ``build_xml``.

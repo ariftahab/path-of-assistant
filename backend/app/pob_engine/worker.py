@@ -135,6 +135,8 @@ def main() -> int:
             elif op == "equip":
                 arg = json.dumps({"item": str(req.get("item") or ""), "slot": str(req.get("slot") or "")})
                 _reply(json.loads(lua.call("poa_equip", arg)))
+            elif op == "audit":
+                _reply(json.loads(lua.call("poa_audit", "")))
             else:
                 _reply({"ok": False, "error": f"unknown op: {op}"})
         except Exception as exc:  # noqa: BLE001 - one bad request must not kill the worker

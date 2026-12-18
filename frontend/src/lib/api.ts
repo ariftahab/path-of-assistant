@@ -789,3 +789,102 @@ export async function launchInGameOverlay(): Promise<{
   }
   return res.json();
 }
+
+export interface ItemAnalyzerDetails {
+  rarity: string;
+  item_level: string | null;
+  level_req: string | null;
+  quality: string | null;
+  sockets: string;
+  runes: string[];
+  props: Record<string, string>;
+  implicits: string[];
+  explicits: string[];
+  corrupted: boolean;
+}
+
+export interface ItemAnalyzerAffix {
+  type: string;
+  affix: string;
+  tier: number | null;
+  level: number | null;
+  lines: string[];
+}
+
+export interface ItemAnalyzerItem {
+  slot: string;
+  kind: string;
+  name: string;
+  short_name: string;
+  base: string;
+  rarity: string;
+  ilvl: string | number | null;
+  is_unique: boolean;
+  rating: string;
+  flags: string[];
+  reason: string;
+  look_for: string;
+  impact: string;
+  details: ItemAnalyzerDetails;
+  affixes: ItemAnalyzerAffix[];
+}
+
+export interface ItemAnalyzerResponse {
+  ok: boolean;
+  generated_at: string;
+  res_penalty: number;
+  base: Record<string, number | boolean | string | null>;
+  main_skill: { name?: string; socketGroup?: number; gems?: string[] };
+  character: {
+    title: string;
+    class_name: string;
+    ascendancy: string;
+    level?: string | number | null;
+  } | null;
+  items: ItemAnalyzerItem[];
+  report: string;
+}
+
+export interface EndgameGuide {
+  title: string;
+  build_name: string;
+  level: number;
+  class: string;
+  guide_url: string;
+  poe_ninja_url: string;
+  summary_cards: { title: string; value: string; sub: string }[];
+  mechanics: string[];
+  rotation: string[];
+  tips: string[];
+  gems: { name: string; role: string; supports: string[]; note: string }[];
+  keystones: string[];
+  notables: string[];
+  gear: { slot: string; base: string; affixes: string[]; notes: string }[];
+  flasks_charms: string[];
+  endgame_checks: string[];
+  common_mistakes: string[];
+  waystone_avoid: string[];
+}
+
+export async function analyzeSessionItems(sessionId?: string | null): Promise<ItemAnalyzerResponse> {
+  const res = await fetch(`${API_BASE}/api/item-analyzer/audit`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ session_id: sessionId || null }),
+  });
+  if (!res.ok) {
+    let detail = `Item Analyzer failed (${res.status})`;
+    try {
+      const err = await res.json();
+      if (typeof err?.detail === "string") detail = err.detail;
+    } catch {}
+    throw new Error(detail);
+  }
+  return res.json();
+}
+
+export async function getEndgameGuide(): Promise<EndgameGuide> {
+  const res = await fetch(`${API_BASE}/api/item-analyzer/endgame`);
+  if (!res.ok) throw new Error(`Could not load the endgame guide (${res.status})`);
+  return res.json();
+}
