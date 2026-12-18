@@ -27,7 +27,26 @@ if (-not (Test-ServerReady)) {
     }
 }
 
-# Launch in standalone desktop app mode (no address bar, no tabs)
+# Prefer native WebView2 window via pywebview (already in requirements.txt):
+# lighter than a full Chrome/Edge profile and opens external links in the default browser.
+$PythonwExe = Join-Path $BackendDir ".venv\Scripts\pythonw.exe"
+$DesktopApp = Join-Path $BackendDir "desktop_app.py"
+$PyWebViewPkg = Join-Path $BackendDir ".venv\Lib\site-packages\webview"
+$WebView2Keys = @(
+    "HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}",
+    "HKLM:\SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}",
+    "HKCU:\SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+)
+$HasWebView2 = ($WebView2Keys | Where-Object { Test-Path $_ } | Select-Object -First 1) -ne $null
+
+if ($HasWebView2 -and (Test-Path $PythonwExe) -and (Test-Path $DesktopApp) -and (Test-Path $PyWebViewPkg)) {
+    Start-Process -FilePath $PythonwExe `
+        -ArgumentList "`"$DesktopApp`"", "$Url" `
+        -WorkingDirectory $BackendDir
+    exit 0
+}
+
+# Fallback: launch in standalone browser app mode (no address bar, no tabs)
 $BrowserPaths = @(
     "$env:ProgramFiles\Google\Chrome\Application\chrome.exe",
     "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe",
