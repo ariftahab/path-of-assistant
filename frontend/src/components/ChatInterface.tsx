@@ -36,6 +36,7 @@ import {
   ChatComparison,
   ClientLogState,
   MobalyticsBuild,
+  ItemAnalyzerTarget,
   ModelMode,
   ParsedPoEItem,
   SessionSummary,
@@ -50,6 +51,7 @@ import {
   getOverlayEventsUrl,
   getOverlayState,
   getSession,
+  getAnalyzerTarget,
   importPoB2Build,
   launchInGameOverlay,
   listSessions,
@@ -65,6 +67,7 @@ import EquipmentPaperdoll from "./EquipmentPaperdoll";
 import ChatItemComparison from "./ChatItemComparison";
 import ChatToolbar from "./ChatToolbar";
 import ItemAnalyzerPanel from "./ItemAnalyzerPanel";
+import ItemAnalyzerTargetModal from "./ItemAnalyzerTargetModal";
 import ItemPasteModal from "./ItemPasteModal";
 import SettingsModal from "./SettingsModal";
 import MarkdownRenderer from "./MarkdownRenderer";
@@ -323,6 +326,8 @@ export default function ChatInterface() {
   const [clientLog, setClientLog] = useState<ClientLogState | null>(null);
   const [showLocalChanges, setShowLocalChanges] = useState(false);
   const [loadedBuild, setLoadedBuild] = useState<MobalyticsBuild | null>(null);
+  const [analyzerTarget, setAnalyzerTarget] = useState<ItemAnalyzerTarget | null>(null);
+  const [targetModalOpen, setTargetModalOpen] = useState(false);
   const [activeVariantIdx, setActiveVariantIdx] = useState(0);
   const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>("equipment");
 
@@ -420,6 +425,24 @@ export default function ChatInterface() {
       }
     })();
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    setAnalyzerTarget(null);
+    if (!activeSessionId) {
+      return;
+    }
+    getAnalyzerTarget(activeSessionId)
+      .then((target) => {
+        if (!cancelled) setAnalyzerTarget(target);
+      })
+      .catch(() => {
+        if (!cancelled) setAnalyzerTarget(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSessionId]);
 
   useEffect(() => {
     const container = messagesContainerRef.current;
@@ -1464,7 +1487,7 @@ export default function ChatInterface() {
                     ? "border border-[#7a5828] bg-[#1e130b] text-[#f3dca4]"
                     : "text-[#9c8985] hover:text-[#f3e9dc]"
                 }`}
-                title="Rate your equipped items against the poe-vault Totems Shaman guide"
+                title="Rate your equipped items against your uploaded target build"
               >
                 <Sparkles className="h-3.5 w-3.5" />
                 Item Analyzer
@@ -1682,6 +1705,8 @@ export default function ChatInterface() {
               <EquipmentPaperdoll
                 items={activeVariant.items}
                 sessionId={activeSessionId}
+                analyzerTarget={analyzerTarget}
+                onManageTarget={() => setTargetModalOpen(true)}
                 onSelectElement={attachElement}
               />
             ) : workspaceTab === "skills" ? (
@@ -1691,7 +1716,12 @@ export default function ChatInterface() {
                 onSelectElement={attachElement}
               />
             ) : (
-              <ItemAnalyzerPanel sessionId={activeSessionId} loadedBuild={loadedBuild} />
+              <ItemAnalyzerPanel
+                sessionId={activeSessionId}
+                loadedBuild={loadedBuild}
+                analyzerTarget={analyzerTarget}
+                onManageTarget={() => setTargetModalOpen(true)}
+              />
             )}
           </div>
         </div>
@@ -2343,6 +2373,14 @@ export default function ChatInterface() {
         onEquipped={handleItemEquipped}
         onAskAI={handleAskAboutItem}
         askAIDisabled={isStreaming}
+      />
+
+      <ItemAnalyzerTargetModal
+        isOpen={targetModalOpen}
+        sessionId={activeSessionId}
+        currentTarget={analyzerTarget}
+        onClose={() => setTargetModalOpen(false)}
+        onSaved={(target) => setAnalyzerTarget(target)}
       />
 
       <SettingsModal isOpen={settingsOpen} onClose={() => setSettingsOpen(false)} />

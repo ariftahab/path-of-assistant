@@ -1,0 +1,240 @@
+{
+  "sources": {
+    "conquestcapped": {
+      "title": "ConquestCapped — PoE 2 Leveling Gear by Slot",
+      "url": "https://conquestcapped.com/guides/path-of-exile-2/best-leveling-gear/"
+    },
+    "mobalytics": {
+      "title": "Mobalytics — PoE 2 Equipment Guide",
+      "url": "https://mobalytics.gg/poe-2/guides/equipment-guide"
+    },
+    "genshinlab": {
+      "title": "GenshinLab — PoE 2 Equipment Guide",
+      "url": "https://genshinlab.com/poe2/path-of-exile-2-equipment-guide/#elementor-toc__heading-anchor-"
+    },
+    "fextralife": {
+      "title": "Path of Exile 2 Wiki (Fextralife)",
+      "url": "https://pathofexile2.wiki.fextralife.com/"
+    },
+    "poe2wiki": {
+      "title": "PoE 2 Wiki (poe2wiki.net)",
+      "url": "https://www.poe2wiki.net/"
+    }
+  },
+  "overall_tips": [
+    {
+      "text": "Leveling priority: movement speed on boots, weapon damage, elemental resistances, life or Energy Shield, mana sustain, then attributes.",
+      "source": "conquestcapped"
+    },
+    {
+      "text": "Keep elemental resistances above ~30% after the act penalty while leveling, then cap Fire, Cold and Lightning at 75% before your first Waystones.",
+      "source": "conquestcapped"
+    }
+  ],
+  "slot_tips": {
+    "helmet": [
+      {
+        "text": "Helmet: life or Energy Shield + one or two resistances; casters can add maximum mana, attack builds accuracy.",
+        "source": "conquestcapped"
+      },
+      {
+        "text": "Check rare drops for life + resistances before the next act; cap resistances on every slot you can.",
+        "source": "mobalytics"
+      }
+    ],
+    "body": [
+      {
+        "text": "Body armour: high life or Energy Shield and resistances; Spirit is valuable for minion, herald and reservation-heavy builds.",
+        "source": "conquestcapped"
+      },
+      {
+        "text": "Pick the armour base your build scales with (Armour, Evasion, Energy Shield or hybrid) and upgrade its base as you level.",
+        "source": "mobalytics"
+      }
+    ],
+    "gloves": [
+      {
+        "text": "Gloves: attack builds want flat added damage and attack speed; casters treat them as a defence slot (life/ES + resistances).",
+        "source": "conquestcapped"
+      },
+      {
+        "text": "Do not overpay for gloves while leveling; life and resistances keep you alive through act bosses.",
+        "source": "genshinlab"
+      }
+    ],
+    "boots": [
+      {
+        "text": "Boots: movement speed first (10% early, 15–20% through mid campaign, 25% from item level 46), then life and resistances.",
+        "source": "conquestcapped"
+      },
+      {
+        "text": "Upgrade boots whenever a higher movement-speed tier is available; it saves time in every zone.",
+        "source": "conquestcapped"
+      }
+    ],
+    "belt": [
+      {
+        "text": "Belt: maximum Life, resistances and flask charges; charm slots matter when your build uses Sacred Flow or charms.",
+        "source": "conquestcapped"
+      },
+      {
+        "text": "Keep the belt's flask and charm implicit useful; do not replace a charm-slot belt with one that loses slots.",
+        "source": "mobalytics"
+      }
+    ],
+    "amulet": [
+      {
+        "text": "Amulet: skill-type levels (+Spell, Melee, Projectile, Minion or Trap), life, mana regeneration and resistances are the usual leveling stats.",
+        "source": "conquestcapped"
+      },
+      {
+        "text": "Attributes and mana regeneration on the amulet can fix gem or gear requirements before you find a rare upgrade.",
+        "source": "genshinlab"
+      }
+    ],
+    "ring": [
+      {
+        "text": "Rings: use resistance bases (Ruby/Sapphire/Topaz/Prismatic) plus life; attack builds add flat damage, casters add mana regeneration or cast speed.",
+        "source": "conquestcapped"
+      },
+      {
+        "text": "Both ring slots are the easiest place to patch your lowest elemental resistance before an act boss.",
+        "source": "mobalytics"
+      }
+    ],
+    "weapon": [
+      {
+        "text": "Weapons fall behind faster than any other slot; replace them roughly every 5–7 levels with a higher base or better damage roll.",
+        "source": "conquestcapped"
+      },
+      {
+        "text": "For attacks look for flat added damage and % increased Physical Damage; for spells, +spell skill levels and spell damage dominate.",
+        "source": "conquestcapped"
+      }
+    ],
+    "offhand": [
+      {
+        "text": "Off-hand: shields give life, resistances and block; focuses give Energy Shield, mana and spell damage; quivers add flat damage and attack speed.",
+        "source": "conquestcapped"
+      },
+      {
+        "text": "Use the off-hand to cover a missing resistance or mana sustain rather than chasing extra damage while leveling.",
+        "source": "genshinlab"
+      }
+    ],
+    "flask": [
+      {
+        "text": "Flasks: upgrade to the newest flask tier you can use; desirable affixes are increased recovery (prefix) and charges gained / reduced charges per use (suffix).",
+        "source": "conquestcapped"
+      },
+      {
+        "text": "Keep your Life Flask useful in an emergency: increased recovery and charge generation beat niche utility while leveling.",
+        "source": "mobalytics"
+      }
+    ],
+    "charm": [
+      {
+        "text": "Charms: freeze, stun and slow protection are the safest leveling defaults; swap the matching elemental charm for a boss.",
+        "source": "conquestcapped"
+      },
+      {
+        "text": "If your build allocates Sacred Flow, every empty charm slot gives Spirit — keep charm slots empty on purpose.",
+        "source": "poe2wiki"
+      }
+    ],
+    "other": [
+      {
+        "text": "Upgrade items with the stats your build actually needs; a rare with 2–3 right mods carries you as well as a unique while leveling.",
+        "source": "conquestcapped"
+      }
+    ]
+  },
+  "archetype_tips": {
+    "spell": {
+      "weapon": [
+        {
+          "text": "Spell weapons: +levels to your spell skills and % increased/ more Spell Damage are the main priorities; cast speed is a bonus.",
+          "source": "conquestcapped"
+        }
+      ],
+      "gloves": [
+        {
+          "text": "Casters use gloves mostly for life/Energy Shield and resistances rather than added global damage.",
+          "source": "conquestcapped"
+        }
+      ],
+      "ring": [
+        {
+          "text": "Caster rings: mana regeneration or maximum mana and cast speed on a resistance base with life if possible.",
+          "source": "conquestcapped"
+        }
+      ],
+      "amulet": [
+        {
+          "text": "Caster amulets: +1 (or higher) to all Spell Skills is a big boost; add mana regeneration and life.",
+          "source": "conquestcapped"
+        }
+      ]
+    },
+    "attack": {
+      "weapon": [
+        {
+          "text": "Attack weapons: flat added damage and % increased Physical Damage are prefixes; attack speed and weapon skill levels are suffixes.",
+          "source": "conquestcapped"
+        }
+      ],
+      "gloves": [
+        {
+          "text": "Attack gloves: flat added damage to attacks and attack speed are damage rolls; do not sacrifice life and resists for tiny rolls.",
+          "source": "conquestcapped"
+        }
+      ],
+      "ring": [
+        {
+          "text": "Attack rings: flat damage to attacks and life on top of a resistance base are ideal early damage upgrades.",
+          "source": "conquestcapped"
+        }
+      ],
+      "amulet": [
+        {
+          "text": "Attack amulets: +levels to your weapon skill type (Melee/Projectile) then attributes, life and resistances.",
+          "source": "conquestcapped"
+        }
+      ]
+    },
+    "minion": {
+      "weapon": [
+        {
+          "text": "Minion weapons: a sceptre with +Level of all Minion Skills and increased Spirit is the standard target.",
+          "source": "conquestcapped"
+        }
+      ],
+      "helmet": [
+        {
+          "text": "Minion helmets can roll +Level of all Minion Skills; otherwise prioritise life/ES, resistances and Spirit.",
+          "source": "conquestcapped"
+        }
+      ],
+      "body": [
+        {
+          "text": "Minion body armour: Spirit and life/ES with resistances lets you reserve more minions.",
+          "source": "conquestcapped"
+        }
+      ]
+    },
+    "trap": {
+      "weapon": [
+        {
+          "text": "Trap weapons: % increased Physical Damage, flat physical damage and +Level of all Trap Skills are the priorities.",
+          "source": "conquestcapped"
+        }
+      ],
+      "gloves": [
+        {
+          "text": "Trap builds want flat damage to attacks on gloves and rings early, then life and resistances.",
+          "source": "conquestcapped"
+        }
+      ]
+    }
+  }
+}

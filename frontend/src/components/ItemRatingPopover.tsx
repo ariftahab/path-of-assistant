@@ -1,7 +1,7 @@
 "use client";
 
 import { useLayoutEffect, useRef, useState } from "react";
-import { ItemAnalyzerItem } from "@/lib/api";
+import { ItemAnalyzerItem, ItemAnalyzerLookForBlock, ItemAnalyzerLookForItem } from "@/lib/api";
 
 const RATING_STYLES: Record<
   string,
@@ -20,7 +20,113 @@ export function ratingStyle(rating?: string | null) {
   return (rating && RATING_STYLES[rating]) || RATING_FALLBACK;
 }
 
-function ImpactText({ text }: { text: string }) {
+const STATUS_STYLE: Record<string, { symbol: string; color: string }> = {
+  met: { symbol: "✓", color: "#7fe093" },
+  partial: { symbol: "◐", color: "#f0a35c" },
+  missing: { symbol: "✕", color: "#e06666" },
+  info: { symbol: "◆", color: "#7fd0e8" },
+};
+
+const BLOCK_STYLE: Record<string, { label: string; color: string }> = {
+  target: { label: "TARGET BUILD", color: "#c9a96a" },
+  build: { label: "YOUR BUILD NEEDS", color: "#7fd0e8" },
+  general: { label: "GENERAL GUIDANCE", color: "#b58ac9" },
+};
+
+function legacyBlocks(text: string): ItemAnalyzerLookForBlock[] {
+  const parts = (text || "")
+    .split(";")
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (!parts.length) return [];
+  return [{
+    source: "general",
+    title: "LOOK FOR",
+    items: parts.map((part) => ({
+      text: part,
+      status: part.toLowerCase().startsWith("gear totals") ? "info" : "info",
+    })),
+  }];
+}
+
+function LookForEntry({ entry }: { entry: ItemAnalyzerLookForItem }) {
+  const optional = Boolean(entry.optional);
+  const status = optional && entry.status === "missing" ? "info" : (entry.status || "info");
+  const style = STATUS_STYLE[status] || STATUS_STYLE.info;
+  const color = optional ? "#8a7a5a" : style.color;
+  return (
+    <div className="flex gap-2 text-[12px] leading-snug">
+      <span className="mt-0.5 shrink-0 text-[11px] font-bold" style={{ color }}>
+        {style.symbol}
+      </span>
+      <span className={optional ? "text-[#8a8a80]" : "text-[#d5eaf2]"}>
+        {entry.text}
+        {optional && <span className="ml-1 text-[10px] text-[#8a7a5a]">(optional)</span>}
+        {entry.source_title && entry.source_id !== "pob2" && (
+          <span className="ml-1.5 text-[10px] text-[#8a7a5a]">
+            —{" "}
+            {entry.url ? (
+              <a
+                href={entry.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline decoration-[#5c5036] underline-offset-2 hover:text-[#dfba78]"
+              >
+                {entry.source_title}
+              </a>
+            ) : (
+              entry.source_title
+            )}
+          </span>
+        )}
+      </span>
+    </div>
+  );
+}
+
+export function LookForBlocks({
+  blocks,
+  fallbackText,
+  compact = false,
+}: {
+  blocks?: ItemAnalyzerLookForBlock[] | null;
+  fallbackText?: string;
+  compact?: boolean;
+}) {
+  const useBlocks = blocks && blocks.length > 0 ? blocks : legacyBlocks(fallbackText || "");
+  if (!useBlocks.length) return null;
+  return (
+    <div>
+      <div className="text-[11px] font-bold text-[#7fd0e8]">LOOK FOR</div>
+      <div className={`mt-1 ${compact ? "space-y-2" : "space-y-2.5"}`}>
+        {useBlocks.map((block, bi) => {
+          const style = BLOCK_STYLE[block.source] || { label: block.title, color: "#7fd0e8" };
+          const visibleLabel =
+            block.source === "target" && block.title
+              ? block.title.replace(/^Target:\s*/i, "")
+              : style.label;
+          return (
+            <div key={`${block.source}-${bi}`}>
+              <div
+                className="text-[10px] font-bold uppercase tracking-wide"
+                style={{ color: style.color }}
+              >
+                {block.source === "target" ? `TARGET · ${visibleLabel}` : visibleLabel}
+              </div>
+              <div className="mt-0.5 space-y-1">
+                {block.items.map((entry, i) => (
+                  <LookForEntry key={`${entry.text}-${i}`} entry={entry} />
+                ))}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+export function ImpactText({ text }: { text: string }) {
   return (
     <div className="text-[12px] leading-relaxed text-[#a99577]">
       <span className="mr-2 text-[11px] font-bold text-[#e58a6a]">IF REMOVED</span>
@@ -53,10 +159,6 @@ interface ItemRatingPopoverProps {
 
 export default function ItemRatingPopover({ item, anchor }: ItemRatingPopoverProps) {
   const style = ratingStyle(item.rating);
-  const parts = item.look_for
-    .split(";")
-    .map((p) => p.trim())
-    .filter(Boolean);
   const popupRef = useRef<HTMLDivElement | null>(null);
   const [popupHeight, setPopupHeight] = useState(0);
 
@@ -65,12 +167,12 @@ export default function ItemRatingPopover({ item, anchor }: ItemRatingPopoverPro
     if (height && height !== popupHeight) setPopupHeight(height);
   }, [item, popupHeight]);
 
-  const width = 360;
+  const width = 380;
   const viewportWidth = typeof window !== "undefined" ? window.innerWidth : 1280;
   const viewportHeight = typeof window !== "undefined" ? window.innerHeight : 800;
   const safeBottom = Math.min(anchor.bottomLimit ?? viewportHeight, viewportHeight) - 8;
   const maxHeight = Math.max(140, safeBottom - 8);
-  const measuredHeight = popupHeight || 280;
+  const measuredHeight = popupHeight || 300;
   let left = anchor.right + 12;
   if (left + width > viewportWidth - 8) {
     left = Math.max(8, anchor.left - width - 12);
@@ -101,30 +203,11 @@ export default function ItemRatingPopover({ item, anchor }: ItemRatingPopoverPro
       </div>
 
       <div className="mt-3 space-y-3">
+        <LookForBlocks blocks={item.look_for_blocks} fallbackText={item.look_for} />
+
         <div className="text-[12px] leading-relaxed">
           <span className="mr-2 text-[11px] font-bold text-[#b39a6b]">WHY</span>
           <span className="text-[#c3b092]">{item.reason}</span>
-        </div>
-
-        <div>
-          <div className="text-[11px] font-bold text-[#7fd0e8]">LOOK FOR</div>
-          <div className="mt-1 space-y-1">
-            {parts.map((part, i) => {
-              if (part.toLowerCase().startsWith("gear totals")) {
-                return (
-                  <div key={i} className="pl-4 text-[10px] text-[#8a7a5a]">
-                    {part}
-                  </div>
-                );
-              }
-              return (
-                <div key={i} className="flex gap-2 text-[12px] leading-snug text-[#d5eaf2]">
-                  <span className="mt-0.5 shrink-0 text-[11px] font-bold text-[#7fd0e8]">◆</span>
-                  <span>{part}</span>
-                </div>
-              );
-            })}
-          </div>
         </div>
 
         <ImpactText text={item.impact} />

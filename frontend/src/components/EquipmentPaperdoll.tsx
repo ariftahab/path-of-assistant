@@ -6,6 +6,7 @@ import {
   AttachedBuildElement,
   ItemAnalyzerItem,
   ItemAnalyzerResponse,
+  ItemAnalyzerTarget,
   MobalyticsItem,
   analyzeSessionItems,
 } from "@/lib/api";
@@ -15,6 +16,8 @@ import ItemRatingPopover, { ratingStyle } from "./ItemRatingPopover";
 interface EquipmentPaperdollProps {
   items: MobalyticsItem[];
   sessionId: string | null;
+  analyzerTarget: ItemAnalyzerTarget | null;
+  onManageTarget: () => void;
   onSelectElement: (el: AttachedBuildElement) => void;
 }
 
@@ -158,6 +161,8 @@ function SlotBox({
 export default function EquipmentPaperdoll({
   items,
   sessionId,
+  analyzerTarget,
+  onManageTarget,
   onSelectElement,
 }: EquipmentPaperdollProps) {
   const [hovered, setHovered] = useState<MobalyticsItem | null>(null);
@@ -166,12 +171,14 @@ export default function EquipmentPaperdoll({
   const [analyzeError, setAnalyzeError] = useState<string | null>(null);
   const [popup, setPopup] = useState<{ item: ItemAnalyzerItem; anchor: PopupAnchor } | null>(null);
   const inspectorRef = useRef<HTMLDivElement | null>(null);
+  const pendingRunRef = useRef(false);
+  const prevTargetRef = useRef<ItemAnalyzerTarget | null>(analyzerTarget);
 
   useEffect(() => {
     setAnalysis(null);
     setAnalyzeError(null);
     setPopup(null);
-  }, [sessionId, items]);
+  }, [sessionId, items, analyzerTarget]);
 
   const analyses = useMemo(() => {
     const out: Record<string, ItemAnalyzerItem> = {};
@@ -190,6 +197,11 @@ export default function EquipmentPaperdoll({
 
   const runItemAnalyzer = async () => {
     if (analyzing || !sessionId) return;
+    if (!analyzerTarget) {
+      pendingRunRef.current = true;
+      onManageTarget();
+      return;
+    }
     setAnalyzing(true);
     setAnalyzeError(null);
     try {
@@ -201,6 +213,21 @@ export default function EquipmentPaperdoll({
       setAnalyzing(false);
     }
   };
+
+  useEffect(() => {
+    const wasMissing = !prevTargetRef.current;
+    prevTargetRef.current = analyzerTarget;
+    if (wasMissing && analyzerTarget && pendingRunRef.current) {
+      pendingRunRef.current = false;
+      void runItemAnalyzer();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [analyzerTarget]);
+
+  const targetStage =
+    analyzerTarget?.stages.find((s) => s.id === analyzerTarget.selected_stage_id) ||
+    analyzerTarget?.stages[0];
+  const targetLabel = analyzerTarget ? targetStage?.name || analyzerTarget.name : "";
 
   // Rune mods are also among `modifiers`; older imports hold a "Rune: <name>" line per rune there instead
   const hoveredRuneMods = hovered?.rune_mods ?? [];
@@ -229,19 +256,29 @@ export default function EquipmentPaperdoll({
           <span className="text-[#dfba78]">Drag</span> or <span className="text-[#dfba78]">click</span>{" "}
           any gear piece to ask Assistant about its role, synergies, or upgrades.
         </span>
+        {analyzerTarget && (
+          <button
+            type="button"
+            onClick={onManageTarget}
+            className="inline-flex max-w-[240px] items-center gap-1 truncate rounded border border-[#3a2a1a] bg-[#120d09] px-2 py-1 text-[10px] font-medium text-[#dfba78] transition hover:border-[#dfba78]"
+            title="Change analyzer target build"
+          >
+            Target: <span className="truncate">{targetLabel}</span>
+          </button>
+        )}
         <button
           type="button"
           onClick={() => void runItemAnalyzer()}
           disabled={analyzing || !sessionId}
           className="inline-flex items-center gap-1.5 rounded border border-[#5c4527] bg-[#18110a] px-2.5 py-1 text-[11px] font-medium text-[#dfba78] transition hover:border-[#dfba78] disabled:opacity-50"
-          title="Rate every equipped item with your installed Path of Building 2"
+          title={analyzerTarget ? "Rate every equipped item against your target build with your installed Path of Building 2" : "Upload a .build or Mobalytics .zip target first"}
         >
           {analyzing ? (
             <Loader2 className="h-3.5 w-3.5 animate-spin text-[#dfba78]" />
           ) : (
             <Sparkles className="h-3.5 w-3.5 text-[#dfba78]" />
           )}
-          {analysis ? "Re-run item analyzer" : "Run item analyzer"}
+          {analysis ? "Re-run item analyzer" : analyzerTarget ? "Run item analyzer" : "Set target & analyze"}
         </button>
         {analysis && (
           <span className="text-[11px] text-[#8a7a5a]">Hover an item for its rating details</span>

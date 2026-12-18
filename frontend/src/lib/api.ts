@@ -811,6 +811,85 @@ export interface ItemAnalyzerAffix {
   lines: string[];
 }
 
+export interface ItemAnalyzerPriority {
+  rank: number;
+  text: string;
+  optional: boolean;
+}
+
+export interface ItemAnalyzerTargetSlot {
+  slot: string;
+  slot_label: string;
+  source_inventory_id: string;
+  base_hint: string;
+  unique_name: string | null;
+  priorities: ItemAnalyzerPriority[];
+  notes: string[];
+  level_interval: [number, number] | null;
+  weapon_set?: number | null;
+  weapon_hand?: "main" | "off" | null;
+}
+
+export interface ItemAnalyzerTargetSkill {
+  id: string;
+  name: string;
+  supports: { id: string; name: string }[];
+}
+
+export interface ItemAnalyzerTargetStage {
+  id: string;
+  name: string;
+  file: string;
+  order: number;
+  slots: Record<string, ItemAnalyzerTargetSlot>;
+  skills: ItemAnalyzerTargetSkill[];
+  passives_count: number;
+  description_notes: string[];
+}
+
+export interface ItemAnalyzerTarget {
+  source: string;
+  filename: string;
+  name: string;
+  author: string;
+  link: string;
+  ascendancy: string;
+  ascendancy_name: string;
+  description_notes: string[];
+  stages: ItemAnalyzerTargetStage[];
+  selected_stage_id: string | null;
+}
+
+export interface ItemAnalyzerTargetSummary {
+  name: string;
+  source: string;
+  filename: string;
+  author: string;
+  link: string;
+  ascendancy: string;
+  ascendancy_name: string;
+  stage_id: string | null;
+  stage_name: string;
+  archetypes: string[];
+}
+
+export interface ItemAnalyzerLookForItem {
+  text: string;
+  status: "met" | "partial" | "missing" | "info";
+  optional?: boolean;
+  kind?: string;
+  rank?: number;
+  source_id?: string;
+  source_title?: string;
+  url?: string;
+}
+
+export interface ItemAnalyzerLookForBlock {
+  source: "target" | "build" | "general" | string;
+  title: string;
+  items: ItemAnalyzerLookForItem[];
+}
+
 export interface ItemAnalyzerItem {
   slot: string;
   kind: string;
@@ -824,9 +903,20 @@ export interface ItemAnalyzerItem {
   flags: string[];
   reason: string;
   look_for: string;
+  look_for_blocks: ItemAnalyzerLookForBlock[];
   impact: string;
   details: ItemAnalyzerDetails;
   affixes: ItemAnalyzerAffix[];
+}
+
+export interface MissingTargetSlot {
+  slot_key: string;
+  slot_label: string;
+  base_hint: string;
+  unique_name: string;
+  weapon_set: number;
+  weapon_hand: string;
+  priorities: ItemAnalyzerPriority[];
 }
 
 export interface ItemAnalyzerResponse {
@@ -841,6 +931,8 @@ export interface ItemAnalyzerResponse {
     ascendancy: string;
     level?: string | number | null;
   } | null;
+  target: ItemAnalyzerTargetSummary | null;
+  missing_target_slots?: MissingTargetSlot[];
   items: ItemAnalyzerItem[];
   report: string;
 }
@@ -887,4 +979,68 @@ export async function getEndgameGuide(): Promise<EndgameGuide> {
   const res = await fetch(`${API_BASE}/api/item-analyzer/endgame`);
   if (!res.ok) throw new Error(`Could not load the endgame guide (${res.status})`);
   return res.json();
+}
+
+async function analyzerJsonError(res: Response, fallback: string): Promise<Error> {
+  let detail = `${fallback} (${res.status})`;
+  try {
+    const err = await res.json();
+    if (typeof err?.detail === "string") detail = err.detail;
+  } catch {}
+  return new Error(detail);
+}
+
+export async function parseAnalyzerTarget(
+  filename: string,
+  contentBase64: string,
+  sessionId?: string | null
+): Promise<{ ok: boolean; target: ItemAnalyzerTarget; suggested_stage_id: string | null }> {
+  const res = await fetch(`${API_BASE}/api/item-analyzer/target/parse`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      filename,
+      content_base64: contentBase64,
+      session_id: sessionId || null,
+    }),
+  });
+  if (!res.ok) throw await analyzerJsonError(res, "Could not read the build target");
+  return res.json();
+}
+
+export async function saveAnalyzerTarget(
+  sessionId: string,
+  filename: string,
+  contentBase64: string,
+  stageId?: string | null
+): Promise<{ ok: boolean; session_id: string; target: ItemAnalyzerTarget }> {
+  const res = await fetch(`${API_BASE}/api/item-analyzer/target`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      session_id: sessionId,
+      filename,
+      content_base64: contentBase64,
+      stage_id: stageId || null,
+    }),
+  });
+  if (!res.ok) throw await analyzerJsonError(res, "Could not save the build target");
+  return res.json();
+}
+
+export async function getAnalyzerTarget(sessionId: string): Promise<ItemAnalyzerTarget | null> {
+  const res = await fetch(
+    `${API_BASE}/api/item-analyzer/target?session_id=${encodeURIComponent(sessionId)}`
+  );
+  if (!res.ok) throw await analyzerJsonError(res, "Could not load the build target");
+  const data = await res.json();
+  return data.target || null;
+}
+
+export async function deleteAnalyzerTarget(sessionId: string): Promise<void> {
+  const res = await fetch(
+    `${API_BASE}/api/item-analyzer/target?session_id=${encodeURIComponent(sessionId)}`,
+    { method: "DELETE" }
+  );
+  if (!res.ok) throw await analyzerJsonError(res, "Could not remove the build target");
 }

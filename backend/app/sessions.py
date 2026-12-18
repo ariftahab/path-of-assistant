@@ -106,6 +106,16 @@ class SessionStore:
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, created_at)"
             )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS item_analyzer_targets (
+                    session_id TEXT PRIMARY KEY,
+                    target_json TEXT NOT NULL,
+                    updated_at REAL NOT NULL,
+                    FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
+                )
+                """
+            )
 
     def _row_to_session(
         self,
@@ -273,8 +283,42 @@ class SessionStore:
 
     def delete_session(self, session_id: str) -> bool:
         with self._connect() as conn:
+            conn.execute("DELETE FROM item_analyzer_targets WHERE session_id = ?", (session_id,))
             cur = conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
         return cur.rowcount > 0
+
+    def get_analyzer_target(self, session_id: str) -> dict[str, Any] | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT target_json FROM item_analyzer_targets WHERE session_id = ?",
+                (session_id,),
+            ).fetchone()
+        if not row:
+            return None
+        try:
+            data = json.loads(row["target_json"])
+            return data if isinstance(data, dict) else None
+        except Exception:
+            return None
+
+    def set_analyzer_target(self, session_id: str, target: dict[str, Any]) -> dict[str, Any]:
+        now = time.time()
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO item_analyzer_targets (session_id, target_json, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(session_id) DO UPDATE SET
+                    target_json = excluded.target_json,
+                    updated_at = excluded.updated_at
+                """,
+                (session_id, json.dumps(target, ensure_ascii=False), now),
+            )
+        return target
+
+    def delete_analyzer_target(self, session_id: str) -> None:
+        with self._connect() as conn:
+            conn.execute("DELETE FROM item_analyzer_targets WHERE session_id = ?", (session_id,))
 
     def set_agy_state(
         self,

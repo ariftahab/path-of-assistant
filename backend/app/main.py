@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import ctypes
 import hashlib
 import functools
@@ -26,6 +28,7 @@ from app.app_settings import router as app_settings_router
 from app.cache import cache
 from app.config import get_settings
 from app.item_analyzer import analyze_audit, get_endgame_guide
+from app.item_analyzer_target import parse_target_upload, select_stage, suggest_stage_id
 from app.item_compare import SLOT_LABELS, character_unavailable, compare_item_against_build, normalise_slot
 from app.item_parser import NOT_AN_ITEM_MESSAGE, looks_like_item_copy, parse_poe2_items, parse_single_item
 from app.item_translate import (
@@ -174,6 +177,19 @@ class ItemAnalyzerRequest(BaseModel):
     session_id: str | None = None
 
 
+class ItemAnalyzerTargetUploadRequest(BaseModel):
+    filename: str = Field(..., min_length=1, max_length=255)
+    content_base64: str = Field(..., min_length=1, max_length=8_000_000)
+    session_id: str | None = None
+
+
+class ItemAnalyzerTargetSaveRequest(BaseModel):
+    session_id: str = Field(..., min_length=1, max_length=100)
+    filename: str = Field(..., min_length=1, max_length=255)
+    content_base64: str = Field(..., min_length=1, max_length=8_000_000)
+    stage_id: str | None = None
+
+
 class OverlayCompareRequest(BaseModel):
     raw_text: str = Field(..., min_length=1, max_length=20000)
     session_id: str | None = None
@@ -303,6 +319,70 @@ async def item_analyzer_endgame_endpoint():
     return get_endgame_guide()
 
 
+def _decode_base64_upload(content_base64: str) -> bytes:
+    raw = content_base64.split(",", 1)[-1] if content_base64.startswith("data:") else content_base64
+    try:
+        return base64.b64decode(raw, validate=True)
+    except (ValueError, binascii.Error) as exc:
+        raise HTTPException(status_code=400, detail="The uploaded file is not valid base64 data.") from exc
+
+
+@app.post("/api/item-analyzer/target/parse")
+async def item_analyzer_target_parse_endpoint(req: ItemAnalyzerTargetUploadRequest):
+    """Parse an uploaded .build / Mobalytics .zip into a previewable analyzer target."""
+    raw = _decode_base64_upload(req.content_base64)
+    try:
+        target = parse_target_upload(req.filename, raw)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    level = None
+    if req.session_id:
+        session = session_store.get_session(req.session_id, include_messages=False, include_build=True)
+        if session and session.get("loaded_build"):
+            level = session["loaded_build"].get("level")
+    else:
+        active = _resolve_active_overlay_session(None)
+        if active and active.get("loaded_build"):
+            level = active["loaded_build"].get("level")
+    return {
+        "ok": True,
+        "target": target,
+        "suggested_stage_id": suggest_stage_id(target, level),
+    }
+
+
+@app.get("/api/item-analyzer/target")
+async def item_analyzer_target_get_endpoint(session_id: str = Query(..., min_length=1, max_length=100)):
+    session = session_store.get_session(session_id, include_messages=False, include_build=False)
+    if not session:
+        raise HTTPException(status_code=404, detail="That session does not exist.")
+    return {"session_id": session_id, "target": session_store.get_analyzer_target(session_id)}
+
+
+@app.post("/api/item-analyzer/target")
+async def item_analyzer_target_save_endpoint(req: ItemAnalyzerTargetSaveRequest):
+    session = session_store.get_session(req.session_id, include_messages=False, include_build=False)
+    if not session:
+        raise HTTPException(status_code=404, detail="That session does not exist.")
+    raw = _decode_base64_upload(req.content_base64)
+    try:
+        target = parse_target_upload(req.filename, raw)
+        target = select_stage(target, req.stage_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    saved = session_store.set_analyzer_target(req.session_id, target)
+    return {"ok": True, "session_id": req.session_id, "target": saved}
+
+
+@app.delete("/api/item-analyzer/target")
+async def item_analyzer_target_delete_endpoint(session_id: str = Query(..., min_length=1, max_length=100)):
+    session = session_store.get_session(session_id, include_messages=False, include_build=False)
+    if not session:
+        raise HTTPException(status_code=404, detail="That session does not exist.")
+    session_store.delete_analyzer_target(session_id)
+    return {"ok": True, "session_id": session_id}
+
+
 @app.post("/api/item-analyzer/audit")
 async def item_analyzer_audit_endpoint(req: ItemAnalyzerRequest):
     """Rate every equipped item of a session's PoB2 build with the user's installed PoB2."""
@@ -349,7 +429,13 @@ async def item_analyzer_audit_endpoint(req: ItemAnalyzerRequest):
         reason = data.get("error") if data else (getattr(pob_engine, "last_error", "") or "")
         detail = "PoB2 could not audit this build" + (f": {reason}" if reason else ".")
         raise HTTPException(status_code=502, detail=detail)
-    return analyze_audit(data, loaded_build=loaded_build)
+    target = session_store.get_analyzer_target(session["id"])
+    if not target:
+        raise HTTPException(
+            status_code=400,
+            detail="Upload a build target (.build or Mobalytics .zip) in the Item Analyzer before running the audit.",
+        )
+    return analyze_audit(data, loaded_build=loaded_build, target=target)
 
 
 @app.get("/api/sessions")

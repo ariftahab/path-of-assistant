@@ -1,34 +1,34 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Clipboard, Loader2, RefreshCw } from "lucide-react";
+import { Clipboard, Loader2, RefreshCw, Upload } from "lucide-react";
 import {
   ItemAnalyzerAffix,
   ItemAnalyzerDetails,
   ItemAnalyzerItem,
   ItemAnalyzerResponse,
+  ItemAnalyzerTarget,
   MobalyticsBuild,
   analyzeSessionItems,
 } from "@/lib/api";
 import EndgameGuidePanel from "./EndgameGuidePanel";
+import { ImpactText, LookForBlocks, ratingStyle } from "./ItemRatingPopover";
 
 interface ItemAnalyzerPanelProps {
   sessionId: string | null;
   loadedBuild: MobalyticsBuild | null;
+  analyzerTarget: ItemAnalyzerTarget | null;
+  onManageTarget: () => void;
 }
 
-const RATING_STYLES: Record<
-  string,
-  { fg: string; badgeBg: string; badgeFg: string; tint: string; border: string; bar: string }
-> = {
-  Excellent: { fg: "#7fe093", badgeBg: "#6fd584", badgeFg: "#04140a", tint: "#0c140d", border: "#265c36", bar: "#6fd584" },
-  Good: { fg: "#c9da6e", badgeBg: "#b3c85c", badgeFg: "#111405", tint: "#13150b", border: "#505b26", bar: "#bccf62" },
-  OK: { fg: "#d7c3a6", badgeBg: "#c8ad84", badgeFg: "#1d150a", tint: "#15130f", border: "#554a36", bar: "#c8ad84" },
-  Weak: { fg: "#f0a35c", badgeBg: "#e08b4c", badgeFg: "#1f0f03", tint: "#18110c", border: "#6b4225", bar: "#e08b4c" },
-  "Very weak": { fg: "#f28b8b", badgeBg: "#e06666", badgeFg: "#1f0606", tint: "#1b0d0d", border: "#6b2a2a", bar: "#e06666" },
-  "Not active": { fg: "#9a9a9a", badgeBg: "#5a5a5a", badgeFg: "#f2f2f2", tint: "#111111", border: "#3a3a3a", bar: "#7a7a7a" },
-};
-const RATING_FALLBACK = { fg: "#9a9a9a", badgeBg: "#5a5a5a", badgeFg: "#f2f2f2", tint: "#111111", border: "#3a3a3a", bar: "#7a7a7a" };
+const RATING_LEGEND: [string, string][] = [
+  ["Excellent", "#7fe093"],
+  ["Good", "#c9da6e"],
+  ["OK", "#d7c3a6"],
+  ["Weak", "#f0a35c"],
+  ["Very weak", "#f28b8b"],
+  ["Not active", "#9a9a9a"],
+];
 
 function formatNumber(value: number | undefined, digits = 0): string {
   if (value == null || !Number.isFinite(value)) return "--";
@@ -172,68 +172,24 @@ function DetailsColumn({ item }: { item: ItemAnalyzerItem }) {
   );
 }
 
-function ImpactText({ text }: { text: string }) {
-  const parts = text.split(", ");
-  return (
-    <div className="text-[11px] leading-relaxed text-[#a99577]">
-      <span className="mr-2 text-[10px] font-bold text-[#e58a6a]">IF REMOVED</span>
-      {parts.map((part, i) => (
-        <span key={i}>
-          {i > 0 && ", "}
-          {part.split(/([+-]\d[\d,.]*%?)/g).map((token, j) =>
-            /^[+-]\d/.test(token) ? (
-              <span
-                key={j}
-                className="font-bold"
-                style={{ color: token.startsWith("-") ? "#ef8f72" : "#86d996" }}
-              >
-                {token}
-              </span>
-            ) : (
-              <span key={j}>{token}</span>
-            )
-          )}
-        </span>
-      ))}
-    </div>
-  );
-}
-
-function LookFor({ text }: { text: string }) {
-  const parts = text
-    .split(";")
-    .map((p) => p.trim())
-    .filter(Boolean);
-  return (
-    <div className="text-[11px] leading-relaxed">
-      <div className="text-[10px] font-bold text-[#7fd0e8]">LOOK FOR</div>
-      {parts.map((part, i) => {
-        if (part.toLowerCase().startsWith("gear totals")) {
-          return (
-            <div key={i} className="pl-4 text-[10px] text-[#8a7a5a]">
-              {part}
-            </div>
-          );
-        }
-        return (
-          <div key={i} className="flex gap-1.5 text-[#d5eaf2]">
-            <span className="font-bold text-[#7fd0e8]">◆</span>
-            <span>{part}</span>
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
 function ItemCard({ item }: { item: ItemAnalyzerItem }) {
-  const style = RATING_STYLES[item.rating] ?? RATING_FALLBACK;
+  const style = ratingStyle(item.rating);
+  const cardTint = item.rating === "Excellent" ? "#0c140d"
+    : item.rating === "Good" ? "#13150b"
+    : item.rating === "OK" ? "#15130f"
+    : item.rating === "Weak" ? "#18110c"
+    : item.rating === "Very weak" ? "#1b0d0d" : "#111111";
+  const cardBorder = item.rating === "Excellent" ? "#265c36"
+    : item.rating === "Good" ? "#505b26"
+    : item.rating === "OK" ? "#554a36"
+    : item.rating === "Weak" ? "#6b4225"
+    : item.rating === "Very weak" ? "#6b2a2a" : "#3a3a3a";
   return (
     <div
       className="flex overflow-hidden rounded-md border"
-      style={{ backgroundColor: style.tint, borderColor: style.border }}
+      style={{ backgroundColor: cardTint, borderColor: cardBorder }}
     >
-      <div className="w-1.5 shrink-0" style={{ backgroundColor: style.bar }} />
+      <div className="w-1.5 shrink-0" style={{ backgroundColor: style.badgeBg }} />
       <div className="grid flex-1 gap-3 p-3 md:grid-cols-[11fr_9fr]">
         <DetailsColumn item={item} />
         <div className="flex flex-col gap-2">
@@ -245,11 +201,15 @@ function ItemCard({ item }: { item: ItemAnalyzerItem }) {
               {item.rating}
             </span>
           </div>
+          <LookForBlocks
+            blocks={item.look_for_blocks}
+            fallbackText={item.look_for}
+            compact
+          />
           <div className="text-[11px] leading-relaxed">
             <span className="mr-2 text-[10px] font-bold text-[#b39a6b]">WHY</span>
             <span className="text-[#c3b092]">{item.reason}</span>
           </div>
-          <LookFor text={item.look_for} />
           <ImpactText text={item.impact} />
         </div>
       </div>
@@ -317,7 +277,12 @@ function Snapshot({ data }: { data: ItemAnalyzerResponse }) {
   );
 }
 
-export default function ItemAnalyzerPanel({ sessionId, loadedBuild }: ItemAnalyzerPanelProps) {
+export default function ItemAnalyzerPanel({
+  sessionId,
+  loadedBuild,
+  analyzerTarget,
+  onManageTarget,
+}: ItemAnalyzerPanelProps) {
   const [data, setData] = useState<ItemAnalyzerResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -326,6 +291,13 @@ export default function ItemAnalyzerPanel({ sessionId, loadedBuild }: ItemAnalyz
   const requestRef = useRef(0);
 
   const fetchAudit = useCallback(async () => {
+    if (!analyzerTarget || !sessionId) {
+      requestRef.current++;
+      setData(null);
+      setError(null);
+      setLoading(false);
+      return;
+    }
     const requestId = ++requestRef.current;
     setLoading(true);
     setError(null);
@@ -340,7 +312,7 @@ export default function ItemAnalyzerPanel({ sessionId, loadedBuild }: ItemAnalyz
     } finally {
       if (requestId === requestRef.current) setLoading(false);
     }
-  }, [sessionId]);
+  }, [sessionId, analyzerTarget]);
 
   useEffect(() => {
     setData(null);
@@ -370,6 +342,12 @@ export default function ItemAnalyzerPanel({ sessionId, loadedBuild }: ItemAnalyz
         .filter(Boolean)
         .join("  -  ")
     : loadedBuild?.title || "";
+  const targetStage =
+    analyzerTarget?.stages.find((s) => s.id === analyzerTarget.selected_stage_id) ||
+    analyzerTarget?.stages[0];
+  const targetLabel = analyzerTarget
+    ? `${analyzerTarget.name}${targetStage ? ` · ${targetStage.name}` : ""}`
+    : "";
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -381,8 +359,19 @@ export default function ItemAnalyzerPanel({ sessionId, loadedBuild }: ItemAnalyz
         <div className="ml-auto flex items-center gap-1.5">
           <button
             type="button"
+            onClick={onManageTarget}
+            className="inline-flex max-w-[260px] items-center gap-1.5 rounded border border-[#5c4527]/80 bg-[#18110a] px-2.5 py-1 text-[11px] font-medium text-[#dfba78] transition hover:border-[#dfba78]"
+            title={analyzerTarget ? targetLabel : "Upload a .build or Mobalytics .zip target"}
+          >
+            <Upload className="h-3.5 w-3.5 shrink-0 text-[#dfba78]" />
+            <span className="truncate">
+              {analyzerTarget ? targetLabel : "Upload target (.build / .zip)"}
+            </span>
+          </button>
+          <button
+            type="button"
             onClick={() => void fetchAudit()}
-            disabled={loading}
+            disabled={loading || !analyzerTarget}
             className="inline-flex items-center gap-1.5 rounded border border-[#4a2225] bg-[#190e10] px-2.5 py-1 text-[11px] font-medium text-[#f3dca4] transition hover:border-[#dfba78] disabled:opacity-50"
           >
             {loading ? (
@@ -408,7 +397,7 @@ export default function ItemAnalyzerPanel({ sessionId, loadedBuild }: ItemAnalyz
       <div className="flex items-center gap-1.5 border-b border-[#241113] bg-[#0c0709]/85 px-4 py-1.5">
         {(
           [
-            ["audit", "Leveling Audit"],
+            ["audit", "Target Audit"],
             ["endgame", "Endgame"],
           ] as const
         ).map(([id, label]) => (
@@ -433,31 +422,83 @@ export default function ItemAnalyzerPanel({ sessionId, loadedBuild }: ItemAnalyz
         </div>
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
-          {loading && !data ? (
+          {!analyzerTarget ? (
+            <div className="mx-auto mt-8 max-w-xl rounded border border-[#3a1e20] bg-[#0d0809] px-5 py-5 text-xs leading-relaxed text-[#b8a5a1]">
+              <div className="font-display text-sm font-semibold text-[#f3d9a8]">
+                Set your build target first
+              </div>
+              <p className="mt-2">
+                Upload a <strong className="text-[#dfba78]">.build</strong> exported from your build
+                planner (poe-vault / PoE.ninja) or a{" "}
+                <strong className="text-[#dfba78]">Mobalytics .zip</strong> with stage files. The
+                analyzer will extract each slot&apos;s base hints, stat priorities and notes, then rate
+                your imported PoB2 gear against them.
+              </p>
+              <button
+                type="button"
+                onClick={onManageTarget}
+                className="mt-4 inline-flex items-center gap-1.5 rounded border border-[#7a5828] bg-[#1e130b] px-3.5 py-2 text-xs font-semibold text-[#f3dca4] transition hover:border-[#dfba78]"
+              >
+                <Upload className="h-4 w-4" />
+                Upload build target
+              </button>
+            </div>
+          ) : loading && !data ? (
             <div className="flex h-full flex-col items-center justify-center gap-2 text-xs text-[#8a7a5a]">
               <Loader2 className="h-5 w-5 animate-spin text-[#dfba78]" />
-              Running PoB2 item audit...
+              Running PoB2 item audit against your target...
             </div>
           ) : error ? (
             <div className="mx-auto mt-8 max-w-xl rounded border border-[#8f2929]/60 bg-[#240d0f] px-4 py-3 text-xs leading-relaxed text-[#f2a7a7]">
-              <div className="font-semibold">Item Analyzer needs your Path of Building 2 character</div>
+              <div className="font-semibold">Item Analyzer could not run</div>
               <div className="mt-1">{error}</div>
             </div>
           ) : data ? (
             <div className="space-y-3">
-              <div className="text-[11px] text-[#8a7a5a]">
-                PoB2 audit {data.generated_at}  -  main skill: {data.main_skill?.name || "?"}  -{" "}
-                {data.items.length} items rated
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-[#8a7a5a]">
+                <span>
+                  PoB2 audit {data.generated_at}  -  main skill: {data.main_skill?.name || "?"}  -{" "}
+                  {data.items.length} items rated
+                </span>
+                {data.target && (
+                  <span className="rounded border border-[#3a2a1a] bg-[#120d09] px-1.5 py-0.5 text-[10px] text-[#dfba78]">
+                    Target: {data.target.stage_name || data.target.name}
+                    {data.target.source === "mobalytics_zip" ? " (Mobalytics zip)" : " (.build)"}
+                  </span>
+                )}
               </div>
               <Snapshot data={data} />
+
+              {(data.missing_target_slots?.length ?? 0) > 0 && (
+                <div className="rounded border border-[#5c3b1f] bg-[#140d08] px-3 py-2 text-[11px]">
+                  <div className="font-bold uppercase tracking-wide text-[#e2b35c]">
+                    Target weapon slots not equipped
+                  </div>
+                  <div className="mt-1 space-y-1">
+                    {data.missing_target_slots!.map((slot) => {
+                      const want = slot.unique_name || slot.base_hint || slot.slot_key;
+                      const prios = (slot.priorities || [])
+                        .map((p) => `${p.rank}. ${p.text}`)
+                        .join("; ");
+                      return (
+                        <div key={slot.slot_key} className="text-[#c3b092]">
+                          <span className="font-semibold text-[#f3e9dc]">{slot.slot_label}</span>:{" "}
+                          <span className="text-[#dfba78]">{want}</span>
+                          {prios && <span className="text-[#8a7a5a]"> — {prios}</span>}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                 <div className="font-display text-xs font-bold tracking-wide text-[#d7c3a6]">
                   ITEM RATINGS &amp; MODIFIERS TO LOOK FOR
                 </div>
                 <div className="flex flex-wrap gap-2 text-[10px] font-semibold">
-                  {Object.entries(RATING_STYLES).map(([label, style]) => (
-                    <span key={label} style={{ color: style.fg }}>
+                  {RATING_LEGEND.map(([label, color]) => (
+                    <span key={label} style={{ color }}>
                       {label}
                     </span>
                   ))}
@@ -471,9 +512,9 @@ export default function ItemAnalyzerPanel({ sessionId, loadedBuild }: ItemAnalyz
               </div>
 
               <div className="pt-1 text-[10px] leading-relaxed text-[#8a7a5a]">
-                Ratings follow the poe-vault Totems Shaman leveling guide. Refresh PoB2 after gear changes,
-                then press Run audit. DPS is PoB2&apos;s selected skill; resists use your PoB2 config
-                resistance penalty.
+                LOOK FOR uses your uploaded target first, then your PoB2 build needs, then general
+                guidance with cited sources. Refresh PoB2 after gear changes, then press Run audit.
+                DPS is PoB2&apos;s selected skill; resists use your PoB2 config resistance penalty.
               </div>
             </div>
           ) : null}
