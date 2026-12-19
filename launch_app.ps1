@@ -67,10 +67,28 @@ if ($OpenInAppWindow) {
     $HasWebView2 = ($WebView2Keys | Where-Object { Test-Path $_ } | Select-Object -First 1) -ne $null
 
     if ($HasWebView2 -and (Test-Path $PythonwExe) -and (Test-Path $DesktopApp) -and (Test-Path $PyWebViewPkg)) {
-        Start-Process -FilePath $PythonwExe `
+        $DesktopProc = Start-Process -FilePath $PythonwExe `
             -ArgumentList "`"$DesktopApp`"", "$Url" `
-            -WorkingDirectory $BackendDir
-        exit 0
+            -WorkingDirectory $BackendDir `
+            -PassThru
+
+        if ($DesktopProc) {
+            # Cache the process handle so ExitCode is always populated on Windows PowerShell 5.1.
+            $null = $DesktopProc.Handle
+            # Wait briefly to catch early startup failures (.NET/WebView2/import errors)
+            # and fall back to Chrome/Edge --app if desktop_app.py exits non-zero.
+            $ExitedEarly = $DesktopProc.WaitForExit(2500)
+            if (-not $ExitedEarly) {
+                exit 0
+            }
+            if ($DesktopProc.ExitCode -eq 0) {
+                # Focused an existing instance (or closed cleanly)
+                exit 0
+            }
+            $DesktopLog = Join-Path $BackendDir "data\desktop_app.log"
+            $Stamp = (Get-Date).ToString("yyyy-MM-dd HH:mm:ss")
+            Add-Content -Path $DesktopLog -Value "$Stamp [launcher] desktop_app.py exited early with code $($DesktopProc.ExitCode); falling back to browser."
+        }
     }
 
     # Fallback: launch in standalone browser app mode (no address bar, no tabs)

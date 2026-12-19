@@ -91,6 +91,7 @@ Or follow [`SETUP.md`](SETUP.md) manually (takes ~2 minutes on Windows, macOS, o
 ```text
 path-of-assistant/
 ├── backend/
+│   ├── desktop_app.py            # Native Windows desktop window (WebView2 via pywebview, single-instance focus)
 │   ├── overlay_app.py            # Windows in-game overlay (WebView2 window, drawer hotkey, Ctrl+C watcher)
 │   ├── app/
 │   │   ├── agent.py              # Local CLI streaming agent (agy/gemini/codex/claude/opencode) + tool orchestration
