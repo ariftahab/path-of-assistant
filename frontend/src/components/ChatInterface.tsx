@@ -14,6 +14,7 @@ import {
   Link2,
   Loader2,
   Maximize2,
+  MapPin,
   MessageSquare,
   Minimize2,
   Network,
@@ -21,6 +22,7 @@ import {
   Plus,
   RefreshCw,
   Send,
+  Settings,
   Shield,
   Sparkles,
   Square,
@@ -31,31 +33,46 @@ import {
 import {
   AttachedBuildElement,
   CharacterMemory,
+  ChatComparison,
+  ClientLogState,
   MobalyticsBuild,
   ModelMode,
   ParsedPoEItem,
   SessionSummary,
   SourceCitation,
+  OverlayComparisonResult,
+  OverlayLocalChangeResponse,
   SourcesMode,
+  StoredMessage,
+  askAboutComparison,
   createSession,
   deleteSession,
+  getOverlayEventsUrl,
+  getOverlayState,
   getSession,
   importPoB2Build,
   launchInGameOverlay,
   listSessions,
   parseMobalyticsBuild,
   parsePoE2Items,
+  stopChatTurn,
   streamChat,
   syncLocalPoB2Build,
+  undoOverlayLocalChanges,
   updateSession,
+  openTradeLink,
 } from "@/lib/api";
 import BuildMemoryModal from "./BuildMemoryModal";
 import EquipmentPaperdoll from "./EquipmentPaperdoll";
+import ChatItemComparison from "./ChatItemComparison";
+import ChatToolbar from "./ChatToolbar";
 import ItemPasteModal from "./ItemPasteModal";
+import SettingsModal from "./SettingsModal";
 import MarkdownRenderer from "./MarkdownRenderer";
 import { DRAG_MIME } from "./MobalyticsPanel";
 import PassiveTreeCanvas from "./PassiveTreeCanvas";
 import SkillsGrid from "./SkillsGrid";
+import { resourceWarnings } from "@/lib/resourceWarnings";
 
 interface UIMessage {
   id: string;
@@ -65,8 +82,28 @@ interface UIMessage {
   images?: string[];
   statuses?: string[];
   sources?: SourceCitation[];
+  comparisons?: ChatComparison[];
   isStreaming?: boolean;
   error?: string;
+}
+
+function toUIMessage(m: StoredMessage): UIMessage {
+  return {
+    id: m.id,
+    role: m.role,
+    content: m.content,
+    sources: m.sources || [],
+    comparisons: m.comparisons || [],
+    statuses: m.statuses || [],
+  };
+}
+
+/** A message that is nothing but a build link or a PoB2 share code: it is imported, not asked about. */
+function isBuildSource(text: string): boolean {
+  return (
+    /^(https?:\/\/)?(www\.)?(mobalytics\.gg|pobb\.in|pastebin\.com)\/\S+$/i.test(text) ||
+    /^eN[\w+/=-]{300,}$/.test(text)
+  );
 }
 
 type WorkspaceTab = "equipment" | "skills" | "tree";
@@ -285,6 +322,9 @@ export default function ChatInterface() {
   const [mobaError, setMobaError] = useState<string | null>(null);
   const [overlayLaunching, setOverlayLaunching] = useState(false);
   const [overlayStatus, setOverlayStatus] = useState<string | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [clientLog, setClientLog] = useState<ClientLogState | null>(null);
+  const [showLocalChanges, setShowLocalChanges] = useState(false);
   const [loadedBuild, setLoadedBuild] = useState<MobalyticsBuild | null>(null);
   const [activeVariantIdx, setActiveVariantIdx] = useState(0);
   const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>("equipment");
@@ -309,6 +349,7 @@ export default function ChatInterface() {
   const [isDragOver, setIsDragOver] = useState(false);
 
   const abortRef = useRef<AbortController | null>(null);
+  const turnIdRef = useRef<string | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const messagesContainerRef = useRef<HTMLDivElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
@@ -394,6 +435,12 @@ export default function ChatInterface() {
     }
   }, [messages]);
 
+  // A chat opens at its latest message
+  useLayoutEffect(() => {
+    const container = messagesContainerRef.current;
+    if (container) container.scrollTop = container.scrollHeight;
+  }, [activeSessionId]);
+
   const visibleMessages = useMemo(
     () => messages.slice(-visibleCount),
     [messages, visibleCount]
@@ -429,15 +476,79 @@ export default function ChatInterface() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [lightboxImage]);
 
+  const composerPlaceholder =
+    attachedImages.length > 0
+      ? "Ask about the attached screenshot(s), or press Enter to analyze..."
+      : attachedElements.length > 0
+      ? "Ask about the attached item(s), or press Enter to analyze..."
+      : buildStageOpen
+      ? "Ask a question, drag an item/screenshot, or Ctrl+V..."
+      : "Ask about PoE 2 builds, mechanics, passives, or Ctrl+V an item/screenshot...";
+
   useEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
-    el.style.height = "auto";
-    el.style.height = `${Math.max(40, el.scrollHeight)}px`;
-  }, [input]);
+    const fit = () => {
+      el.style.height = "auto";
+      const needed = el.scrollHeight;
+      el.style.height = `${Math.min(200, Math.max(40, needed))}px`;
+      el.style.overflowY = needed > 200 ? "auto" : "hidden";
+    };
+    fit();
+    // The text (or the placeholder) wraps differently when the chat panel is resized
+    let width = el.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (el.clientWidth === width) return;
+      width = el.clientWidth;
+      fit();
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [input, composerPlaceholder]);
+
+  // The overlay can change the active session's build (Equipped button, undo local changes).
+  // Follow it, otherwise the chat would keep sending the build as it was before.
+  const activeSessionIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    activeSessionIdRef.current = activeSessionId;
+  }, [activeSessionId]);
+
+  useEffect(() => {
+    const es = new EventSource(getOverlayEventsUrl());
+    es.onmessage = (ev) => {
+      try {
+        const msg = JSON.parse(ev.data);
+        if (msg.type === "client_log" && msg.payload) {
+          setClientLog(msg.payload as ClientLogState);
+          return;
+        }
+        if (msg.type !== "build_updated") return;
+        const sid = activeSessionIdRef.current;
+        const changed = msg.payload?.session_id ?? msg.session_id;
+        if (!sid || changed !== sid) return;
+        getSession(sid)
+          .then((detail) => {
+            if (activeSessionIdRef.current !== sid) return;
+            setLoadedBuild(detail.loaded_build || null);
+            setActiveMemory(detail.character_memory || EMPTY_MEMORY);
+          })
+          .catch(() => {});
+      } catch {
+        // not JSON (keep-alive comment): ignore
+      }
+    };
+    return () => es.close();
+  }, []);
+
+  // Current zone at start; later changes arrive as "client_log" events
+  useEffect(() => {
+    getOverlayState()
+      .then((s) => setClientLog(s.client_log))
+      .catch(() => {});
+  }, []);
 
   const loadSession = async (sid: string) => {
-    if (isStreaming) handleStop();
+    if (isStreaming) detachStream();
     try {
       const detail = await getSession(sid);
       setActiveSessionId(detail.id);
@@ -457,12 +568,7 @@ export default function ChatInterface() {
       setAttachedImages([]);
       setImageNotice(null);
       setMessages(
-        (detail.messages || []).map((m) => ({
-          id: m.id,
-          role: m.role,
-          content: m.content,
-          sources: m.sources || [],
-        }))
+        (detail.messages || []).map(toUIMessage)
       );
       setVisibleCount(MESSAGE_WINDOW_SIZE);
     } catch {
@@ -474,7 +580,7 @@ export default function ChatInterface() {
     envKey = "general",
     envTitle = "General"
   ) => {
-    if (isStreaming) handleStop();
+    if (isStreaming) detachStream();
     try {
       const created = await createSession(
         envKey === "general" ? "New Build Session" : `${envTitle} — New Chat`,
@@ -574,8 +680,34 @@ export default function ChatInterface() {
     }
   };
 
+  // Discard items equipped from the overlay, the chat or the paste dialog
+  const [undoingLocal, setUndoingLocal] = useState(false);
+  const handleUndoLocalChanges = async () => {
+    const sid = activeSessionId;
+    if (!sid || undoingLocal) return;
+    setUndoingLocal(true);
+    setMobaError(null);
+    try {
+      const res = await undoOverlayLocalChanges(sid);
+      if (activeSessionIdRef.current === sid) setLoadedBuild(res.loaded_build);
+    } catch (err) {
+      setMobaError(err instanceof Error ? err.message : "Could not undo the local changes.");
+    } finally {
+      setUndoingLocal(false);
+    }
+  };
+
   const handleSyncLocalPoB = async () => {
     if (mobaLoading) return;
+    const localChanges = loadedBuild?.local_changes?.length ?? 0;
+    if (
+      localChanges > 0 &&
+      !window.confirm(
+        `This replaces ${localChanges} local change${localChanges === 1 ? "" : "s"} (items marked as equipped here) with the build saved in PoB2. Continue?`
+      )
+    ) {
+      return;
+    }
     setMobaLoading(true);
     setMobaError(null);
     try {
@@ -594,12 +726,7 @@ export default function ChatInterface() {
         setActiveTitle(s.title);
         setActiveMemory(s.character_memory || EMPTY_MEMORY);
         setMessages(
-          (s.messages || []).map((m) => ({
-            id: m.id,
-            role: m.role,
-            content: m.content,
-            sources: m.sources || [],
-          }))
+          (s.messages || []).map(toUIMessage)
         );
         setSessions((prev) => [s, ...prev.filter((item) => item.id !== s.id)]);
       }
@@ -612,8 +739,12 @@ export default function ChatInterface() {
 
   const handleLoadMobalytics = async (e?: React.FormEvent) => {
     e?.preventDefault();
-    const clean = mobaUrl.trim();
-    if (!clean || mobaLoading) return;
+    await importBuild(mobaUrl);
+  };
+
+  const importBuild = async (source: string): Promise<boolean> => {
+    const clean = source.trim();
+    if (!clean || mobaLoading) return false;
     setMobaLoading(true);
     setMobaError(null);
     try {
@@ -636,17 +767,14 @@ export default function ChatInterface() {
         setActiveTitle(s.title);
         setActiveMemory(s.character_memory || EMPTY_MEMORY);
         setMessages(
-          (s.messages || []).map((m) => ({
-            id: m.id,
-            role: m.role,
-            content: m.content,
-            sources: m.sources || [],
-          }))
+          (s.messages || []).map(toUIMessage)
         );
         setSessions((prev) => [s, ...prev.filter((item) => item.id !== s.id)]);
       }
+      return true;
     } catch (err) {
       setMobaError(err instanceof Error ? err.message : "Could not import build.");
+      return false;
     } finally {
       setMobaLoading(false);
     }
@@ -728,7 +856,8 @@ export default function ChatInterface() {
     }
   };
 
-  const handleStop = () => {
+  // Leaving a chat only drops its stream: the server finishes the answer and saves it
+  const detachStream = () => {
     abortRef.current?.abort();
     abortRef.current = null;
     setIsStreaming(false);
@@ -737,7 +866,13 @@ export default function ChatInterface() {
     );
   };
 
-  const sendMessage = async (textOverride?: string) => {
+  const handleStop = () => {
+    if (turnIdRef.current) void stopChatTurn(turnIdRef.current);
+    detachStream();
+  };
+
+  // ``onlyElement``: a one-click question about one thing; the draft and its attachments are kept
+  const sendMessage = async (textOverride?: string, onlyElement?: AttachedBuildElement) => {
     const rawContent = (textOverride ?? input).trim();
     if (
       (!rawContent && attachedElements.length === 0 && attachedImages.length === 0) ||
@@ -746,10 +881,17 @@ export default function ChatInterface() {
       return;
     }
 
-    const currentImages = [...attachedImages];
-    const currentAttached = [...attachedElements];
+    if (!onlyElement && !attachedElements.length && !attachedImages.length && isBuildSource(rawContent)) {
+      if (await importBuild(rawContent)) setInput("");
+      return;
+    }
+
+    const currentImages = onlyElement ? [] : [...attachedImages];
+    const currentAttached = onlyElement ? [onlyElement] : [...attachedElements];
     const pastedAttached = currentAttached.filter((e) => e.data?.source === "pasted_item");
-    const buildAttached = currentAttached.filter((e) => e.data?.source !== "pasted_item");
+    const buildAttached = currentAttached.filter(
+      (e) => e.data?.source !== "pasted_item" && e.data?.source !== "overlay_compare"
+    );
     const attachedNames = buildAttached.map((e) => `${e.name} (${e.subtitle})`).join(", ");
 
     let content = rawContent;
@@ -758,7 +900,7 @@ export default function ChatInterface() {
         content =
           pastedAttached.length >= 2
             ? "Compare these Path of Exile 2 items and tell me which one is better for my build."
-            : "Analyze this Path of Exile 2 item, save it to build memory, and compare it against my build.";
+            : "Analyze this Path of Exile 2 item and compare it against my build.";
       } else if (buildAttached.length > 0) {
         content = `Why is ${attachedNames} used in this build, how does it synergize with the rest of the setup, and what are good budget or endgame alternatives?`;
       } else if (currentImages.length > 0) {
@@ -809,10 +951,12 @@ export default function ChatInterface() {
 
     const nextHistory = [...messages, userMsg];
     setMessages([...nextHistory, assistantPlaceholder]);
-    setInput("");
-    setAttachedElements([]);
-    setAttachedImages([]);
-    setImageNotice(null);
+    if (!onlyElement) {
+      setInput("");
+      setAttachedElements([]);
+      setAttachedImages([]);
+      setImageNotice(null);
+    }
     setIsStreaming(true);
 
     const activeVariant =
@@ -828,6 +972,7 @@ export default function ChatInterface() {
             pob_config: loadedBuild.pob_config,
             active_variant_title: activeVariant.title,
             items: activeVariant.items,
+            swap_items: activeVariant.swap_items,
             skills: activeVariant.skills,
             passives: activeVariant.passives,
           }
@@ -835,6 +980,7 @@ export default function ChatInterface() {
 
     const controller = new AbortController();
     abortRef.current = controller;
+    turnIdRef.current = assistantId;
 
     try {
       await streamChat(
@@ -842,6 +988,15 @@ export default function ChatInterface() {
         mode,
         sourcesMode,
         (event) => {
+          if (event.type === "build_updated") {
+            // The assistant equipped the compared item this turn: show the new build right away
+            if (event.session_id === activeSessionIdRef.current) {
+              setLoadedBuild(event.loaded_build || null);
+              setActiveMemory(event.character_memory || EMPTY_MEMORY);
+            }
+            return;
+          }
+
           if (event.type === "session_updated") {
             const s = event.session;
             setActiveTitle(s.title);
@@ -865,6 +1020,9 @@ export default function ChatInterface() {
               if (event.type === "token") {
                 return { ...msg, content: msg.content + event.text };
               }
+              if (event.type === "comparisons") {
+                return { ...msg, comparisons: event.comparisons };
+              }
               if (event.type === "citations") {
                 return { ...msg, sources: event.sources };
               }
@@ -882,7 +1040,8 @@ export default function ChatInterface() {
         sid,
         currentAttached,
         loadedBuildContext,
-        currentImages
+        currentImages,
+        assistantId
       );
     } catch (err) {
       if ((err as Error)?.name !== "AbortError") {
@@ -905,6 +1064,23 @@ export default function ChatInterface() {
       setIsStreaming(false);
       abortRef.current = null;
     }
+  };
+
+  const handleItemEquipped = (res: OverlayLocalChangeResponse) => {
+    if (activeSessionIdRef.current === res.session_id) setLoadedBuild(res.loaded_build);
+  };
+
+  const handleAskAboutItem = (comparison: OverlayComparisonResult) => {
+    const { prompt, element } = askAboutComparison(comparison);
+    sendMessage(prompt, element);
+    // Show the answer even when the chat was scrolled up
+    window.setTimeout(() => bottomRef.current?.scrollIntoView(), 50);
+  };
+
+  // Put the start of a question before whatever is already typed
+  const prefillInput = (text: string) => {
+    setInput((prev) => (prev.startsWith(text) ? prev : text + prev));
+    textareaRef.current?.focus();
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -1010,6 +1186,23 @@ export default function ChatInterface() {
     setInput((prev) => (prev.trim() ? `${prev.trim()}\n\n${rawItemText}` : rawItemText));
   };
 
+  const zoneChip = clientLog?.zone ? (
+    <span
+      className="inline-flex min-w-0 items-center gap-1 rounded border border-[#321e20] bg-[#190e10] px-2 py-1 text-[11px] text-[#d6c9bf]"
+      title={
+        "Current zone, read from Client.txt" +
+        (clientLog.character_name ? `\nCharacter: ${clientLog.character_name}` : "")
+      }
+    >
+      <MapPin className="h-3 w-3 shrink-0 text-[#dfba78]" />
+      <span className="max-w-[160px] truncate">{clientLog.zone}</span>
+      {clientLog.area_level ? <span className="text-[#dfba78]">L{clientLog.area_level}</span> : null}
+      {clientLog.character_level ? (
+        <span className="shrink-0 text-[#9c8985]">· Lv {clientLog.character_level}</span>
+      ) : null}
+    </span>
+  ) : null;
+
   const memSummary = summarizeMemory(activeMemory);
   const activeVariant =
     loadedBuild?.variants?.[activeVariantIdx] || loadedBuild?.variants?.[0] || null;
@@ -1076,7 +1269,10 @@ export default function ChatInterface() {
                         ) : (
                           <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#e2b66d]" />
                         )}
-                        <span className="truncate text-[11px] font-semibold text-[#f0e5d8]">
+                        <span
+                          className="line-clamp-2 min-w-0 break-words text-[11px] font-semibold text-[#f0e5d8]"
+                          title={group.envTitle}
+                        >
                           {group.envTitle}
                         </span>
                       </button>
@@ -1106,9 +1302,12 @@ export default function ChatInterface() {
                               }`}
                             >
                               <div className="min-w-0 flex-1">
-                                <div className="flex items-center gap-1.5">
-                                  <MessageSquare className="h-3 w-3 shrink-0 text-[#c89b54]" />
-                                  <span className="truncate text-[11px] font-medium">
+                                <div className="flex items-start gap-1.5">
+                                  <MessageSquare className="mt-0.5 h-3 w-3 shrink-0 text-[#c89b54]" />
+                                  <span
+                                    className="line-clamp-2 min-w-0 break-words text-[11px] font-medium"
+                                    title={s.title}
+                                  >
                                     {s.title}
                                   </span>
                                 </div>
@@ -1142,8 +1341,8 @@ export default function ChatInterface() {
       {buildStageOpen && (
         <div className="flex min-w-0 flex-1 flex-col">
           {/* Top Bar + Build Import */}
-          <header className="border-b border-[#2a1618] bg-[#090607]/90 px-4 py-2.5 backdrop-blur-md">
-            <div className="flex flex-wrap items-center gap-2.5">
+          <header className="[container-type:inline-size] border-b border-[#2a1618] bg-[#090607]/90 px-4 py-2.5 backdrop-blur-md">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 onClick={() => setSidebarOpen((v) => !v)}
                 className="rounded border border-[#3a1e20] bg-[#130a0b] p-1.5 text-[#d1c5be] transition hover:border-[#7a2a2e]"
@@ -1156,12 +1355,12 @@ export default function ChatInterface() {
                 <div className="flex h-7 w-7 items-center justify-center rounded-sm border border-[#8f2c2c] bg-[#1b0b0c] font-display text-xs font-bold text-[#dfba78]">
                   II
                 </div>
-                <span className="hidden font-display text-sm font-semibold text-[#f3e9dc] lg:inline">
+                <span className="hidden font-display text-sm font-semibold text-[#f3e9dc] [@container(min-width:820px)]:inline">
                   PoE 2 Assistant
                 </span>
               </div>
 
-              <form onSubmit={handleLoadMobalytics} className="flex min-w-[200px] flex-1 items-center gap-2">
+              <form onSubmit={handleLoadMobalytics} className="flex min-w-[130px] flex-1 items-center gap-2">
                 <div className="relative flex-1">
                   <Link2 className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-[#806866]" />
                   <input
@@ -1187,7 +1386,7 @@ export default function ChatInterface() {
                 title="Reload your latest local Path of Building 2 XML save (Ctrl+S)"
               >
                 <RefreshCw className={`h-3.5 w-3.5 text-[#dfba78] ${mobaLoading ? "animate-spin" : ""}`} />
-                <span className="hidden lg:inline">Refresh PoB2</span>
+                <span className="hidden [@container(min-width:700px)]:inline">Refresh PoB2</span>
               </button>
 
               <button
@@ -1201,17 +1400,26 @@ export default function ChatInterface() {
                 ) : (
                   <Layers className="h-3.5 w-3.5 text-[#dfba78]" />
                 )}
-                <span className="hidden lg:inline">{overlayStatus || "Overlay"}</span>
+                <span className="hidden [@container(min-width:700px)]:inline">{overlayStatus || "Overlay"}</span>
               </button>
 
               <button
                 onClick={() => setMemoryModalOpen(true)}
                 className="inline-flex items-center gap-1.5 rounded border border-[#5c4527]/70 bg-[#18110a] px-2.5 py-1.5 text-xs font-medium text-[#dfba78] transition hover:border-[#c89b54]"
+                title={memSummary ? `Pinned build memory: ${memSummary}` : "Pinned build memory"}
+                aria-label="Memory"
               >
                 <BookmarkCheck className="h-3.5 w-3.5" />
-                <span className="hidden xl:inline">
-                  {memSummary ? `Memory: ${memSummary}` : "Memory"}
-                </span>
+                <span className="hidden [@container(min-width:820px)]:inline">Memory</span>
+              </button>
+
+              <button
+                onClick={() => setSettingsOpen(true)}
+                className="inline-flex items-center gap-1 rounded border border-[#3a1e20] bg-[#130a0b] px-2.5 py-1.5 text-xs text-[#d1c5be] transition hover:border-[#9a2c2c] hover:text-[#f3e9dc]"
+                title="Settings (price check, game log, overlay)"
+                aria-label="Settings"
+              >
+                <Settings className="h-3.5 w-3.5" />
               </button>
 
               <button
@@ -1220,7 +1428,7 @@ export default function ChatInterface() {
                 title="Hide visual build panel and expand chat"
               >
                 <X className="h-3.5 w-3.5" />
-                <span className="hidden xl:inline">Hide</span>
+                <span className="hidden [@container(min-width:820px)]:inline">Hide</span>
               </button>
             </div>
 
@@ -1233,7 +1441,7 @@ export default function ChatInterface() {
 
           {/* Workspace View Tabs (Equipment / Skills / Passive Tree) */}
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#2a1618] bg-[#0c0709]/85 px-4 py-2">
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5 whitespace-nowrap">
               <button
                 onClick={() => setWorkspaceTab("equipment")}
                 className={`inline-flex items-center gap-1.5 rounded px-3 py-1.5 text-xs font-medium transition ${
@@ -1267,6 +1475,7 @@ export default function ChatInterface() {
                 <Network className="h-3.5 w-3.5" />
                 Passive Tree
               </button>
+              {zoneChip}
             </div>
 
             {loadedBuild && (
@@ -1288,15 +1497,17 @@ export default function ChatInterface() {
                     ))}
                   </div>
                 )}
-                <a
-                  href={loadedBuild.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 rounded border border-[#3a1c1e] bg-[#140a0b] px-2 py-1 text-[11px] text-[#e2b66d] hover:border-[#8f2929]"
-                >
-                  <span className="max-w-[150px] truncate">{loadedBuild.title}</span>
-                  <ExternalLink className="h-3 w-3 shrink-0" />
-                </a>
+                {loadedBuild.url.startsWith("http") && (
+                  <a
+                    href={loadedBuild.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 rounded border border-[#3a1c1e] bg-[#140a0b] px-2 py-1 text-[11px] text-[#e2b66d] hover:border-[#8f2929]"
+                  >
+                    <span className="max-w-[150px] truncate">{loadedBuild.title}</span>
+                    <ExternalLink className="h-3 w-3 shrink-0" />
+                  </a>
+                )}
               </div>
             )}
           </div>
@@ -1369,11 +1580,55 @@ export default function ChatInterface() {
                     ))}
                 </div>
               )}
+              {(loadedBuild.local_changes?.length ?? 0) > 0 && (
+                <span
+                  className="rounded border border-[#7a5a1e] bg-[#1c1508] px-1.5 py-0.5 text-[10px] font-semibold text-[#e9cf94]"
+                  title={
+                    "Equipped here, not saved in PoB2:\n" +
+                    (loadedBuild.local_changes ?? [])
+                      .map((c) => `${c.slot_label}: ${c.item}${c.replaced ? ` (replaced ${c.replaced})` : ""}`)
+                      .join("\n") +
+                    "\nUndo all restores the imported build; Refresh PoB2 replaces them with your PoB2 save."
+                  }
+                >
+                  <button
+                    type="button"
+                    onClick={() => setShowLocalChanges((v) => !v)}
+                    aria-expanded={showLocalChanges}
+                    className="hover:text-[#f6ead9]"
+                  >
+                    Local changes ({loadedBuild.local_changes?.length})
+                  </button>
+                  <button
+                    type="button"
+                    disabled={undoingLocal}
+                    onClick={handleUndoLocalChanges}
+                    className="ml-1.5 border-l border-[#7a5a1e] pl-1.5 text-[#dfba78] hover:text-[#f6ead9] disabled:opacity-50"
+                  >
+                    {undoingLocal ? "Undoing..." : "Undo all"}
+                  </button>
+                </span>
+              )}
+              {resourceWarnings(loadedBuild.pob_stats).map((warning) => (
+                <span
+                  key={warning.text}
+                  title={warning.detail}
+                  className="cursor-help rounded border border-[#7a4a1e] bg-[#1c1008] px-1.5 py-0.5 text-[10px] font-semibold text-[#f0a35c]"
+                >
+                  {warning.text}
+                </span>
+              ))}
               {loadedBuild.pob_config && (loadedBuild.pob_config.resistance_penalty != null || loadedBuild.pob_config.enemy_is_boss) && (
                 <div className="ml-auto flex items-center gap-1.5 text-[10px] text-[#9c8985]">
                   {loadedBuild.pob_config.resistance_penalty != null && (
-                    <span className="rounded border border-[#321b1d] bg-[#160b0c] px-1.5 py-0.5">
-                      Pen: {loadedBuild.pob_config.resistance_penalty}%
+                    <span
+                      className="rounded border border-[#321b1d] bg-[#160b0c] px-1.5 py-0.5"
+                      title={
+                        "Elemental resistance penalty set in PoB2's Config tab.\n" +
+                        "If resistances differ from the game, set it to your current act there, save, and press Refresh PoB2."
+                      }
+                    >
+                      Res penalty: {loadedBuild.pob_config.resistance_penalty}%
                     </span>
                   )}
                   {loadedBuild.pob_config.enemy_is_boss && (
@@ -1383,6 +1638,32 @@ export default function ChatInterface() {
                   )}
                 </div>
               )}
+            </div>
+          )}
+
+          {showLocalChanges && (loadedBuild?.local_changes?.length ?? 0) > 0 && (
+            <ul className="space-y-0.5 border-b border-[#4a3720] bg-[#17100a] px-4 py-2 text-[11px] text-[#d6c9bf]">
+              {loadedBuild?.local_changes?.map((c, i) => (
+                <li key={`${c.slot}-${c.at}-${i}`}>
+                  <span className="text-[#c9a86a]">{c.slot_label}:</span> {c.item}
+                  {c.replaced ? <span className="text-[#8f7c77]"> (was {c.replaced})</span> : null}
+                </li>
+              ))}
+            </ul>
+          )}
+
+          {(activeVariant?.passives?.keystones?.length ?? 0) > 0 && (
+            <div className="flex flex-wrap items-center gap-1 border-b border-[#2a1618] bg-[#0e0809]/95 px-4 py-1.5 text-[10.5px]">
+              <span className="mr-1 text-[#9c8985]">Keystones</span>
+              {activeVariant?.passives?.keystones?.map((k) => (
+                <span
+                  key={k.name}
+                  title={(k.stats || []).join("\n")}
+                  className="rounded border border-[#5c3d24] bg-[#1c130d] px-1.5 py-0.5 text-[#ecc681]"
+                >
+                  {k.name}
+                </span>
+              ))}
             </div>
           )}
 
@@ -1417,10 +1698,14 @@ export default function ChatInterface() {
             ) : workspaceTab === "equipment" ? (
               <EquipmentPaperdoll
                 items={activeVariant.items}
+                sessionId={activeSessionId}
+                variantIdx={activeVariantIdx}
                 onSelectElement={attachElement}
               />
             ) : (
               <SkillsGrid
+                sessionId={activeSessionId}
+                variantIdx={activeVariantIdx}
                 skills={activeVariant.skills}
                 gemRequirements={activeVariant.gem_requirements}
                 onSelectElement={attachElement}
@@ -1477,6 +1762,7 @@ export default function ChatInterface() {
               <span className="truncate rounded border border-[#2c1719] bg-[#140b0c] px-2 py-0.5 text-[11px] text-[#9c8985]">
                 {activeEnvTitle}
               </span>
+              {!buildStageOpen && zoneChip}
             </div>
 
             {/* Inline Build Import Bar when visual stage is hidden */}
@@ -1548,6 +1834,14 @@ export default function ChatInterface() {
                     <span className="hidden lg:inline">
                       {memSummary ? `Memory: ${memSummary}` : "Memory"}
                     </span>
+                  </button>
+                  <button
+                    onClick={() => setSettingsOpen(true)}
+                    className="inline-flex items-center gap-1 rounded border border-[#3a1e20] bg-[#130a0b] px-2 py-1 text-xs text-[#d1c5be] transition hover:border-[#9a2c2c] hover:text-[#f3e9dc]"
+                    title="Settings (price check, game log, overlay)"
+                    aria-label="Settings"
+                  >
+                    <Settings className="h-3.5 w-3.5" />
                   </button>
                 </>
               )}
@@ -1634,6 +1928,22 @@ export default function ChatInterface() {
                     <Sparkles className="h-3.5 w-3.5 text-[#dfba78]" />
                     Calculate Ranger → Arcane Archery path
                   </button>
+                  {loadedBuild &&
+                    [
+                      "What is my highest-impact gear upgrade right now?",
+                      "How should I cap my missing resistances without losing DPS?",
+                      "Which support gem swap gives the biggest damage boost?",
+                    ].map((q) => (
+                      <button
+                        key={q}
+                        type="button"
+                        onClick={() => sendMessage(q)}
+                        className="inline-flex items-center gap-2 rounded-md border border-[#3f2023] bg-[#120a0b] px-3.5 py-2 text-left text-xs font-medium text-[#e6dfd7] transition hover:border-[#dfba78] hover:text-[#f6ead9]"
+                      >
+                        <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#dfba78]" />
+                        {q}
+                      </button>
+                    ))}
                 </div>
               </div>
             ) : (
@@ -1725,6 +2035,16 @@ export default function ChatInterface() {
                         </div>
                       )}
 
+                      {msg.comparisons?.map((card, idx) => (
+                        <ChatItemComparison
+                          key={idx}
+                          card={card}
+                          onEquipped={handleItemEquipped}
+                          onAskAI={handleAskAboutItem}
+                          askAIDisabled={isStreaming}
+                        />
+                      ))}
+
                       {msg.content ? (
                         <MarkdownRenderer content={msg.content} />
                       ) : msg.isStreaming ? (
@@ -1770,6 +2090,7 @@ export default function ChatInterface() {
                             <a
                               key={src.url}
                               href={src.url}
+                              onClick={(e) => void openTradeLink(e, src.url)}
                               target="_blank"
                               rel="noopener noreferrer"
                               className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] ${domainBadgeClass(
@@ -1794,6 +2115,14 @@ export default function ChatInterface() {
         {/* Composer */}
         <div className="p-3.5 pt-1">
           <div className={buildStageOpen ? "" : "mx-auto max-w-3xl"}>
+            <ChatToolbar
+              hasBuild={Boolean(loadedBuild)}
+              localChanges={loadedBuild?.local_changes?.length ?? 0}
+              undoing={undoingLocal}
+              onCompareItem={() => setItemModalOpen(true)}
+              onUndo={handleUndoLocalChanges}
+              onPrefill={prefillInput}
+            />
             <div
               className={`rounded-lg border p-2 transition ${
                 isDragOver
@@ -1991,16 +2320,8 @@ export default function ChatInterface() {
                   onKeyDown={handleKeyDown}
                   onPaste={handleTextareaPaste}
                   rows={1}
-                  placeholder={
-                    attachedImages.length > 0
-                      ? "Ask about the attached screenshot(s), or press Enter to analyze..."
-                      : attachedElements.length > 0
-                      ? "Ask about the attached item(s), or press Enter to analyze..."
-                      : buildStageOpen
-                      ? "Ask a question, drag an item/screenshot, or Ctrl+V..."
-                      : "Ask about PoE 2 builds, mechanics, passives, or Ctrl+V an item/screenshot..."
-                  }
-                  className="min-h-[40px] flex-1 resize-none overflow-hidden bg-transparent px-1.5 py-2.5 text-sm leading-5 text-[#f3e9dc] placeholder:text-[#7f6966] focus:outline-none"
+                  placeholder={composerPlaceholder}
+                  className="min-h-[40px] min-w-0 flex-1 resize-none break-words bg-transparent [scrollbar-color:#4a2225_transparent] [scrollbar-width:thin] px-1.5 py-2.5 text-sm leading-5 text-[#f3e9dc] placeholder:text-[#7f6966] focus:outline-none"
                 />
 
                 {isStreaming ? (
@@ -2037,7 +2358,13 @@ export default function ChatInterface() {
         isOpen={itemModalOpen}
         onClose={() => setItemModalOpen(false)}
         onInsert={handleInsertItem}
+        buildSessionId={loadedBuild ? activeSessionId : null}
+        onEquipped={handleItemEquipped}
+        onAskAI={handleAskAboutItem}
+        askAIDisabled={isStreaming}
       />
+
+      <SettingsModal isOpen={settingsOpen} onClose={() => setSettingsOpen(false)} />
 
       <BuildMemoryModal
         isOpen={memoryModalOpen}

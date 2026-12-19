@@ -13,12 +13,15 @@ or Build Environments UI). See `mcp-setup.md` for details.
 
 from __future__ import annotations
 
+import functools
+import inspect
 import logging
 import os
 import sys
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
+import httpx
 from pydantic import BaseModel, Field
 
 BACKEND_DIR = Path(__file__).resolve().parent
@@ -33,14 +36,14 @@ except ModuleNotFoundError:
 from mcp.types import ToolAnnotations
 
 from app.item_parser import parse_poe2_items
-from app.mobalytics_parser import fetch_and_parse_mobalytics_build
+from app.mobalytics_parser import MobalyticsBlockedError, fetch_and_parse_mobalytics_build
 from app.passive_tree import get_passive_tree
 from app.pob_parser import (
     find_local_pob2_builds,
     import_local_pob2_xml,
     import_pob2_build,
 )
-from app.tools.trade import build_trade_search_link
+from app.tools.trade import EQUIPMENT_FILTERS, build_trade_search_link
 from app.tools.trade_price import price_check
 from app.tools.wiki import (
     get_poe2_wiki_page,
@@ -66,6 +69,72 @@ _NETWORK_READONLY = ToolAnnotations(
     openWorldHint=True,
 )
 
+
+
+def _failure(tool: str, exc: Exception) -> dict[str, Any]:
+    """A failed tool call as a result the client can read: MCP clients show only a bare
+    'Error executing tool ...' for a raised exception, without its reason."""
+    if isinstance(exc, ValueError):
+        code = "invalid_input"
+    elif isinstance(exc, MobalyticsBlockedError):
+        code = "upstream_blocked"
+    elif isinstance(exc, httpx.HTTPStatusError):
+        code = "upstream_http_error"
+    elif isinstance(exc, (httpx.HTTPError, OSError)):
+        code = "network_error"
+    else:
+        code = "tool_failed"
+    reason = str(exc).strip() or type(exc).__name__
+    logging.getLogger(__name__).warning("%s failed: %s", tool, reason)
+    out: dict[str, Any] = {"error": code, "message": reason, "tool": tool}
+    if isinstance(exc, httpx.HTTPStatusError):
+        out["status"] = exc.response.status_code
+    return out
+
+
+def _reports_errors(fn):
+    """Return `{error, message, tool}` instead of raising, for every tool alike.
+
+    `error` is `invalid_input` (the tool rejected an argument; `message` says why),
+    `upstream_blocked` (the site refused automated requests), `upstream_http_error`
+    (+ `status`), `network_error` or `tool_failed`.
+    """
+    if inspect.iscoroutinefunction(fn):
+        @functools.wraps(fn)
+        async def run_async(*args: Any, **kwargs: Any) -> dict[str, Any]:
+            try:
+                return await fn(*args, **kwargs)
+            except Exception as exc:
+                return _failure(fn.__name__, exc)
+
+        return run_async
+
+    @functools.wraps(fn)
+    def run(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        try:
+            return fn(*args, **kwargs)
+        except Exception as exc:
+            return _failure(fn.__name__, exc)
+
+    return run
+
+
+def _unknown_class_origin(class_origin: str | None) -> dict[str, Any] | None:
+    """An error for a `class_origin` that names nothing on the tree (it used to be ignored silently)."""
+    if not class_origin or not class_origin.strip():
+        return None
+    tree = get_passive_tree()
+    if tree.resolve_start_id(class_origin)[0]:
+        return None
+    classes = ", ".join(sorted(name.title() for name in tree.class_start_ids))
+    return {
+        "error": (
+            f"Unknown class origin '{class_origin}'. Use a class ({classes}), an ascendancy "
+            "or an exact main-tree node name."
+        )
+    }
+
+
 mcp = _MCPServer(
     "poe2-oracle",
     instructions=(
@@ -80,8 +149,11 @@ mcp = _MCPServer(
         "`poe2_list_local_pob_builds` + `poe2_import_local_pob` (local desktop PoB2 XMLs, local stdio only), "
         "and `poe2_parse_mobalytics` (mobalytics.gg PoE 2 build guides). "
         "(4) Trade: `poe2_trade_search_link` builds a pathofexile.com/trade2 search URL with filters applied "
-        "(resolves mod text to official trade stat IDs); `poe2_trade_price` runs that search live and returns "
-        "cheapest + typical asking price (refuses with 'try again in N' instead of nearing GGG's rate limit)."
+        "(resolves mod text to official trade stat IDs); `poe2_trade_price` runs that search live and returns the "
+        "cheapest listing + median asking price. The price check is opt-in and off by default "
+        "(TRADE_PRICE_CHECK_ENABLED=true turns it on): it uses the trade site's undocumented API, which Grinding "
+        "Gear Games has not approved. While off it returns `error: price_check_disabled`; relay its `message`. "
+        "It refuses with 'try again in N' instead of nearing GGG's rate limit."
     ),
 )
 
@@ -97,6 +169,7 @@ mcp = _MCPServer(
     ),
     annotations=_OFFLINE_READONLY,
 )
+@_reports_errors
 def poe2_tree_search(
     query: Annotated[
         str | None,
@@ -122,7 +195,7 @@ def poe2_tree_search(
             description=(
                 "Optional starting class, ascendancy, or main-tree node name used to compute `points_from_start` "
                 "and sort ties by distance. Valid classes: Witch, Sorceress, Ranger, Huntress, Monk, Mercenary, "
-                "Warrior, Marauder, Duelist, Shadow, Templar, Druid."
+                "Warrior, Marauder, Duelist, Shadow, Templar, Druid. A name that matches nothing returns `error`."
             )
         ),
     ] = None,
@@ -144,6 +217,9 @@ def poe2_tree_search(
         ),
     ] = 12,
 ) -> dict[str, Any]:
+    unknown = _unknown_class_origin(class_origin)
+    if unknown:
+        return unknown
     return get_passive_tree().search_nodes(
         query=query,
         node_type=node_type,
@@ -156,26 +232,21 @@ def poe2_tree_search(
 @mcp.tool(
     title="Plan Shortest PoE 2 Passive Tree Path",
     description=(
-        "Compute the exact BFS shortest main-tree passive route, passive point cost, and summed stats from a starting class or node to 1-8 target nodes.\n"
-        "Use when: calculating exact passive point budgets or aggregating travel and target stats. "
+        "Compute the exact BFS shortest main-tree passive route, passive point cost, the ordered list of nodes to take, and summed stats "
+        "to 1-8 target nodes, either from a character's already allocated nodes (`allocated`) or from a starting class or node (`start`).\n"
+        "Use when: calculating exact passive point budgets, listing which nodes to take next in order, or aggregating travel and target stats. "
+        "For an existing character always pass `allocated` (its allocated node ids): a route from the class start overstates the cost. "
         "Do not use for Ascendancy sub-tree nodes (`poe2_tree_search` with `ascendancy`) or open-ended discovery (`poe2_tree_search` / `poe2_tree_nearby`).\n"
         "Behavior: Read-only, offline, deterministic BFS (excludes free class start from `total_passive_points`). "
-        "Returns `total_passive_points`, `targets_reached`, `not_found`, `notables_and_keystones_on_path`, "
-        "`jewel_sockets_on_path`, and `aggregated_stats`, or `error` if unresolved."
+        "Returns `path` (the nodes to allocate in order, each with `id`, `name`, `type`, `stats`), `targets_reached`, `not_found`, "
+        "`notables_and_keystones_on_path`, `jewel_sockets_on_path`, `aggregated_stats`, and the cost: `new_points` (points on top of "
+        "the allocated tree) with `allocated`, `total_passive_points` with `start`. Returns `error` if unresolved or if neither "
+        "`allocated` nor `start` is given."
     ),
     annotations=_OFFLINE_READONLY,
 )
+@_reports_errors
 def poe2_tree_path(
-    start: Annotated[
-        str,
-        Field(
-            min_length=1,
-            description=(
-                "Starting class name (e.g. 'Witch', 'Ranger', 'Monk'), ascendancy name (mapped to its base class, "
-                "e.g. 'Deadeye'), or exact main-tree node name."
-            ),
-        ),
-    ],
     targets: Annotated[
         list[str],
         Field(
@@ -187,8 +258,32 @@ def poe2_tree_path(
             ),
         ),
     ],
+    start: Annotated[
+        str | None,
+        Field(
+            description=(
+                "Starting class name (e.g. 'Witch', 'Ranger', 'Monk'), ascendancy name (mapped to its base class, "
+                "e.g. 'Deadeye'), or exact main-tree node name. Ignored when `allocated` is given."
+            ),
+        ),
+    ] = None,
+    allocated: Annotated[
+        list[str] | None,
+        Field(
+            description=(
+                "The character's allocated passive node ids (e.g. PoB2's node list, or `passives.selected_ids` of an "
+                "imported build). The route then starts from that whole tree and `new_points` counts only new nodes. "
+                "Ascendancy and unknown ids are ignored."
+            ),
+        ),
+    ] = None,
 ) -> dict[str, Any]:
-    return get_passive_tree().plan_path(start=start, targets=targets)
+    ids = [str(nid).strip() for nid in (allocated or []) if str(nid).strip()]
+    if ids:
+        return get_passive_tree().plan_from_allocated(ids, targets)
+    if start and start.strip():
+        return get_passive_tree().plan_path(start=start, targets=targets)
+    return {"error": "Give `allocated` (the character's allocated node ids) or `start` (a class or node name)."}
 
 
 @mcp.tool(
@@ -202,6 +297,7 @@ def poe2_tree_path(
     ),
     annotations=_OFFLINE_READONLY,
 )
+@_reports_errors
 def poe2_tree_nearby(
     anchor: Annotated[
         str,
@@ -258,6 +354,7 @@ def poe2_tree_nearby(
     ),
     annotations=_NETWORK_READONLY,
 )
+@_reports_errors
 async def poe2_wiki_search(
     query: Annotated[
         str,
@@ -292,6 +389,7 @@ async def poe2_wiki_search(
     ),
     annotations=_NETWORK_READONLY,
 )
+@_reports_errors
 async def poe2_wiki_page(
     title: Annotated[
         str,
@@ -319,6 +417,7 @@ async def poe2_wiki_page(
     ),
     annotations=_NETWORK_READONLY,
 )
+@_reports_errors
 async def poe2_query_items(
     name: Annotated[
         str | None,
@@ -380,6 +479,7 @@ async def poe2_query_items(
     ),
     annotations=_NETWORK_READONLY,
 )
+@_reports_errors
 async def poe2_query_skills(
     name: Annotated[
         str | None,
@@ -427,6 +527,7 @@ async def poe2_query_skills(
     ),
     annotations=_OFFLINE_READONLY,
 )
+@_reports_errors
 def poe2_parse_items(
     raw_text: Annotated[
         str,
@@ -451,10 +552,11 @@ def poe2_parse_items(
         "`<Config>`, gear, skills, and passives (works in both local and hosted/Docker runs). "
         "Use `poe2_import_local_pob` for local desktop `.xml` files or `poe2_parse_mobalytics` for Mobalytics guides.\n"
         "Behavior: Read-only; fetches allowlisted `pobb.in`/`pastebin.com` HTTPS links (max 2 MB, no redirects) or decodes raw share codes, "
-        "then enriches icons via `poe2wiki.net` (non-fatal). Raises a validation error on disallowed URLs or malformed codes."
+        "then enriches icons via `poe2wiki.net` (non-fatal). A disallowed URL or malformed code returns `error: invalid_input` with the reason in `message`."
     ),
     annotations=_NETWORK_READONLY,
 )
+@_reports_errors
 async def poe2_import_pob(
     code_or_url: Annotated[
         str,
@@ -481,6 +583,7 @@ async def poe2_import_pob(
     ),
     annotations=_OFFLINE_READONLY,
 )
+@_reports_errors
 def poe2_list_local_pob_builds() -> dict[str, Any]:
     builds = find_local_pob2_builds()
     return {"count": len(builds), "builds": builds}
@@ -494,10 +597,11 @@ def poe2_list_local_pob_builds() -> dict[str, Any]:
         "Do not use in remote/hosted sessions (`poe2_import_pob` works anywhere).\n"
         "Behavior: Read-only local file read (restricted strictly to paths discovered by `poe2_list_local_pob_builds`) plus non-fatal "
         "`poe2wiki.net` icon enrichment. Returns authoritative `<PlayerStat>`, `<Config>`, items, skills, passives, and `local_file`, "
-        "or raises an error if no builds exist or `file_path` is outside the discovered list."
+        "or `error: invalid_input` with a `message` if no builds exist or `file_path` is outside the discovered list."
     ),
     annotations=_NETWORK_READONLY,
 )
+@_reports_errors
 async def poe2_import_local_pob(
     file_path: Annotated[
         str | None,
@@ -519,10 +623,14 @@ async def poe2_import_local_pob(
         "Use when: inspecting a `https://mobalytics.gg/poe-2/builds/...` guide URL. "
         "Use `poe2_import_pob` for `pobb.in`/`pastebin.com`/PoB2 share codes or `poe2_wiki_page` for wiki articles.\n"
         "Behavior: Read-only live HTTP GET to `mobalytics.gg` (no API keys required, cached). "
-        "Returns class/ascendancy, equipment slots, skill groups, passive tree nodes, and notes, or raises a validation/HTTP error."
+        "Returns class/ascendancy, equipment slots, skill groups, passive tree nodes, and notes. On failure returns `error` "
+        "(`invalid_input` for a bad URL, `upstream_blocked`, `upstream_http_error`, `network_error`, `tool_failed`) with the reason "
+        "in `message`. `upstream_blocked` means Mobalytics is refusing automated requests: relay the message and suggest a PoB2 "
+        "import instead, do not retry."
     ),
     annotations=_NETWORK_READONLY,
 )
+@_reports_errors
 async def poe2_parse_mobalytics(
     url: Annotated[
         str,
@@ -539,8 +647,11 @@ class TradeStat(BaseModel):
     text: str = Field(
         min_length=1,
         description=(
-            "Mod text in English as shown in game or on the trade site, e.g. '+80 to maximum Life', '#% increased Movement Speed', "
-            "'Adds 3 to 7 Physical Damage to Attacks', or an exact stat ID like 'explicit.stat_3299347043'. "
+            "Exact mod text in English as shown in game or on the trade site, e.g. '+80 to maximum Life', "
+            "'30% increased Movement Speed', '+30% to Fire Resistance', 'Adds 3 to 7 Physical Damage to Attacks', or an "
+            "exact stat ID like 'explicit.stat_3299347043'. The number is read where the stat has its '#'. "
+            "Shorthand ('fire res 30', 'life 80') is used only when it can mean a single stat; otherwise the mod is left "
+            "out and `stat_candidates` lists what it could be. "
             "Exact lines from the Turkish client ('Maksimum cana +60') are also translated with the game's own text; "
             "translate any other language to English PoE 2 terms first."
         ),
@@ -550,188 +661,161 @@ class TradeStat(BaseModel):
         description="Minimum value. If omitted (and `max` too), the number in `text` is used as the minimum ('Adds X to Y' uses the average).",
     )
     max: float | None = Field(default=None, description="Optional maximum value.")
-    type: Literal["explicit", "implicit", "pseudo", "fractured", "crafted", "enchant", "rune", "desecrated", "skill"] | None = Field(
+    type: Literal[
+        "explicit", "implicit", "pseudo", "fractured", "crafted", "enchant", "rune", "augment", "desecrated", "sanctum", "skill"
+    ] | None = Field(
         default=None,
-        description="Optional modifier source. Default prefers explicit; use 'pseudo' for totals like 'total maximum Life' or 'total Elemental Resistance'.",
+        description=(
+            "Optional modifier source. Default prefers explicit. Use 'pseudo' for totals ('+60 total maximum Life', "
+            "'+30% total to Fire Resistance', '+75% total Elemental Resistance'), 'implicit', 'rune' (rune and soul core "
+            "mods; the trade site calls them 'augment', both names work), 'enchant', 'fractured', 'desecrated', 'crafted', "
+            "'sanctum' (relics) or 'skill' (granted skills)."
+        ),
     )
 
 
-@mcp.tool(
-    title="Build PoE 2 Trade Search Link",
-    description=(
-        "Build a ready-to-open `pathofexile.com/trade2` search URL with filters already applied.\n"
-        "Use when: the user wants to buy/price-check an item (a unique like 'Greentusk', a base type, or a rare with specific mods), "
-        "e.g. 'two-handed sword with 450+ pDPS and life', 'ring with fire res and life under 5 exalted'. "
-        "Never hand-write trade URLs or guess stat IDs: this tool resolves mod text to official trade stat IDs.\n"
-        "Behavior: Read-only; downloads and caches the public trade data endpoints (leagues/stats/items/filters) and returns "
-        "`url`, `league`, `query`, `resolved_stats` (requested text -> matched stat + ID) and `warnings` (fuzzy matches, unknown names). "
-        "It never runs the search itself; for prices use `poe2_trade_price`. Results on the site are sorted cheapest first."
-    ),
-    annotations=_NETWORK_READONLY,
+_TRADE_LINK_DESCRIPTION = (
+    "Build a ready-to-open `pathofexile.com/trade2` search URL with filters already applied.\n"
+    "Use when: the user wants to buy/price-check an item (a unique like 'Greentusk', a base type, or a rare with specific mods), "
+    "e.g. 'two-handed sword with 450+ pDPS and life', 'ring with fire res and life under 5 exalted'. "
+    "Never hand-write trade URLs or guess stat IDs: this tool resolves mod text to official trade stat IDs.\n"
+    "Behavior: Read-only; downloads and caches the public trade data endpoints (leagues/stats/items/filters) and returns "
+    "`url`, `league`, `query`, `resolved_stats` (requested text -> matched stat + ID; `same_text_stats` when the site lists "
+    "that text under several IDs and the filter accepts any of them), `translations`, `unresolved` "
+    "(filters that could not be matched and were left out), `stat_candidates` and `warnings`. "
+    "A mod is never guessed: text that could mean several trade stats ('physical damage', 'life') is left OUT of the URL, "
+    "named in `unresolved`, and `stat_candidates` gives `{requested, candidates: [{id, text, type}]}`. Call again with the "
+    "exact `text` (or `id`) of the candidate that is meant, or ask the user which one; do not present the link as complete "
+    "while `unresolved` is not empty. "
+    "It never runs the search itself; for prices use `poe2_trade_price`. Results on the site are sorted cheapest first."
 )
-async def poe2_trade_search_link(
-    category: Annotated[
-        str | None,
-        Field(description="Item category, e.g. 'Two-Handed Sword', 'One-Handed Sword', 'ring', 'amulet', 'boots', 'Body Armour', 'charm', 'jewel', or a trade id like 'weapon.twosword'."),
-    ] = None,
-    rarity: Annotated[
-        Literal["normal", "magic", "rare", "unique", "nonunique"] | None,
-        Field(description="Item rarity filter. Set automatically to 'unique' when `item_name` is a unique."),
-    ] = None,
-    item_name: Annotated[
-        str | None,
-        Field(description="Unique item name (e.g. 'Greentusk', 'Hiltless') or exact base type (e.g. 'Arced Blade')."),
-    ] = None,
-    base_type: Annotated[
-        str | None,
-        Field(description="Base type, also used to pick the base of a unique that exists on several bases (e.g. 'Runeforged Arced Blade')."),
-    ] = None,
-    stats: Annotated[
-        list[TradeStat] | None,
-        Field(description="Modifier filters (all must match)."),
-    ] = None,
-    min_pdps: Annotated[float | None, Field(description="Minimum physical DPS (weapons).")] = None,
-    min_edps: Annotated[float | None, Field(description="Minimum elemental DPS (weapons).")] = None,
-    min_dps: Annotated[float | None, Field(description="Minimum total DPS (weapons).")] = None,
-    min_aps: Annotated[float | None, Field(description="Minimum attacks per second.")] = None,
-    min_armour: Annotated[float | None, Field(description="Minimum armour.")] = None,
-    min_evasion: Annotated[float | None, Field(description="Minimum evasion.")] = None,
-    min_energy_shield: Annotated[float | None, Field(description="Minimum energy shield.")] = None,
-    min_spirit: Annotated[float | None, Field(description="Minimum spirit.")] = None,
-    max_level: Annotated[int | None, Field(description="Maximum required character level (use the player's level to only show equippable items).")] = None,
-    min_item_level: Annotated[int | None, Field(description="Minimum item level.")] = None,
-    corrupted: Annotated[bool | None, Field(description="True = only corrupted, False = exclude corrupted, omit = any.")] = None,
-    max_price: Annotated[float | None, Field(description="Maximum buyout price, in `price_currency`.")] = None,
-    price_currency: Annotated[
-        str | None,
-        Field(description="Currency for `max_price`: exalted (default), divine, chaos, regal, alch, vaal, annul, mirror, exalted_divine."),
-    ] = None,
-    status: Annotated[
-        Literal["available", "securable", "onlineleague", "online", "any"] | None,
-        Field(description="'available' (default) = instant buyout + in person; 'securable' = instant buyout only."),
-    ] = None,
-    league: Annotated[
-        str | None,
-        Field(description="Trade league id, e.g. 'Conquerors of Wraeclast' or 'Standard'. Default: the current softcore league."),
-    ] = None,
-) -> dict[str, Any]:
-    spec: dict[str, Any] = {
-        "category": category,
-        "rarity": rarity,
-        "item_name": item_name,
-        "base_type": base_type,
-        "min_pdps": min_pdps,
-        "min_edps": min_edps,
-        "min_dps": min_dps,
-        "min_aps": min_aps,
-        "min_armour": min_armour,
-        "min_evasion": min_evasion,
-        "min_energy_shield": min_energy_shield,
-        "min_spirit": min_spirit,
-        "max_level": max_level,
-        "min_item_level": min_item_level,
-        "corrupted": corrupted,
-        "max_price": max_price,
-        "price_currency": price_currency,
-        "status": status,
-        "league": league,
-    }
-    spec = {k: v for k, v in spec.items() if v is not None}
-    if stats:
-        spec["stats"] = [s.model_dump(exclude_none=True) for s in stats]
+
+_TRADE_PRICE_DESCRIPTION = (
+    "Live price check on the official PoE 2 trade site: runs the same search `poe2_trade_search_link` builds "
+    "and reads the cheapest listings.\n"
+    "Opt-in, OFF by default: it uses the trade site's undocumented API (api/trade2), which is not approved by "
+    "Grinding Gear Games and is used at the user's own risk. While off it sends nothing and returns "
+    "`error: price_check_disabled` with a `message` that explains this and how to turn it on "
+    "(`TRADE_PRICE_CHECK_ENABLED=true` in backend/.env or the server's environment): relay that message, do not "
+    "retry and do not state a price; `poe2_trade_search_link` still works. When on, every result has a "
+    "`disclosure` field with the same facts; mention it once.\n"
+    "Use when: the user asks what an item costs or is worth ('how much is Greentusk', 'price of a ring with 60 life "
+    "and 30 fire res'). Takes the same filters as `poe2_trade_search_link`.\n"
+    "Behavior: Read-only; 1 search + up to 2 fetch requests to pathofexile.com, results cached 5 minutes. "
+    "Returns `summary`, `cheapest_price` {amount, currency} (the first, cheapest listing, in its own currency), "
+    "`price` {currency, min, median, max, listings} (median asking price among the ~20 cheapest listings in the "
+    "most common currency, cheapest 10% dropped; not a market price), `reliability` {listings, listings_read, "
+    "low_confidence (fewer than 5 listings), partial (not every listing could be read), mixed_currency}, "
+    "`other_currencies`, `cheapest` (up to 5 listings), `total`, `url`, `warnings` and `disclosure`. Pass on the "
+    "caveats in `summary` when `low_confidence`, `partial` or `mixed_currency` is true. "
+    "It never waits on GGG's rate limit and uses at most half of each limit plus 4 new checks per minute: when a "
+    "check would go past that, it sends nothing and returns "
+    "`error: rate_limited` with `retry_after_seconds` and a 'try again in N seconds/minutes' `message`; relay that "
+    "message and the `url` instead of retrying. If a filter cannot be matched it also sends nothing and returns "
+    "`error: unresolved_filters` with the `unresolved` list and, for mod text that could mean several trade stats, "
+    "`stat_candidates` ({requested, candidates: [{id, text, type}]}): call again with the exact `text` of the "
+    "candidate that is meant (English names and mod text); if it still fails, give no price and tell "
+    "the user which filter was not found (suggest English names or the item copied with Ctrl+C). It likewise "
+    "refuses with `error: fuzzy_filters` (a mod was given as shorthand rather than exact stat text; `fuzzy` lists "
+    "the stat it was matched to: call again with that exact text), `unknown_league` (`valid_leagues`) or `no_filters`. "
+    "Other errors (`network_error`, `trade_site_blocked`, `unexpected_response`, `trade_http_error`, "
+    "`state_unavailable`, `busy`) carry a `message`: relay it and give no price. "
+    "Prices are asking prices, not completed sales."
+)
+
+
+def _trade_tool(name: str, title: str, description: str, runner: Any) -> Any:
+    """Register one trade tool. Both take the same filters, so the signature is written once."""
+
+    async def tool(
+        category: Annotated[
+            str | None,
+            Field(description="Item category, e.g. 'Two-Handed Sword', 'One-Handed Sword', 'bow', 'ring', 'amulet', 'boots', 'Body Armour', 'charm', 'jewel', or a trade id like 'weapon.twosword'."),
+        ] = None,
+        rarity: Annotated[
+            Literal["normal", "magic", "rare", "unique", "nonunique"] | None,
+            Field(description="Item rarity filter. Set automatically to 'unique' when `item_name` is a unique."),
+        ] = None,
+        item_name: Annotated[
+            str | None,
+            Field(description="Unique item name (e.g. 'Greentusk', 'Hiltless') or exact base type (e.g. 'Arced Blade')."),
+        ] = None,
+        base_type: Annotated[
+            str | None,
+            Field(description="Base type, also used to pick the base of a unique that exists on several bases (e.g. 'Runeforged Arced Blade')."),
+        ] = None,
+        stats: Annotated[
+            list[TradeStat] | None,
+            Field(description="Modifier filters (all must match). Use exact mod text; see `stat_candidates` in the result when one is left out."),
+        ] = None,
+        min_pdps: Annotated[float | None, Field(description="Minimum physical DPS (weapons).")] = None,
+        max_pdps: Annotated[float | None, Field(description="Maximum physical DPS (weapons).")] = None,
+        min_edps: Annotated[float | None, Field(description="Minimum elemental DPS (weapons).")] = None,
+        max_edps: Annotated[float | None, Field(description="Maximum elemental DPS (weapons).")] = None,
+        min_dps: Annotated[float | None, Field(description="Minimum total DPS (weapons).")] = None,
+        max_dps: Annotated[float | None, Field(description="Maximum total DPS (weapons).")] = None,
+        min_aps: Annotated[float | None, Field(description="Minimum attacks per second.")] = None,
+        max_aps: Annotated[float | None, Field(description="Maximum attacks per second.")] = None,
+        min_crit: Annotated[float | None, Field(description="Minimum critical hit chance of the weapon, in percent (e.g. 7).")] = None,
+        max_crit: Annotated[float | None, Field(description="Maximum critical hit chance of the weapon, in percent.")] = None,
+        min_armour: Annotated[float | None, Field(description="Minimum armour.")] = None,
+        max_armour: Annotated[float | None, Field(description="Maximum armour.")] = None,
+        min_evasion: Annotated[float | None, Field(description="Minimum evasion.")] = None,
+        max_evasion: Annotated[float | None, Field(description="Maximum evasion.")] = None,
+        min_energy_shield: Annotated[float | None, Field(description="Minimum energy shield.")] = None,
+        max_energy_shield: Annotated[float | None, Field(description="Maximum energy shield.")] = None,
+        min_block: Annotated[float | None, Field(description="Minimum block chance of the shield, in percent.")] = None,
+        max_block: Annotated[float | None, Field(description="Maximum block chance of the shield, in percent.")] = None,
+        min_spirit: Annotated[float | None, Field(description="Minimum spirit.")] = None,
+        max_spirit: Annotated[float | None, Field(description="Maximum spirit.")] = None,
+        min_rune_sockets: Annotated[float | None, Field(description="Minimum number of rune sockets.")] = None,
+        max_rune_sockets: Annotated[float | None, Field(description="Maximum number of rune sockets.")] = None,
+        max_level: Annotated[int | None, Field(description="Maximum required character level (use the player's level to only show equippable items).")] = None,
+        min_item_level: Annotated[int | None, Field(description="Minimum item level.")] = None,
+        corrupted: Annotated[bool | None, Field(description="True = only corrupted, False = exclude corrupted, omit = any.")] = None,
+        max_price: Annotated[float | None, Field(ge=0, description="Maximum buyout price, in `price_currency` (not negative).")] = None,
+        price_currency: Annotated[
+            str | None,
+            Field(description="Currency for `max_price`: exalted (default), divine, chaos, regal, alch, vaal, annul, mirror, exalted_divine."),
+        ] = None,
+        status: Annotated[
+            Literal["available", "securable", "onlineleague", "online", "any"] | None,
+            Field(description="'available' (default) = instant buyout + in person; 'securable' = instant buyout only."),
+        ] = None,
+        league: Annotated[
+            str | None,
+            Field(description="Trade league id, e.g. 'Conquerors of Wraeclast' or 'Standard' (case does not matter). Default: the current softcore league."),
+        ] = None,
+    ) -> dict[str, Any]:
+        given = dict(locals())
+        spec = {key: given[key] for key in _TRADE_SPEC_KEYS if given.get(key) is not None}
+        if stats:
+            spec["stats"] = [s.model_dump(exclude_none=True) if isinstance(s, TradeStat) else s for s in stats]
+        return await runner(spec)
+
+    tool.__name__ = tool.__qualname__ = name
+    return mcp.tool(name=name, title=title, description=description, annotations=_NETWORK_READONLY)(_reports_errors(tool))
+
+
+_TRADE_SPEC_KEYS = (
+    "category", "rarity", "item_name", "base_type",
+    *(f"{bound}_{key}" for key in EQUIPMENT_FILTERS for bound in ("min", "max")),
+    "max_level", "min_item_level", "corrupted", "max_price", "price_currency", "status", "league",
+)
+
+
+async def _run_trade_link(spec: dict[str, Any]) -> dict[str, Any]:
     return await build_trade_search_link(spec)
 
 
-@mcp.tool(
-    title="PoE 2 Trade Price Check",
-    description=(
-        "Live price check on the official PoE 2 trade site: runs the same search `poe2_trade_search_link` builds "
-        "and reads the cheapest listings.\n"
-        "Use when: the user asks what an item costs or is worth ('how much is Greentusk', 'price of a ring with 60 life "
-        "and 30 fire res'). Takes the same filters as `poe2_trade_search_link`.\n"
-        "Behavior: Read-only; 1 search + up to 2 fetch requests to pathofexile.com, results cached 5 minutes. "
-        "Returns `summary`, `price` {currency, min, median, max, listings} (median of the ~20 cheapest asking prices, "
-        "cheapest 10% dropped), `other_currencies`, `cheapest` (up to 5 listings), `total`, `url` and `warnings`. "
-        "It never waits on GGG's rate limit: when a check would come close to it, it sends nothing and returns "
-        "`error: rate_limited` with `retry_after_seconds` and a 'try again in N seconds/minutes' `message`; relay that "
-        "message and the `url` instead of retrying. If a filter cannot be matched it also sends nothing and returns "
-        "`error: unresolved_filters` with the `unresolved` list: fix those (English names and mod text) and call again; if it still fails, give no price and tell "
-        "the user which filter was not found (suggest English names or the item copied with Ctrl+C). "
-        "Prices are asking prices, not completed sales."
-    ),
-    annotations=_NETWORK_READONLY,
-)
-async def poe2_trade_price(
-    category: Annotated[
-        str | None,
-        Field(description="Item category, e.g. 'Two-Handed Sword', 'One-Handed Sword', 'ring', 'amulet', 'boots', 'Body Armour', 'charm', 'jewel', or a trade id like 'weapon.twosword'."),
-    ] = None,
-    rarity: Annotated[
-        Literal["normal", "magic", "rare", "unique", "nonunique"] | None,
-        Field(description="Item rarity filter. Set automatically to 'unique' when `item_name` is a unique."),
-    ] = None,
-    item_name: Annotated[
-        str | None,
-        Field(description="Unique item name (e.g. 'Greentusk', 'Hiltless') or exact base type (e.g. 'Arced Blade')."),
-    ] = None,
-    base_type: Annotated[
-        str | None,
-        Field(description="Base type, also used to pick the base of a unique that exists on several bases (e.g. 'Runeforged Arced Blade')."),
-    ] = None,
-    stats: Annotated[
-        list[TradeStat] | None,
-        Field(description="Modifier filters (all must match)."),
-    ] = None,
-    min_pdps: Annotated[float | None, Field(description="Minimum physical DPS (weapons).")] = None,
-    min_edps: Annotated[float | None, Field(description="Minimum elemental DPS (weapons).")] = None,
-    min_dps: Annotated[float | None, Field(description="Minimum total DPS (weapons).")] = None,
-    min_aps: Annotated[float | None, Field(description="Minimum attacks per second.")] = None,
-    min_armour: Annotated[float | None, Field(description="Minimum armour.")] = None,
-    min_evasion: Annotated[float | None, Field(description="Minimum evasion.")] = None,
-    min_energy_shield: Annotated[float | None, Field(description="Minimum energy shield.")] = None,
-    min_spirit: Annotated[float | None, Field(description="Minimum spirit.")] = None,
-    max_level: Annotated[int | None, Field(description="Maximum required character level (use the player's level to only show equippable items).")] = None,
-    min_item_level: Annotated[int | None, Field(description="Minimum item level.")] = None,
-    corrupted: Annotated[bool | None, Field(description="True = only corrupted, False = exclude corrupted, omit = any.")] = None,
-    max_price: Annotated[float | None, Field(description="Maximum buyout price, in `price_currency`.")] = None,
-    price_currency: Annotated[
-        str | None,
-        Field(description="Currency for `max_price`: exalted (default), divine, chaos, regal, alch, vaal, annul, mirror, exalted_divine."),
-    ] = None,
-    status: Annotated[
-        Literal["available", "securable", "onlineleague", "online", "any"] | None,
-        Field(description="'available' (default) = instant buyout + in person; 'securable' = instant buyout only."),
-    ] = None,
-    league: Annotated[
-        str | None,
-        Field(description="Trade league id, e.g. 'Conquerors of Wraeclast' or 'Standard'. Default: the current softcore league."),
-    ] = None,
-) -> dict[str, Any]:
-    spec: dict[str, Any] = {
-        "category": category,
-        "rarity": rarity,
-        "item_name": item_name,
-        "base_type": base_type,
-        "min_pdps": min_pdps,
-        "min_edps": min_edps,
-        "min_dps": min_dps,
-        "min_aps": min_aps,
-        "min_armour": min_armour,
-        "min_evasion": min_evasion,
-        "min_energy_shield": min_energy_shield,
-        "min_spirit": min_spirit,
-        "max_level": max_level,
-        "min_item_level": min_item_level,
-        "corrupted": corrupted,
-        "max_price": max_price,
-        "price_currency": price_currency,
-        "status": status,
-        "league": league,
-    }
-    spec = {k: v for k, v in spec.items() if v is not None}
-    if stats:
-        spec["stats"] = [s.model_dump(exclude_none=True) for s in stats]
+async def _run_trade_price(spec: dict[str, Any]) -> dict[str, Any]:
     return await price_check(spec)
+
+
+poe2_trade_search_link = _trade_tool(
+    "poe2_trade_search_link", "Build PoE 2 Trade Search Link", _TRADE_LINK_DESCRIPTION, _run_trade_link
+)
+poe2_trade_price = _trade_tool("poe2_trade_price", "PoE 2 Trade Price Check", _TRADE_PRICE_DESCRIPTION, _run_trade_price)
 
 
 def main() -> None:

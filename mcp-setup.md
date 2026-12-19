@@ -25,9 +25,11 @@ MCP mode exposes all deterministic PoE 2 calculation, passive tree, wiki, and bu
 | `poe2_import_pob` | Import Path of Building 2 share codes, `pobb.in`, or `pastebin.com` links (authoritative `<PlayerStat>` DPS/Life/ES/Spirit/EHP/resistances, `<Config>`, items, skills, passives). |
 | `poe2_list_local_pob_builds` | List saved local Path of Building 2 (`.xml`) builds on your PC. |
 | `poe2_import_local_pob` | Read and parse your latest (or selected) local PoB2 `.xml` build file. |
-| `poe2_parse_mobalytics` | Parse a `mobalytics.gg/poe-2/builds/...` guide directly over HTTP (zero API keys). |
-| `poe2_trade_search_link` | Build a ready-to-open `pathofexile.com/trade2` search URL with filters applied (category, unique/base, pDPS/defences, level cap, price cap, mod filters resolved to official trade stat IDs). |
-| `poe2_trade_price` | Live price check for the same filters: cheapest + typical (median) asking price of the ~20 cheapest listings. Near GGG's trade rate limit it sends nothing and returns "try again in N seconds/minutes". |
+| `poe2_parse_mobalytics` | Parse a `mobalytics.gg/poe-2/builds/...` guide directly over HTTP (zero API keys). When Mobalytics blocks automated requests the tool says so and suggests a PoB2 import instead; it does not work around the block. |
+| `poe2_trade_search_link` | Build a ready-to-open `pathofexile.com/trade2` search URL with filters applied (category, unique/base, pDPS/defences, level cap, price cap, mod filters resolved to official trade stat IDs; `min_`/`max_` for pDPS, eDPS, DPS, APS, crit, armour, evasion, energy shield, spirit, block and rune sockets; mod `type` explicit, implicit, pseudo, rune, enchant, fractured, desecrated, crafted, sanctum or skill). A mod is never guessed: text that could mean several trade stats is left out of the link, named in `unresolved`, and `stat_candidates` lists the stats it could be, so the client asks again with the exact text. |
+| `poe2_trade_price` | **Opt-in, off by default** (see "Optional: live trade price check" below). Live price check for the same filters: the cheapest listing + the median asking price among the ~20 cheapest listings, with a reliability note. Near GGG's trade rate limit it sends nothing and returns "try again in N seconds/minutes". |
+
+A tool that fails returns its reason as a result (`error`: `invalid_input`, `upstream_blocked`, `upstream_http_error`, `network_error` or `tool_failed`, plus a `message`) instead of a bare "Error executing tool".
 
 ### ❌ Disabled / Unavailable in MCP Mode
 Because standard MCP is text/JSON tool-based, the browser-based visual workspace features from the full app are **not** available in MCP-only mode:
@@ -64,7 +66,18 @@ python3 -m venv .venv
 ./.venv/bin/python -m pip install -r requirements.txt
 ```
 
-All 14 tools work out of the box with **zero API keys and no `.env` file**.
+All 14 tools are registered with **zero API keys and no `.env` file**; 13 work out of the box and `poe2_trade_price` answers `price_check_disabled` until you opt in.
+
+### Optional: live trade price check
+
+`poe2_trade_price` runs your trade search and reads the cheapest listings through the trade site's undocumented API (`api/trade2`). That use is not approved by Grinding Gear Games and is at your own risk, so it is off by default. While it is off the tool sends nothing and returns `error: price_check_disabled` with a message that says the same; `poe2_trade_search_link` is not affected.
+
+To turn it on, do one of these and restart the MCP server:
+- switch on **Live price check** in the app's **Settings** dialog (saved; the MCP server reads the same saved choice), or
+- add the line `TRADE_PRICE_CHECK_ENABLED=true` to `backend/.env` (create the file if you have none), or
+- pass it in your client's server entry: `"env": { "TRADE_PRICE_CHECK_ENABLED": "true" }` next to `"command"` and `"args"` (Claude Code: `claude mcp add --env TRADE_PRICE_CHECK_ENABLED=true poe2-oracle -- ...`).
+
+When it is on, every result has a `disclosure` field with this notice. The tool uses at most half of each of GGG's rate-limit rules and at most 4 new checks per minute, and refuses instead of going further.
 
 ---
 

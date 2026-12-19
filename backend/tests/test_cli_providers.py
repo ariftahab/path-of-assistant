@@ -499,3 +499,37 @@ def test_copilot_amp_goose_turn_streaming():
 
     goose_events = asyncio.run(_collect_goose())
     assert "".join(e["text"] for e in goose_events if e["type"] == "token") == "Goose response."
+
+
+def test_claude_text_around_a_tool_call_is_not_glued_together():
+    def stream(event: dict) -> str:
+        return json.dumps({"type": "stream_event", "event": event})
+
+    def text(value: str) -> list[str]:
+        return [
+            stream({"type": "content_block_start", "content_block": {"type": "text"}}),
+            stream({"type": "content_block_delta", "delta": {"type": "text_delta", "text": value}}),
+        ]
+
+    lines = [*text("First."), stream({"type": "content_block_start", "content_block": {"type": "tool_use"}}), *text("Second.")]
+    lines.append(json.dumps({"type": "result", "subtype": "success", "session_id": "c", "result": "Second."}))
+
+    async def _collect():
+        with patch("asyncio.create_subprocess_exec", new=AsyncMock(return_value=_FakeProcess(lines))):
+            return [ev async for ev in _run_claude_turn("claude", "sonnet", "q", 30, None)]
+
+    tokens = [e["text"] for e in asyncio.run(_collect()) if e["type"] == "token"]
+    assert "".join(tokens) == "First.\n\nSecond."
+
+
+def test_claude_turn_reports_a_summarized_conversation():
+    lines = [
+        json.dumps({"type": "system", "subtype": "compact_boundary", "session_id": "c"}),
+        json.dumps({"type": "result", "subtype": "success", "session_id": "c", "result": "Ok."}),
+    ]
+
+    async def _collect():
+        with patch("asyncio.create_subprocess_exec", new=AsyncMock(return_value=_FakeProcess(lines))):
+            return [ev["type"] async for ev in _run_claude_turn("claude", "sonnet", "q", 30, "c")]
+
+    assert asyncio.run(_collect()) == ["_compacted", "_turn_result"]

@@ -19,6 +19,7 @@ import ctypes.wintypes as wt
 import json
 import logging
 import os
+import queue
 import subprocess
 import sys
 import threading
@@ -219,14 +220,28 @@ def _hotkey_payload(hotkey: Hotkey) -> dict[str, Any]:
     return {"vk": vk, "mods": mods, "label": label}
 
 
-def _hotkey_allowed(title: str, exe: str, pid: int, own_pid: int = OWN_PID) -> bool:
-    """True when the foreground window is PoE 2 or this overlay (the only places the drawer key may be swallowed)."""
-    if pid and pid == own_pid:
-        return True
+def _is_game_window(title: str, exe: str) -> bool:
+    """True when a window with this title and program is Path of Exile 2 itself."""
     if exe:
         return exe.lower().startswith(GAME_EXE_PREFIX)
     # Program name unavailable (rare): fall back to the game's exact window title, never a substring.
     return title.strip().lower() == GAME_WINDOW_TITLE
+
+
+def _hotkey_allowed(title: str, exe: str, pid: int, own_pid: int = OWN_PID) -> bool:
+    """True when the foreground window is PoE 2 or this overlay (the only places the drawer key may be swallowed)."""
+    if pid and pid == own_pid:
+        return True
+    return _is_game_window(title, exe)
+
+
+def _clipboard_read_allowed(title: str, exe: str) -> bool:
+    """The automatic watcher reads the clipboard text only for a copy made in the game window.
+
+    A copy made in any other program (a browser, a chat, a password manager) is never read; to compare
+    an item copied elsewhere the player uses the manual "Compare clipboard item" button or pastes it.
+    """
+    return _is_game_window(title, exe)
 
 
 def _is_new_clip(text: str, now: float, last_text: str, last_at: float) -> bool:
@@ -556,6 +571,9 @@ class OverlayController:
         self._last_clip_seq = _get_clipboard_seq()
         self._last_clip_text = ""
         self._last_clip_at = 0.0
+        # Items waiting for the compare request, sent by their own thread so a slow backend never
+        # stalls the clipboard / focus / topmost poll loop.
+        self._clip_compare_queue: queue.Queue[str] = queue.Queue()
         # Geometry changes come from the JS bridge, hotkey and clipboard threads: serialise them.
         self._geom_lock = threading.RLock()
         # One remembered anchor shared by mini, compare and drawer, persisted so a restart reopens in the same spot.
@@ -877,6 +895,7 @@ class OverlayController:
         if IS_WINDOWS:
             threading.Thread(target=self._hotkey_loop, daemon=True).start()
             threading.Thread(target=self._clipboard_and_focus_loop, daemon=True).start()
+            threading.Thread(target=self._clipboard_compare_loop, daemon=True).start()
 
     def stop(self) -> None:
         self._stop_event.set()
@@ -946,6 +965,29 @@ class OverlayController:
         finally:
             _release()
 
+    def _clipboard_compare_loop(self) -> None:
+        """Send queued Ctrl+C items to the backend, newest only, off the poll thread."""
+        while not self._stop_event.is_set():
+            try:
+                text = self._clip_compare_queue.get(timeout=0.5)
+            except queue.Empty:
+                continue
+            try:
+                while True:  # several copies while a request was running: only the last one matters
+                    text = self._clip_compare_queue.get_nowait()
+            except queue.Empty:
+                pass
+            try:
+                resp = _http_post_json(
+                    f"{self.base_url}/api/overlay/compare-item",
+                    {"raw_text": text, "source": "clipboard"},
+                    timeout=5.0,
+                )
+                if resp and self._mode == "mini":
+                    self.set_mode("compare", activate=False)
+            except Exception as exc:
+                logger.debug("Clipboard compare failed: %s", exc)
+
     def _clipboard_and_focus_loop(self) -> None:
         """Poll clipboard sequence number (250ms), keep topmost over borderless game, and handle optional auto-hide."""
         tick = 0
@@ -956,7 +998,10 @@ class OverlayController:
                 seq = _get_clipboard_seq()
                 if seq != self._last_clip_seq:
                     self._last_clip_seq = seq
-                    if self._auto_compare_clipboard:
+                    # The text is read only when the copy was made in the game window; a change made
+                    # while any other program is in front is skipped for good, not read later.
+                    title, exe, _pid = _foreground_window_info()
+                    if self._auto_compare_clipboard and _clipboard_read_allowed(title, exe):
                         text = _read_clipboard_text().strip()
                         now = time.monotonic()
                         if (
@@ -967,13 +1012,7 @@ class OverlayController:
                             self._last_clip_text = text
                             self._last_clip_at = now
                             logger.info("Detected PoE 2 Ctrl+C item in clipboard (%d chars)", len(text))
-                            resp = _http_post_json(
-                                f"{self.base_url}/api/overlay/compare-item",
-                                {"raw_text": text, "source": "clipboard"},
-                                timeout=5.0,
-                            )
-                            if resp and self._mode == "mini":
-                                self.set_mode("compare", activate=False)
+                            self._clip_compare_queue.put(text)
 
                 # 2. Optional auto-hide when Path of Exile 2 is not focused
                 if self._auto_hide_outside_poe2 and self._visible and self.window is not None:

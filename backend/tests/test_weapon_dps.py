@@ -101,7 +101,11 @@ def test_pob_item_block_keeps_quality_and_every_mod():
     item = _parse_pob_item_block(POB_XML_SIEGE)
     assert item["quality"] == 8
     assert item["base_type"] == "Recurve Bow"
-    assert len(item["modifiers"]) == 12
+    # 4 rune-granted and 6 own mods; the two "Rune: <name>" lines name the runes, they are not mods
+    assert len(item["modifiers"]) == 10
+    assert not any(m.startswith("Rune:") for m in item["modifiers"])
+    assert item["runes"] == ["Lesser Storm Rune", "Desert Rune"]
+    assert len(item["rune_mods"]) == 4 and item["sockets"] == 2
 
 
 def test_turkish_item_compares_against_imported_bow_by_weapon_dps():
@@ -164,3 +168,52 @@ def test_overlay_compare_gets_its_own_prompt_block():
     assert '"pct": 9.3' in block
     assert "overlay_compare" not in block
     assert "Explain specifically WHY" not in block
+
+
+def test_quality_multiplies_local_increased_physical_damage():
+    # PoB2 Item.lua: round(min * (1 + physInc / 100) * (1 + quality / 100)); adding the two
+    # percentages instead (170%) would give 41-84 here.
+    dps = weapon_dps_from_base("Recurve Bow", ["150% increased Physical Damage"], quality=20)
+    assert (dps["physical_min"], dps["physical_max"]) == (45, 93)
+    assert dps["physical_dps"] == 75.9
+    plain = weapon_dps_from_base("Recurve Bow", ["150% increased Physical Damage"], quality=0)
+    assert (plain["physical_min"], plain["physical_max"]) == (38, 78)
+    only_quality = weapon_dps_from_base("Recurve Bow", [], quality=20)
+    assert (only_quality["physical_min"], only_quality["physical_max"]) == (18, 37)
+
+
+def test_pob_range_lines_resolve_to_the_rolled_value():
+    from app.weapon_dps import resolve_pob_range
+
+    assert resolve_pob_range("{range:0.5}(120-160)% increased Physical Damage") == "140% increased Physical Damage"
+    assert resolve_pob_range("{range:1}(120-160)% increased Physical Damage") == "160% increased Physical Damage"
+    assert resolve_pob_range("{range:0}{crafted}(120-160)% increased Physical Damage") == (
+        "{crafted}120% increased Physical Damage"
+    )
+    # min + range * (max - min), rounded half away from zero like PoB2
+    assert resolve_pob_range("{range:0.5}Adds (5-8) to (10-15) Physical Damage") == "Adds 7 to 13 Physical Damage"
+    assert resolve_pob_range("{range:0.25,0.75}Adds (4-8) to (10-18) Fire Damage") == "Adds 5 to 16 Fire Damage"
+    assert resolve_pob_range("{range:0.5}+(1.5-2.5)% to Critical Hit Chance") == "+2% to Critical Hit Chance"
+    assert resolve_pob_range("{range:0.3}+(1.5-2.5)% to Critical Hit Chance") == "+1.8% to Critical Hit Chance"
+    assert resolve_pob_range("{range:0.5}(-10-0)% increased Attack Speed") == "5% reduced Attack Speed"
+    # No {range} tag: PoB2's default roll (0.5). No range: untouched, tags included.
+    assert resolve_pob_range("(10-20)% increased Attack Speed") == "15% increased Attack Speed"
+    assert resolve_pob_range("{crafted}17% increased Physical Damage") == "{crafted}17% increased Physical Damage"
+    assert resolve_pob_range("Adds 5(4-6) to 8(7-11) Physical Damage") == "Adds 5(4-6) to 8(7-11) Physical Damage"
+
+
+def test_pob_item_with_range_lines_counts_them_in_the_weapon_dps():
+    block = (
+        "Rarity: UNIQUE\nTest Unique\nRecurve Bow\nQuality: 20\nImplicits: 0\n"
+        "{range:0.5}(120-160)% increased Physical Damage\n"
+        "{range:1}(5-10)% increased Attack Speed\n"
+    )
+    item = _parse_pob_item_block(block)
+    assert item["modifiers"] == ["140% increased Physical Damage", "10% increased Attack Speed"]
+    dps = weapon_dps_from_base(item["base_type"], item["modifiers"], item["quality"])
+    # 15-31 base * 2.4 * 1.2 = 43.2-89.28; 1.1 aps * 1.1 = 1.21
+    assert (dps["physical_min"], dps["physical_max"]) == (43, 89)
+    assert dps["attacks_per_second"] == 1.21
+    # The raw PoB line works too
+    raw = weapon_dps_from_base("Recurve Bow", ["{range:0.5}(120-160)% increased Physical Damage"], 20)
+    assert (raw["physical_min"], raw["physical_max"]) == (43, 89)

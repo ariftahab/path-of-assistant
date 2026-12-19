@@ -117,13 +117,11 @@ class PassiveTreeEngine:
             return nid, self.nodes[nid].get("name", nid)
         return None, start_name
 
-    def resolve_node_id(
-        self, query: str, main_tree_only: bool = True, prefer_near: str | None = None
-    ) -> str | None:
+    def _candidate_ids(self, query: str, main_tree_only: bool = True) -> list[str]:
+        """Node ids a name can mean: exact name first, else substring matches (keystones, then notables)."""
         key = query.strip().lower()
         candidates = self._name_to_ids.get(key, [])
         if not candidates:
-            # Partial substring match fallback (preferring keystones/notables)
             matches: list[tuple[int, str]] = []
             for name_lower, ids in self._name_to_ids.items():
                 if key in name_lower:
@@ -133,16 +131,14 @@ class PassiveTreeEngine:
                             continue
                         rank = 0 if node.get("isKeystone") else (1 if node.get("isNotable") else 2)
                         matches.append((rank, nid))
-            if not matches:
-                return None
             matches.sort(key=lambda x: x[0])
             candidates = [nid for _, nid in matches]
+        return [nid for nid in candidates if (not main_tree_only or self._is_traversable_main(nid))]
 
-        filtered = [
-            nid
-            for nid in candidates
-            if (not main_tree_only or self._is_traversable_main(nid))
-        ]
+    def resolve_node_id(
+        self, query: str, main_tree_only: bool = True, prefer_near: str | None = None
+    ) -> str | None:
+        filtered = self._candidate_ids(query, main_tree_only)
         if not filtered:
             return None
 
@@ -174,8 +170,9 @@ class PassiveTreeEngine:
         if target_id in sources:
             return [target_id]
 
+        # Sorted: a set's order changes between runs, and equally short routes must not
         parent: dict[str, str | None] = {s: None for s in sources}
-        queue: deque[str] = deque(sources)
+        queue: deque[str] = deque(sorted(sources))
         while queue:
             curr = queue.popleft()
             for nb in self.nodes[curr].get("neighbors", []):
@@ -305,7 +302,6 @@ class PassiveTreeEngine:
         if not targets:
             return {"error": "Provide at least one target Keystone or Notable name."}
 
-        allocated: set[str] = {start_id}
         remaining: list[tuple[str, str]] = []
         not_found: list[str] = []
 
@@ -321,7 +317,66 @@ class PassiveTreeEngine:
                 "error": f"None of the target nodes were found on the main passive tree: {not_found}"
             }
 
-        steps_summary: list[dict[str, Any]] = []
+        steps_summary, new_ids, unreachable = self._route_to_targets({start_id}, remaining)
+        not_found.extend(unreachable)
+
+        # Exclude the free class start node from passive point count if start is a class start
+        start_is_free = bool(self.nodes[start_id].get("classesStart"))
+        counted_ids = new_ids if start_is_free else [start_id, *new_ids]
+
+        return {
+            "tree_version": self.version,
+            "start": start_label,
+            "total_passive_points": len(counted_ids),
+            "path": [self._path_entry(nid, order) for order, nid in enumerate(counted_ids, 1)],
+            "targets_reached": steps_summary,
+            "not_found": not_found,
+            **self._route_stats(counted_ids),
+        }
+
+    def _path_entry(self, nid: str, order: int) -> dict[str, Any]:
+        node = self.nodes[nid]
+        return {
+            "order": order,
+            "id": nid,
+            "name": node.get("name") or "",
+            "type": self._node_type(node),
+            "stats": node.get("stats") or [],
+        }
+
+    def _route_stats(self, node_ids: list[str]) -> dict[str, Any]:
+        all_stat_lines: list[str] = []
+        notables_on_path: list[dict[str, Any]] = []
+        jewel_sockets = 0
+        for nid in node_ids:
+            node = self.nodes[nid]
+            all_stat_lines.extend(node.get("stats") or [])
+            ntype = self._node_type(node)
+            if ntype in {"keystone", "notable"}:
+                notables_on_path.append(
+                    {"name": node.get("name"), "type": ntype, "stats": node.get("stats", [])}
+                )
+            elif ntype == "jewel_socket":
+                jewel_sockets += 1
+        return {
+            "notables_and_keystones_on_path": notables_on_path,
+            "jewel_sockets_on_path": jewel_sockets,
+            "aggregated_stats": _aggregate_stats(all_stat_lines),
+        }
+
+    def _route_to_targets(
+        self, sources: set[str], remaining: list[tuple[str, str]]
+    ) -> tuple[list[dict[str, Any]], list[str], list[str]]:
+        """Greedy nearest-target-first routing from a set of taken nodes.
+
+        Returns the per-target summary, the new node ids in the order to allocate them (each one
+        touches a node taken before it) and the targets that cannot be reached.
+        """
+        allocated = set(sources)
+        remaining = list(remaining)
+        steps: list[dict[str, Any]] = []
+        ordered_new: list[str] = []
+        unreachable: list[str] = []
         while remaining:
             best_idx = -1
             best_path: list[str] | None = None
@@ -332,55 +387,222 @@ class PassiveTreeEngine:
                     best_idx = idx
 
             if best_idx == -1 or best_path is None:
-                for tname, _ in remaining:
-                    not_found.append(f"{tname} (unreachable)")
+                unreachable.extend(f"{tname} (unreachable)" for tname, _ in remaining)
                 break
 
             tname, tid = remaining.pop(best_idx)
             new_nodes = [nid for nid in best_path if nid not in allocated]
+            already = tid in allocated
             allocated.update(new_nodes)
+            ordered_new.extend(new_nodes)
             target_node = self.nodes[tid]
-            steps_summary.append(
-                {
-                    "target": target_node.get("name", tname),
-                    "type": self._node_type(target_node),
-                    "additional_points": len(new_nodes),
-                    "stats": target_node.get("stats", []),
-                }
-            )
+            step: dict[str, Any] = {
+                "target": target_node.get("name", tname),
+                "type": self._node_type(target_node),
+                "additional_points": len(new_nodes),
+                "stats": target_node.get("stats", []),
+            }
+            if already:
+                step["already_allocated"] = True
+            steps.append(step)
+        return steps, ordered_new, unreachable
 
-        # Exclude the free class start node from passive point count if start is a class start
-        start_is_free = bool(self.nodes[start_id].get("classesStart"))
-        counted_ids = [nid for nid in allocated if not (start_is_free and nid == start_id)]
+    def _main_tree_sources(self, allocated_ids: list[str] | set[str] | None) -> set[str]:
+        """The allocated ids a route may start from: known main-tree nodes (ascendancy ones are not)."""
+        return {str(nid) for nid in (allocated_ids or []) if self._is_traversable_main(str(nid))}
 
-        all_stat_lines: list[str] = []
-        notables_on_path: list[dict[str, Any]] = []
-        jewel_sockets = 0
+    def _distances_from_set(self, sources: set[str]) -> dict[str, int]:
+        dists: dict[str, int] = {s: 0 for s in sources}
+        queue: deque[str] = deque(sources)
+        while queue:
+            curr = queue.popleft()
+            next_d = dists[curr] + 1
+            for nb in self.nodes[curr].get("neighbors", []):
+                if nb not in dists and self._is_traversable_main(nb):
+                    dists[nb] = next_d
+                    queue.append(nb)
+        return dists
 
-        for nid in counted_ids:
-            node = self.nodes[nid]
-            all_stat_lines.extend(node.get("stats") or [])
-            ntype = self._node_type(node)
-            if ntype in {"keystone", "notable"}:
-                notables_on_path.append(
-                    {
-                        "name": node.get("name"),
-                        "type": ntype,
-                        "stats": node.get("stats", []),
-                    }
-                )
-            elif ntype == "jewel_socket":
-                jewel_sockets += 1
+    def plan_from_allocated(
+        self, allocated_ids: list[str] | set[str], targets: list[str]
+    ) -> dict[str, Any]:
+        """Cheapest way to 1-8 targets from the nodes a character already has.
 
+        ``new_points`` is what it costs on top of the allocated tree and ``path`` lists those new
+        nodes in the order to take them, from the allocated tree outward. Same traversal rules as
+        ``plan_path``: main tree only, ascendancy nodes are neither walked through nor started from.
+        """
+        sources = self._main_tree_sources(allocated_ids)
+        if not sources:
+            return {
+                "error": "None of the allocated node ids are main-tree nodes of the local passive tree. "
+                "Pass the character's allocated node ids, or use a class name as the start instead."
+            }
+        if not targets:
+            return {"error": "Provide at least one target Keystone or Notable name."}
+
+        dists = self._distances_from_set(sources)
+        remaining: list[tuple[str, str]] = []
+        not_found: list[str] = []
+        for tname in targets[:8]:
+            key = str(tname).strip()
+            if key.isdigit() and self._is_traversable_main(key):
+                remaining.append((self.nodes[key].get("name") or key, key))
+                continue
+            candidates = self._candidate_ids(key, main_tree_only=True)
+            if not candidates:
+                not_found.append(tname)
+                continue
+            # A name can be on the tree more than once: the copy nearest the allocated tree is meant
+            remaining.append((tname, min(candidates, key=lambda nid: dists.get(nid, 9999))))
+
+        if not remaining:
+            return {
+                "error": f"None of the target nodes were found on the main passive tree: {not_found}"
+            }
+
+        steps, new_ids, unreachable = self._route_to_targets(sources, remaining)
+        not_found.extend(unreachable)
         return {
             "tree_version": self.version,
-            "start": start_label,
-            "total_passive_points": len(counted_ids),
-            "targets_reached": steps_summary,
+            "start": f"allocated tree ({len(sources)} main-tree nodes)",
+            "new_points": len(new_ids),
+            "path": [self._path_entry(nid, order) for order, nid in enumerate(new_ids, 1)],
+            "targets_reached": steps,
             "not_found": not_found,
-            "notables_and_keystones_on_path": notables_on_path,
-            "jewel_sockets_on_path": jewel_sockets,
-            "aggregated_stats": _aggregate_stats(all_stat_lines),
+            **self._route_stats(new_ids),
+        }
+
+    def find_nearby_unallocated(
+        self,
+        allocated_ids: list[str] | set[str],
+        max_distance: int = 6,
+        stat_filter: str | None = None,
+        limit: int = 12,
+    ) -> dict[str, Any]:
+        """Keystones and Notables the character does NOT have, by new points needed from the allocated tree."""
+        sources = self._main_tree_sources(allocated_ids)
+        if not sources:
+            return {
+                "error": "None of the allocated node ids are main-tree nodes of the local passive tree."
+            }
+        max_distance = max(1, min(max_distance, 20))
+        limit = max(1, min(limit, 25))
+        nearby = self._nearby_from(self._distances_from_set(sources), max_distance, stat_filter)
+        return {
+            "tree_version": self.version,
+            "anchor": f"allocated tree ({len(sources)} main-tree nodes)",
+            "max_distance": max_distance,
+            "stat_filter": stat_filter,
+            "count": len(nearby),
+            "nearby_nodes": nearby[:limit],
+        }
+
+    def _nearby_from(
+        self, dists: dict[str, int], max_distance: int, stat_filter: str | None
+    ) -> list[dict[str, Any]]:
+        tokens = [
+            t.lower() for t in re.findall(r"[a-zA-Z0-9%+-]+", stat_filter or "") if len(t) >= 2
+        ]
+        nearby: list[tuple[int, int, dict[str, Any]]] = []
+        for nid, dist in dists.items():
+            if dist == 0 or dist > max_distance:
+                continue
+            node = self.nodes[nid]
+            ntype = self._node_type(node)
+            if ntype not in {"keystone", "notable"}:
+                continue
+            stats = node.get("stats") or []
+            haystack = f"{node.get('name', '').lower()} {' '.join(stats).lower()}"
+            if tokens and not all(tok in haystack for tok in tokens):
+                continue
+            rank = 0 if ntype == "keystone" else 1
+            nearby.append(
+                (dist, rank, {"name": node.get("name"), "type": ntype, "distance_points": dist, "stats": stats})
+            )
+        nearby.sort(key=lambda x: (x[0], x[1], x[2]["name"]))
+        return [item[2] for item in nearby]
+
+    def summarize_allocated(
+        self,
+        selected_ids: list[str],
+        attribute_overrides: dict[str, list[str]] | None = None,
+    ) -> dict[str, Any]:
+        """Describe every allocated node: named nodes with their stats, small nodes counted and summed.
+
+        ``attribute_overrides`` maps "str" / "dex" / "int" to the ids of "+5 to any Attribute"
+        nodes the player assigned, as PoB2 stores them.
+        """
+        chosen: dict[str, str] = {}
+        labels = {"str": "Strength", "dex": "Dexterity", "int": "Intelligence"}
+        for key, ids in (attribute_overrides or {}).items():
+            for nid in ids or []:
+                if key in labels:
+                    chosen[str(nid)] = labels[key]
+
+        ascendancy: list[dict[str, Any]] = []
+        keystones: list[dict[str, Any]] = []
+        notables: list[dict[str, Any]] = []
+        small_counts: dict[str, int] = {}
+        all_stats: list[str] = []
+        small_stats: list[str] = []
+        jewel_sockets = 0
+        unknown = 0
+        passive_points = 0
+        ascendancy_points = 0
+        seen: set[str] = set()
+
+        for raw in selected_ids or []:
+            nid = str(raw)
+            if nid in seen:
+                continue
+            seen.add(nid)
+            node = self.nodes.get(nid)
+            if not node:
+                unknown += 1
+                continue
+            kind = self._node_type(node)
+            if kind == "class_start":
+                continue  # free
+            if kind == "ascendancy":
+                if not node.get("isAscendancyStart"):  # the ascendancy's own start node is free too
+                    ascendancy_points += 1
+            else:
+                passive_points += 1
+            stats = [str(st) for st in (node.get("stats") or [])]
+            if nid in chosen:
+                stats = [st.replace("any Attribute", chosen[nid]) for st in stats]
+            entry = {"id": nid, "name": node.get("name") or "", "stats": stats}
+            if kind == "jewel_socket":
+                jewel_sockets += 1
+                continue
+            if kind == "ascendancy":
+                if stats:
+                    ascendancy.append({**entry, "ascendancy": node.get("ascendancyName") or ""})
+                    all_stats.extend(stats)
+                continue
+            all_stats.extend(stats)
+            if kind == "keystone":
+                keystones.append(entry)
+            elif kind == "notable":
+                notables.append(entry)
+            else:
+                label = entry["name"] or "Passive"
+                small_counts[label] = small_counts.get(label, 0) + 1
+                small_stats.extend(stats)
+
+        return {
+            "total": len(seen),
+            "passive_points": passive_points,
+            "ascendancy_points": ascendancy_points,
+            "ascendancy": ascendancy,
+            "keystones": keystones,
+            "notables": notables,
+            "small": [{"name": k, "count": v} for k, v in sorted(small_counts.items(), key=lambda kv: (-kv[1], kv[0]))],
+            "small_totals": _aggregate_stats(small_stats),
+            "totals": _aggregate_stats(all_stats),
+            "jewel_sockets": jewel_sockets,
+            "unknown": unknown,
         }
 
     def find_nearby_notables(
@@ -397,47 +619,14 @@ class PassiveTreeEngine:
 
         max_distance = max(1, min(max_distance, 20))
         limit = max(1, min(limit, 25))
-        tokens = [
-            t.lower() for t in re.findall(r"[a-zA-Z0-9%+-]+", stat_filter or "") if len(t) >= 2
-        ]
-
-        dists = self._distances_from(anchor_id)
-        nearby: list[tuple[int, int, dict[str, Any]]] = []
-
-        for nid, dist in dists.items():
-            if dist == 0 or dist > max_distance:
-                continue
-            node = self.nodes[nid]
-            ntype = self._node_type(node)
-            if ntype not in {"keystone", "notable"}:
-                continue
-            stats = node.get("stats") or []
-            haystack = f"{node.get('name', '').lower()} {' '.join(stats).lower()}"
-            if tokens and not all(tok in haystack for tok in tokens):
-                continue
-
-            rank = 0 if ntype == "keystone" else 1
-            nearby.append(
-                (
-                    dist,
-                    rank,
-                    {
-                        "name": node.get("name"),
-                        "type": ntype,
-                        "distance_points": dist,
-                        "stats": stats,
-                    },
-                )
-            )
-
-        nearby.sort(key=lambda x: (x[0], x[1], x[2]["name"]))
+        nearby = self._nearby_from(self._distances_from(anchor_id), max_distance, stat_filter)
         return {
             "tree_version": self.version,
             "anchor": anchor_label,
             "max_distance": max_distance,
             "stat_filter": stat_filter,
             "count": len(nearby),
-            "nearby_nodes": [item[2] for item in nearby[:limit]],
+            "nearby_nodes": nearby[:limit],
         }
 
 

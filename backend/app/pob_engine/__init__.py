@@ -1,13 +1,15 @@
 """Exact item-swap stats from the user's own Path of Building 2 install.
 
 ``PobEngine`` keeps one ``worker.py`` process alive with PoB2 booted and the
-current build loaded, so a Ctrl+C compare costs a few milliseconds. When PoB2
+current build loaded, so a Ctrl+C compare costs a few milliseconds. ``equip_item``
+puts an item into a slot and returns the updated build XML (see headless.lua ``poa_equip``). When PoB2
 is not installed (or not on Windows) every call returns ``None`` and the
 overlay falls back to its weapon-only comparison.
 """
 
 from __future__ import annotations
 
+import collections
 import hashlib
 import json
 import logging
@@ -17,6 +19,7 @@ import subprocess
 import sys
 import threading
 import time
+import unicodedata
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +30,12 @@ WORKER = Path(__file__).resolve().parent / "worker.py"
 BOOT_TIMEOUT_S = 60.0
 LOAD_TIMEOUT_S = 30.0
 COMPARE_TIMEOUT_S = 10.0
+# An equip recalculates, saves and re-loads the build inside the worker
+EQUIP_TIMEOUT_S = 30.0
+# An audit runs one removal calculation per equipped item
+AUDIT_TIMEOUT_S = 30.0
+# One calculation per variant
+TRY_MODS_TIMEOUT_S = 60.0
 # After PoB2 fails to start (e.g. a PoB2 update changed its internals) stop retrying for a while,
 # so every in-game Ctrl+C does not wait on a doomed boot.
 FAILURE_BACKOFF_S = 600.0
@@ -64,6 +73,45 @@ def find_pob2_install() -> Path | None:
     return None
 
 
+_ASCII_FOLD = str.maketrans({
+    "ı": "i", "İ": "I", "ß": "ss", "ø": "o", "Ø": "O", "æ": "ae", "Æ": "AE", "œ": "oe", "Œ": "OE",
+    "đ": "d", "Đ": "D", "ł": "l", "Ł": "L", "þ": "th", "Þ": "Th", "ð": "d", "Ð": "D",
+    "’": "'", "‘": "'",
+})
+_SECTION_SEP = "--------"
+
+
+def ascii_item_name(name: str) -> str:
+    """'Engerek Halkası' -> 'Engerek Halkasi': an item name PoB2 can hold.
+
+    PoB2 replaces every byte above ASCII with '?' (``sanitiseText``), which turns a Turkish name
+    into 'Engerek Halkas??' in the build XML. Letters are folded to their base letter; what has
+    no ASCII form at all (another script) is dropped.
+    """
+    folded = unicodedata.normalize("NFKD", name.translate(_ASCII_FOLD))
+    folded = "".join(ch for ch in folded if not unicodedata.combining(ch)).translate(_ASCII_FOLD)
+    return " ".join(folded.encode("ascii", "ignore").decode("ascii").split())
+
+
+def pob_safe_item_text(item_text: str) -> str:
+    """The item text with ASCII name lines in its header (see ``ascii_item_name``).
+
+    Only the name / base type lines change: 'Label: value' lines and everything below the first
+    separator are the English text PoB2 parses and stay as they are.
+    """
+    if not item_text or item_text.isascii():
+        return item_text
+    header, sep, rest = item_text.replace("\r\n", "\n").partition(_SECTION_SEP)
+    if header.isascii():
+        return item_text
+    lines = []
+    for line in header.split("\n"):
+        if line.strip() and not line.isascii() and ":" not in line:
+            line = ascii_item_name(line) or "Item"
+        lines.append(line)
+    return "\n".join(lines) + sep + rest
+
+
 class PobEngineError(RuntimeError):
     pass
 
@@ -75,6 +123,10 @@ class PobEngine:
         self._lines: queue.Queue[str | None] = queue.Queue()
         self._loaded_key: str | None = None
         self._disabled_until = 0.0
+        # Why the last compare_item() gave no result ("" after a success); shown on the overlay card
+        self.last_error: str = ""
+        self.last_error_kind: str = ""  # "", "not_installed", "build", "item" or "engine"
+        self._stderr_tail: collections.deque[str] = collections.deque(maxlen=20)
 
     # -- process management -------------------------------------------------
     def _reader(self, proc: subprocess.Popen[str]) -> None:
@@ -83,6 +135,20 @@ class PobEngine:
             self._lines.put(line)
         self._lines.put(None)
 
+    def _stderr_reader(self, proc: subprocess.Popen[str]) -> None:
+        """Log what the worker (or PoB2's Lua) writes to stderr instead of throwing it away."""
+        if proc.stderr is None:
+            return
+        for line in proc.stderr:
+            line = line.rstrip()
+            if line:
+                self._stderr_tail.append(line)
+                logger.info("PoB2 worker stderr: %s", line[:500])
+
+    def _fail(self, kind: str, message: object) -> None:
+        self.last_error_kind = kind
+        self.last_error = str(message or "unknown error")[:500]
+
     def _read_json(self, timeout: float) -> dict[str, Any]:
         while True:
             try:
@@ -90,7 +156,8 @@ class PobEngine:
             except queue.Empty as exc:
                 raise PobEngineError("PoB2 worker timed out") from exc
             if line is None:
-                raise PobEngineError("PoB2 worker exited")
+                tail = " | ".join(list(self._stderr_tail)[-3:])
+                raise PobEngineError("PoB2 worker exited" + (f": {tail}" if tail else ""))
             line = line.strip()
             if line.startswith("{"):
                 return json.loads(line)
@@ -103,18 +170,21 @@ class PobEngine:
             raise PobEngineError("Path of Building 2 is not installed")
         self._lines = queue.Queue()
         self._loaded_key = None
+        self._stderr_tail.clear()
         creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         self._proc = subprocess.Popen(
             [sys.executable, str(WORKER), str(install)],
             cwd=str(BACKEND_DIR),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
             text=True,
             encoding="utf-8",
+            errors="replace",
             creationflags=creationflags,
         )
         threading.Thread(target=self._reader, args=(self._proc,), daemon=True).start()
+        threading.Thread(target=self._stderr_reader, args=(self._proc,), daemon=True).start()
         try:
             ready = self._read_json(BOOT_TIMEOUT_S)
         except PobEngineError as exc:
@@ -135,13 +205,30 @@ class PobEngine:
 
     def _request(self, payload: dict[str, Any], timeout: float) -> dict[str, Any]:
         assert self._proc and self._proc.stdin
-        self._proc.stdin.write(json.dumps(payload) + "\n")
-        self._proc.stdin.flush()
+        try:
+            self._proc.stdin.write(json.dumps(payload) + "\n")
+            self._proc.stdin.flush()
+        except OSError as exc:  # the worker died since the last request
+            raise PobEngineError(f"PoB2 worker exited: {exc}") from exc
         return self._read_json(timeout)
 
     # -- public API -----------------------------------------------------------
     def available(self) -> bool:
         return time.monotonic() >= self._disabled_until and find_pob2_install() is not None
+
+    def paused_for_s(self) -> float:
+        """Seconds left of the pause after repeated failures (0 when the engine is not paused)."""
+        return max(0.0, self._disabled_until - time.monotonic())
+
+    def unavailable_reason(self) -> dict[str, Any] | None:
+        """Why ``available()`` is False: ``{"code": "pob2_not_installed"}`` or
+        ``{"code": "engine_paused", "retry_in_s": <seconds>, "error": <last error>}``; None when available."""
+        paused = self.paused_for_s()
+        if paused > 0:
+            return {"code": "engine_paused", "retry_in_s": int(paused + 0.999), "error": self.last_error}
+        if find_pob2_install() is None:
+            return {"code": "pob2_not_installed"}
+        return None
 
     def _back_off(self, reason: object) -> None:
         self._disabled_until = time.monotonic() + FAILURE_BACKOFF_S
@@ -157,15 +244,22 @@ class PobEngine:
                 try:
                     self._ensure_started()
                 except Exception as exc:  # noqa: BLE001
-                    logger.info("PoB2 calc engine unavailable: %s", exc)
+                    self._fail("engine", exc)
+                    logger.warning("PoB2 calc engine unavailable: %s", exc)
         if self.available():
             threading.Thread(target=_go, daemon=True).start()
 
-    def compare_item(self, build_xml: str, item_text: str) -> dict[str, Any] | None:
-        """Equip ``item_text`` in ``build_xml`` with PoB2 and return before/after stats per slot."""
-        if not build_xml or not item_text or not self.available():
-            return None
+    def _run_item_op(
+        self, build_xml: str, payload: dict[str, Any], timeout: float, verb: str
+    ) -> dict[str, Any] | None:
+        """Load ``build_xml`` if it is not the loaded build, then send one item request.
+
+        Shared by compare and equip so both have the same locking, retry and back-off: a request
+        the worker answers with ``ok: false`` is an item problem (no back-off); a dead or silent
+        worker is retried once and then pauses the engine.
+        """
         key = hashlib.sha1(build_xml.encode("utf-8")).hexdigest()
+        changes_build = payload.get("op") == "equip"
         with self._lock:
             for attempt in range(2):
                 try:
@@ -173,18 +267,84 @@ class PobEngine:
                     if self._loaded_key != key:
                         loaded = self._request({"op": "load", "xml": build_xml}, LOAD_TIMEOUT_S)
                         if not loaded.get("ok"):
-                            logger.info("PoB2 could not load build: %s", loaded.get("error"))
+                            self._loaded_key = None
+                            self._fail("build", loaded.get("error") or "PoB2 could not load the build")
+                            logger.warning("PoB2 could not load build: %s", self.last_error)
                             return None
                         self._loaded_key = key
-                    result = self._request({"op": "compare", "item": item_text}, COMPARE_TIMEOUT_S)
-                    return result if result.get("ok") else None
+                    if changes_build:
+                        # The worker's build is about to change: it is no longer ``key`` whatever happens
+                        self._loaded_key = None
+                    result = self._request(payload, timeout)
+                    if result.get("ok"):
+                        if changes_build:
+                            new_xml = result.get("xml")
+                            if not isinstance(new_xml, str) or not new_xml:
+                                self._fail("item", "PoB2 returned no build after equipping the item")
+                                return None
+                            # The worker re-loaded the build from this exact XML before answering
+                            self._loaded_key = hashlib.sha1(new_xml.encode("utf-8")).hexdigest()
+                        self.last_error = self.last_error_kind = ""
+                        return result
+                    # The worker answered but could not equip the item: keep its reason
+                    self._fail("item", result.get("error") or "PoB2 could not read this item")
+                    logger.warning("PoB2 could not %s the item: %s", verb, self.last_error)
+                    return None
                 except PobEngineError as exc:
                     logger.warning("PoB2 calc engine error (attempt %d): %s", attempt + 1, exc)
                     self._kill()
                     if "not installed" in str(exc):
+                        self._fail("not_installed", exc)
                         return None
+                    self._fail("engine", exc)
             self._back_off("PoB2 failed twice in a row")
             return None
+
+    def compare_item(self, build_xml: str, item_text: str) -> dict[str, Any] | None:
+        """Equip ``item_text`` in ``build_xml`` with PoB2 and return before/after stats per slot."""
+        if not build_xml or not item_text or not self.available():
+            return None
+        payload = {"op": "compare", "item": pob_safe_item_text(item_text)}
+        return self._run_item_op(build_xml, payload, COMPARE_TIMEOUT_S, "compare")
+
+    def audit_items(self, build_xml: str) -> dict[str, Any] | None:
+        """Stats of ``build_xml`` with each equipped item removed, plus the mods its base can roll."""
+        if not build_xml or not self.available():
+            return None
+        return self._run_item_op(build_xml, {"op": "audit"}, AUDIT_TIMEOUT_S, "audit")
+
+    def try_mods(self, build_xml: str, slot: str, variants: list[list[str]]) -> list[dict[str, Any] | None] | None:
+        """Stats of ``build_xml`` with the item in ``slot`` rebuilt from each list of explicit mod lines.
+
+        The base, quality, runes and implicits stay. One answer per variant; None for a variant PoB2
+        could not calculate.
+        """
+        if not build_xml or not variants or not self.available():
+            return None
+        result = self._run_item_op(
+            build_xml, {"op": "try_mods", "slot": slot, "variants": variants}, TRY_MODS_TIMEOUT_S, "try mods on"
+        )
+        results = (result or {}).get("results")
+        if not isinstance(results, list) or len(results) != len(variants):
+            return None
+        return [r or None for r in results]
+
+    def equip_item(self, build_xml: str, item_text: str, slot: str) -> dict[str, Any] | None:
+        """Put ``item_text`` into ``slot`` (a PoB2 slot name such as "Ring 2") of ``build_xml``.
+
+        A non-ASCII item name is sent as its ASCII form (``ascii_item_name``): PoB2 would store
+        '?' for every such byte. The caller keeps the player's own spelling for display.
+
+        Returns ``{"ok", "item", "slot", "replaced", "dps_stat", "stats", "xml"}`` where ``xml`` is
+        the updated build, or None with ``last_error`` set. Nothing is written to disk. Afterwards
+        the worker holds the updated build under the hash of ``xml``, so the next call with any
+        other XML (the old build, or another session's build) loads that XML first.
+        """
+        if not build_xml or not item_text or not slot or not self.available():
+            return None
+        return self._run_item_op(
+            build_xml, {"op": "equip", "item": pob_safe_item_text(item_text), "slot": slot}, EQUIP_TIMEOUT_S, "equip"
+        )
 
     def shutdown(self) -> None:
         with self._lock:

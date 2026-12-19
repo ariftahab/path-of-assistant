@@ -4,11 +4,16 @@ import re
 from typing import Any
 
 from app.item_parser import (
+    CONDITIONAL_MOD_PREFIXES,
     HIGHLIGHT_PATTERNS,
+    NOT_AN_ITEM_MESSAGE,
     RES_PATTERNS,
+    looks_like_item_copy,
     parse_poe2_items,
     parse_single_item,
 )
+from app.item_text_table import load_table
+from app.item_translate import english_text_for_metrics
 from app.weapon_dps import weapon_dps_from_base
 
 # Maps PoE 2 Item Class strings (case-insensitive, English + Turkish) to PoB2 / Mobalytics paperdoll slot keys.
@@ -30,6 +35,7 @@ WEAPON_CLASSES = {
     "daggers",
     "claws",
     "flails",
+    "talismans",
     "traps",
     # Turkish
     "yay",
@@ -146,6 +152,31 @@ SLOT_LABELS: dict[str, str] = {
     "charm3": "Charm 3",
 }
 
+# Every spelling of a slot that is not its paperdoll key: PoB2's own slot names and short forms.
+# (PoB2's names are also in ``pob_parser.POB_SLOT_MAP``; tests keep the two in step.)
+_SLOT_ALIASES: dict[str, str] = {
+    "weapon 1": "mainHand",
+    "weapon 2": "offHand",
+    "ring 1": "leftRing",
+    "ring 2": "rightRing",
+    "left": "leftRing",
+    "right": "rightRing",
+}
+_SLOT_BY_NAME: dict[str, str] = {
+    **{key.lower(): key for key in SLOT_LABELS},
+    **{label.lower(): key for key, label in SLOT_LABELS.items()},
+    **_SLOT_ALIASES,
+}
+
+
+def normalise_slot(slot: str | None) -> str | None:
+    """The paperdoll slot key for any spelling of a slot: 'rightRing', 'Ring 2', 'Right Ring', 'right'.
+
+    None when the text names no equipment slot. Compare and equip both go through this.
+    """
+    return _SLOT_BY_NAME.get(" ".join((slot or "").split()).lower())
+
+
 _POB_STAT_DPS_RE = re.compile(
     r"Total DPS:\s*([\d.]+)\s*\(pDPS\s*([\d.]+)\s*/\s*eDPS\s*([\d.]+)\)",
     re.IGNORECASE,
@@ -157,6 +188,11 @@ _RANGE_RE = re.compile(r"(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)")
 def infer_candidate_slots(item: dict[str, Any]) -> list[str]:
     """Determine which equipped PoB2 slot(s) a parsed Ctrl+C item corresponds to."""
     raw_class = (item.get("item_class") or "").strip().lower()
+    # The game's own name of the class first ('Ayakkabı' -> 'Boots'); the Turkish names listed
+    # above are other spellings of it
+    table = load_table()
+    if table is not None:
+        raw_class = table.item_classes.get(raw_class, raw_class).lower()
     if raw_class in WEAPON_CLASSES:
         return ["mainHand"]
     if raw_class in OFFHAND_CLASSES:
@@ -285,6 +321,8 @@ def _extract_metrics_from_equipped(equipped: dict[str, Any]) -> dict[str, Any]:
     highlights: dict[str, int] = {}
 
     for mod in mods:
+        if mod.startswith(CONDITIONAL_MOD_PREFIXES):
+            continue  # a rune's Bonded stat: only PoB2 knows whether the character benefits
         all_ele = RES_PATTERNS["all_elemental"].search(mod)
         if all_ele:
             val = int(all_ele.group(1) or all_ele.group(2))
@@ -396,21 +434,71 @@ _POB_TO_PAPERDOLL = {
     "Charm 3": "charm3",
 }
 _CHARACTER_DPS_THRESHOLD_PCT = 2.0
+# Weapon DPS and character DPS pointing in opposite directions by at least this much get a note
+_DPS_DISAGREE_MIN_PCT = 5.0
+_DPS_DISAGREE_GAP_PCT = 30.0
+
+
+class SlotOverrideError(ValueError):
+    """The requested slot is one this item cannot go into."""
+
+# Why a comparison carries no PoB2 character result. The overlay card shows ``message`` under the
+# weapon block; ``code`` is the machine-readable part.
+CHARACTER_UNAVAILABLE_MESSAGES: dict[str, str] = {
+    "pob2_not_installed": "Path of Building 2 was not found on this PC, so character DPS cannot be calculated.",
+    "no_build": "No build is loaded in this session, so there is no character to calculate.",
+    "not_pob2_build": (
+        "This session's build is not a PoB2 build (for example a Mobalytics guide), so PoB2 cannot "
+        "calculate character DPS. Import your character from PoB2 to see it."
+    ),
+    "no_pob2_snapshot": (
+        "This session has no PoB2 snapshot. Import the build from PoB2 again or press Refresh PoB2 "
+        "to see character DPS."
+    ),
+    "pob2_build_unreadable": "PoB2 could not load this session's build.",
+    "pob2_item_unreadable": "PoB2 could not read this item.",
+    "pob2_slot_mismatch": "PoB2 found no matching slot for this item in this build.",
+    "engine_paused": "The PoB2 engine is paused after repeated failures.",
+    "translation_failed": "The item could not be translated to English for PoB2.",
+}
+
+
+def character_unavailable(
+    code: str, detail: str | None = None, retry_in_s: float | None = None, message: str | None = None
+) -> dict[str, Any]:
+    """Build the ``character_unavailable`` entry of a comparison (see CHARACTER_UNAVAILABLE_MESSAGES)."""
+    text = message or CHARACTER_UNAVAILABLE_MESSAGES.get(code, "Character DPS is not available.")
+    out: dict[str, Any] = {"code": code, "message": text}
+    if retry_in_s is not None:
+        minutes = max(1, int((float(retry_in_s) + 59) // 60))
+        out["retry_in_s"] = int(retry_in_s)
+        out["message"] = (
+            f"The PoB2 engine is paused for about {minutes} more minute{'s' if minutes != 1 else ''} "
+            "after repeated failures."
+        )
+    detail = (detail or "").strip()
+    if detail and detail.rstrip(".") not in out["message"]:
+        out["detail"] = detail[:300]
+    return out
 
 
 def character_impact_from_pob(
     pob_calc: dict[str, Any] | None, matched_slot: str | None
 ) -> dict[str, Any] | None:
-    """Turn a PoB2 engine result into before/after character stats for the matched paperdoll slot."""
+    """Turn a PoB2 engine result into before/after character stats for the matched paperdoll slot.
+
+    None when PoB2 has no result for exactly that slot: numbers for an unrelated slot (the item
+    swapped in somewhere else) would be shown as if they were this comparison.
+    """
     if not pob_calc or not pob_calc.get("ok"):
         return None
     slots = pob_calc.get("slots") or []
-    if not slots:
-        return None
     chosen = next(
-        (s for s in slots if _POB_TO_PAPERDOLL.get(str(s.get("slot"))) == matched_slot),
-        slots[0],
+        (s for s in slots if matched_slot and _POB_TO_PAPERDOLL.get(str(s.get("slot"))) == matched_slot),
+        None,
     )
+    if chosen is None:
+        return None
     base = pob_calc.get("base") or {}
     after = chosen.get("stats") or {}
     dps_stat = str(pob_calc.get("dps_stat") or "CombinedDPS")
@@ -449,7 +537,37 @@ def character_impact_from_pob(
         if b is not None and a is not None and b != a:
             res[label] = {"before": b, "after": a}
     impact["resistances"] = res
+    # Uncapped totals: what the swap really adds or removes, also above the 75% cap
+    totals: dict[str, dict[str, float]] = {}
+    ele_delta = 0.0
+    have_totals = True
+    for key, label in (("FireResistTotal", "fire"), ("ColdResistTotal", "cold"), ("LightningResistTotal", "lightning"), ("ChaosResistTotal", "chaos")):
+        b, a = _num(base, key), _num(after, key)
+        if b is None or a is None:
+            have_totals = have_totals and label == "chaos"
+            continue
+        if b != a:
+            totals[label] = {"before": b, "after": a}
+        if label != "chaos":
+            ele_delta += a - b
+    if have_totals:
+        impact["resistance_totals"] = totals
+        impact["ele_res_delta"] = int(round(ele_delta))
+    if "life_before" in impact:
+        impact["life_delta"] = int(round(impact["life_after"] - impact["life_before"]))
     return impact
+
+
+def apply_english_metrics(item: dict[str, Any], english_text: str) -> None:
+    """Replace a parsed non-English item's life / resistance numbers with those of its English text."""
+    english_item = (parse_poe2_items(english_text) or [parse_single_item(english_text)])[0]
+    if "error" in english_item:
+        return
+    for key in ("resistances", "highlights"):
+        if english_item.get(key):
+            item[key] = english_item[key]
+        else:
+            item.pop(key, None)
 
 
 def compare_item_against_build(
@@ -463,16 +581,34 @@ def compare_item_against_build(
     ``pob_calc`` is the optional result of equipping the item in the user's own PoB2
     (see ``app.pob_engine``); when present the verdict follows PoB2's character DPS.
     """
+    if not looks_like_item_copy(raw_text):
+        raise ValueError(NOT_AN_ITEM_MESSAGE)
     parsed_list = parse_poe2_items(raw_text)
     if not parsed_list:
         single = parse_single_item(raw_text)
         if "error" in single:
-            raise ValueError("Clipboard text is not a valid Path of Exile 2 Ctrl+C item.")
+            raise ValueError(NOT_AN_ITEM_MESSAGE)
         candidate = single
     else:
         candidate = parsed_list[0]
 
+    # A non-English copy: read life / resistance mods from its English text, so the same item
+    # gives the same numbers in every client language.
+    english = english_text_for_metrics(raw_text) if len(parsed_list) <= 1 else None
+    if english:
+        apply_english_metrics(candidate, english)
+
     candidate_slots = infer_candidate_slots(candidate)
+    slot_override = normalise_slot(slot_override) or slot_override
+    if slot_override and candidate_slots:
+        allowed = set(candidate_slots)
+        if "leftRing" in allowed:
+            allowed.add("extraRing")
+        if slot_override not in allowed:
+            fits = ", ".join(SLOT_LABELS.get(s, s) for s in candidate_slots)
+            raise SlotOverrideError(
+                f"This item cannot go in {SLOT_LABELS.get(slot_override, slot_override)} (it fits: {fits})."
+            )
     build_items: list[dict[str, Any]] = []
     if loaded_build and loaded_build.get("variants"):
         build_items = list((loaded_build["variants"][0] or {}).get("items") or [])
@@ -584,8 +720,20 @@ def compare_item_against_build(
 
     # 6. Character impact from the user's own PoB2 (exact, when available)
     character = character_impact_from_pob(pob_calc, matched_slot)
+    character_missing: dict[str, Any] | None = None
     if character:
         deltas["character"] = character
+    elif pob_calc and pob_calc.get("ok"):
+        offered = [str(s.get("slot")) for s in (pob_calc.get("slots") or []) if s.get("slot")]
+        wanted = SLOT_LABELS.get(matched_slot or "", matched_slot or "this")
+        character_missing = character_unavailable(
+            "pob2_slot_mismatch",
+            message=(
+                f"PoB2 has no {wanted} slot for this item in this build"
+                + (f" (it fits: {', '.join(offered)})" if offered else "")
+                + ", so no character DPS is shown."
+            ),
+        )
 
     # 7. Verdict heuristic (transparent, deterministic)
     verdict = "sidegrade"
@@ -600,6 +748,28 @@ def compare_item_against_build(
     if "dps" in deltas:
         pct = deltas["dps"]["pct"]
         summary_parts.append(f"{'+' if pct > 0 else ''}{pct}% Weapon DPS")
+        if (
+            char_pct is not None
+            and character.get("dps_after") != 0
+            and pct * char_pct < 0
+            and min(abs(pct), abs(char_pct)) >= _DPS_DISAGREE_MIN_PCT
+            and abs(pct - char_pct) >= _DPS_DISAGREE_GAP_PCT
+        ):
+            warnings.append(
+                f"Weapon DPS ({'+' if pct > 0 else ''}{pct}%) and character DPS "
+                f"({'+' if char_pct > 0 else ''}{char_pct}%) disagree: PoB2 recalculates the weapon from its "
+                "base type and mods, not from the damage in the item's header."
+            )
+
+    # Life and resistances as PoB2 calculates them for this character (Bonded rune stats, % life,
+    # attributes...); the figures parsed from the mod lines are only the fallback.
+    life_delta = hi_deltas.get("max_life", 0)
+    ele_res_delta = res_deltas.get("total_elemental_res", 0)
+    if character:
+        if character.get("life_delta") is not None:
+            life_delta = character["life_delta"]
+        if character.get("ele_res_delta") is not None:
+            ele_res_delta = character["ele_res_delta"]
 
     if char_pct is not None and abs(char_pct) >= _CHARACTER_DPS_THRESHOLD_PCT:
         verdict = "upgrade" if char_pct > 0 else "downgrade"
@@ -611,13 +781,13 @@ def compare_item_against_build(
             verdict = "downgrade"
     else:
         score = 0
-        if hi_deltas.get("max_life", 0) >= 20:
+        if life_delta >= 20:
             score += 1
-        elif hi_deltas.get("max_life", 0) <= -20:
+        elif life_delta <= -20:
             score -= 1
-        if res_deltas.get("total_elemental_res", 0) >= 15:
+        if ele_res_delta >= 15:
             score += 1
-        elif res_deltas.get("total_elemental_res", 0) <= -15:
+        elif ele_res_delta <= -15:
             score -= 1
         if hi_deltas.get("movement_speed", 0) >= 5:
             score += 1
@@ -632,12 +802,10 @@ def compare_item_against_build(
         elif score <= -1 or (warnings and score <= 0):
             verdict = "downgrade"
 
-    if hi_deltas.get("max_life"):
-        v = hi_deltas["max_life"]
-        summary_parts.append(f"{'+' if v > 0 else ''}{v} Life")
-    if res_deltas.get("total_elemental_res"):
-        v = res_deltas["total_elemental_res"]
-        summary_parts.append(f"{'+' if v > 0 else ''}{v}% Ele Res")
+    if life_delta:
+        summary_parts.append(f"{'+' if life_delta > 0 else ''}{life_delta} Life")
+    if ele_res_delta:
+        summary_parts.append(f"{'+' if ele_res_delta > 0 else ''}{ele_res_delta}% Ele Res")
     if hi_deltas.get("movement_speed"):
         v = hi_deltas["movement_speed"]
         summary_parts.append(f"{'+' if v > 0 else ''}{v}% Move Speed")
@@ -673,4 +841,5 @@ def compare_item_against_build(
         "resistance_impact": res_impact,
         "warnings": warnings,
         "summary": summary,
+        **({"character_unavailable": character_missing} if character_missing else {}),
     }

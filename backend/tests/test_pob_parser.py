@@ -131,3 +131,16 @@ def test_pob_base64_zlib_decode_and_parse():
     assert "Lightning: 62%" in prompt_block
     assert "Res Penalty: -60%" in prompt_block
     assert "Boss: Pinnacle" in prompt_block
+
+
+def test_missing_resistance_penalty_is_pob2_endgame_default():
+    """PoB2 leaves settings at their default out of the XML, so no penalty input means -60%."""
+    build = '<PathOfBuilding2><Build level="45" className="Druid"/>{}</PathOfBuilding2>'
+
+    only_other = parse_pob_xml(build.format('<Config><Input name="enemyLevel" number="45"/></Config>'))
+    assert only_other["pob_config"]["resistance_penalty"] == -60
+    all_default = parse_pob_xml(build.format('<Config activeConfigSet="1"><ConfigSet id="1" title="Default"/></Config>'))
+    assert all_default["pob_config"]["resistance_penalty"] == -60
+    act_one = parse_pob_xml(build.format('<Config><Input name="resistancePenalty" number="0"/></Config>'))
+    assert act_one["pob_config"]["resistance_penalty"] == 0
+    assert parse_pob_xml(build.format(""))["pob_config"] == {}

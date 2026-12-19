@@ -3,6 +3,7 @@
 import { memo } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { openTradeLink } from "@/lib/api";
 
 interface MarkdownRendererProps {
   content: string;
@@ -11,7 +12,7 @@ interface MarkdownRendererProps {
 const REMARK_PLUGINS = [remarkGfm];
 const MARKDOWN_COMPONENTS: Components = {
   a: ({ href, children }) => (
-    <a href={href} target="_blank" rel="noopener noreferrer">
+    <a href={href} target="_blank" rel="noopener noreferrer" onClick={(e) => void openTradeLink(e, href)}>
       {children}
     </a>
   ),

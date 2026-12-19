@@ -2,22 +2,35 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import collections
+import contextlib
+import functools
 import hashlib
 import json
 import logging
 import os
 import re
 import shutil
+import subprocess
 import sys
 import time
 import uuid
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from app.config import get_settings
-from app.item_parser import is_poe_item_text, parse_poe2_items
+from app.item_compare import apply_english_metrics, character_unavailable
+from app.item_parser import (
+    ITEM_CLASS_PREFIXES,
+    RARITY_PREFIXES,
+    is_poe_item_text,
+    parse_poe2_items,
+    parse_poe2_items_with_text,
+    split_typed_text,
+)
+from app.item_translate import english_text_for_metrics, translate_item_offline
 from app.passive_tree import get_passive_tree
 from app.sessions import session_store
 
@@ -53,6 +66,17 @@ def _resolve_python_exe() -> str:
 
 PYTHON_EXE = _resolve_python_exe()
 
+
+def _python_for_shell() -> str:
+    """The interpreter path for commands the model runs: Bash (Claude on Windows) drops backslashes."""
+    return PYTHON_EXE.replace("\\", "/")
+
+
+_NO_WORKING_NOTES = (
+    "Write only the answer for the player. Say nothing before or between tool calls, and never mention "
+    "commands, file paths, shells, failed attempts or retries."
+)
+
 BASE_SYSTEM_PROMPT = """You are an expert Path of Exile 2 (PoE 2) build strategist, mechanics specialist, and gear advisor.
 
 ## Your Live PoE 2 Tools (Use Them Autonomously!)
@@ -60,13 +84,15 @@ You have FULL multi-turn tool access — NEVER guess or say "I don't have data" 
 
 1. **Deterministic PoE 2 Local CLI (`{shell_tool}`)** — working directory is already `backend/`. Run with `{python_exe} scripts/poe2_tool.py ...`:
    - `tree-search --query "<keywords>" [--type keystone|notable|ascendancy|all] [--class-origin Ranger]` → Search all 5,422 PoE 2 v1.0 passive nodes with exact stats & point distance.
-   - `tree-path --start <ClassOrNode> --targets "<Node1>" "<Node2>"` → Exact BFS shortest-path passive point cost + summed route stats.
-   - `tree-nearby --anchor <ClassOrNode> --max-distance 8 [--filter "<stat>"]` → Closest Keystones & Notables.
+   - `tree-path --allocated "<id,id,...>" --targets "<Node1>" "<Node2>"` → Exact shortest route from the character's allocated tree: `new_points` (points still to spend) and `path`, the ordered list of nodes to take next (id, name, type, stats). For `--allocated` copy the `Allocated node ids` line of the LOADED BUILD CONTEXT as it is. Only without a loaded build use `--start <ClassOrNode>` instead (cost from the class start, `total_passive_points`, same ordered `path`).
+   - `tree-nearby --allocated "<id,id,...>" --max-distance 8 [--filter "<stat>"]` → Closest Keystones & Notables the character has NOT allocated, with the new points each needs (`distance_points`). Use it, then `tree-path`, for "where do my next N points go". Without a loaded build: `--anchor <ClassOrNode>`.
    - `wiki-search "<english query>"` / `wiki-page "<exact title>"` → Official `poe2wiki.net` MediaWiki API (preserves stat tables!).
    - `items --name "<name>" [--item-class Bow] [--rarity Unique] [--stat Spirit]` → `poe2wiki.net` Cargo structured item DB.
    - `skills --name "<name>"` → `poe2wiki.net` Cargo structured skill DB.
-   - `trade-link [--category "Two-Handed Sword"] [--rarity rare] [--name "<unique or base>"] [--stat "+80 to maximum Life" ...] [--min-pdps 450] [--max-level <char level>] [--max-price 5 --currency exalted]` → Ready-to-open `pathofexile.com/trade2` search URL with filters applied (mod text is resolved to official trade stat IDs; prefix `pseudo:` for totals like `--stat "pseudo:total maximum Life 60"`). Whenever you recommend buying or upgrading an item, include the returned `url` as a Markdown link. NEVER hand-write trade URLs or stat IDs, and mention any `warnings` it returns.
-   - `trade-price <same filters as trade-link>` → Live price check on the trade site: `summary`, `price` (cheapest + median of the ~20 cheapest asking prices), `cheapest` listings and the same `url`. Use it when the user asks what something costs or is worth. If it returns `error: rate_limited`, tell the user its `message` ("try again in N seconds/minutes") and give the `url`; do NOT call it again in this turn. If it returns `error: unresolved_filters`, correct the listed filters (English names / mod text) and call it once more. If the retry still returns `unresolved_filters`, do NOT give or guess a price: tell the user, in their language, which filter could not be found, suggest writing the item/mod name in English or pasting the item copied with Ctrl+C in game, and give the returned `url` as a search without that filter.
+   - `trade-link [--category "Two-Handed Sword"] [--rarity rare] [--name "<unique or base>"] [--stat "+80 to maximum Life" ...] [--min-pdps 450] [--max-level <char level>] [--max-price 5 --currency exalted]` → Ready-to-open `pathofexile.com/trade2` search URL with filters applied (mod text is resolved to official trade stat IDs; prefix `pseudo:` for totals like `--stat "pseudo:total maximum Life 60"`). Whenever you recommend buying or upgrading an item, include the returned `url` as a Markdown link. Copy that `url` value character for character from the tool's JSON output: never retype, shorten, decode, re-encode or edit any part of it (not the league, not the `q=` query, not a price or a sort), and never build one from memory or from an earlier link. To change a search in any way, run the tool again with different filters and use the new `url`. Give exactly ONE link per search you ran; if a link you wrote looks wrong, do not write a corrected one by hand, run the tool again. NEVER hand-write trade URLs or stat IDs.
+   - When a trade tool returns `warnings`, pass each of its `warnings` on to the user in one line (for example that a mod was matched only approximately, not by its exact stat text). Do not add filters the user did not ask for (no rarity, level or price they did not mention); if you do add a sensible default, say so in one line.
+   - `trade-price <same filters as trade-link>` → Live price check on the trade site (opt-in, off by default): `summary`, `cheapest_price` (the cheapest listing, in its own currency), `price` (median asking price among the ~20 cheapest listings; not a market price), `reliability`, `cheapest` listings and the same `url`. Use it when the user asks what something costs or is worth. If it returns `error: price_check_disabled`, the user has not turned the feature on: do NOT call it again and do NOT state or guess a price; tell the user in their language that the live price check is off, that it uses the trade site's undocumented API, is not approved by Grinding Gear Games and is at the user's own risk, and that they can turn it on themselves with the "Live price check" switch in the app's Settings (the choice is saved). That switch is the only way you mention: say nothing about configuration files or environment variables even though the tool's `message` lists them, and do NOT offer to turn it on or to change any file or setting yourself. Then run `trade-link` with the same filters and give that `url` so they can look at the prices themselves. When it does return a price, mention its `disclosure` once per conversation, and pass on the caveats in `summary` whenever `reliability.low_confidence`, `reliability.partial` or `reliability.mixed_currency` is true. If it returns `error: rate_limited`, tell the user its `message` ("try again in N seconds/minutes") and give the `url`; do NOT call it again in this turn. If it returns `error: fuzzy_filters`, a mod was only matched approximately: call it once more with the exact mod text from its `fuzzy` list if one clearly is what the user meant, otherwise ask the user which mod they mean; never give a price for a near match. For `unknown_league` use one of its `valid_leagues` (or drop `--league`); for `no_filters` ask what item to price. For any other `error` (`network_error`, `trade_site_blocked`, `unexpected_response`, `trade_http_error`, `state_unavailable`, `busy`, `trade_data_unavailable`) relay its `message`, give the `url` if present, and do NOT retry in this turn. If it returns `error: unresolved_filters`, correct the listed filters (English names / mod text) and call it once more. If the retry still returns `unresolved_filters`, do NOT give or guess a price: tell the user, in their language, which filter could not be found, suggest writing the item/mod name in English or pasting the item copied with Ctrl+C in game, and give the returned `url` as a search without that filter.
+   - Both trade tools leave a filter they cannot match OUT of the search and list it in `unresolved`; mod text that could mean several stats also comes back in `stat_candidates`. When a result has `stat_candidates`, run the tool once more with `--stat` set to the exact `text` of the candidate the user meant, its `#` replaced by the wanted number and its `type` as prefix when it is not explicit (`--stat "implicit:+30 to maximum Life"`, `--stat "rune:+12% to Fire Resistance"`); ask the user only if two candidates are equally plausible. Never present a link as complete while its `unresolved` is non-empty: say which filter was left out.
    - When reporting trade results, describe filters in plain PoE terms ("60+ total Life"); do not show stat IDs (`pseudo.…`, `explicit.stat_…`) or words like "fuzzy match" to the user.
    - For `trade-link` / `trade-price`, write `--category`, `--name` and `--stat` in **English** PoE 2 terms whatever language the user writes in (exact lines copied from the Turkish client also work as they are).
 
@@ -78,10 +104,70 @@ You have FULL multi-turn tool access — NEVER guess or say "I don't have data" 
 ## Strict Rules
 - NEVER modify, create, or delete any files. Only read/query data using `poe2_tool.py`, `{search_tool}`, and `{fetch_tool}`.
 - Never confuse PoE 1 with PoE 2 mechanics.
+- When a `LOADED BUILD CONTEXT` is present it already holds the character's complete allocated passive tree (every node, small ones counted and summed), the runes in each item and each gem's level. Use them and never say you cannot see the allocated passives, runes or skills; only for a node's neighbours, pathing or point costs use the `tree-*` tools, always with `--allocated` set to its `Allocated node ids` so the cost counts from what the character already has, and list the nodes of the returned `path` in order when the user asks what to take next.
 - Trust deterministic DPS numbers and passive path point totals from `poe2_tool.py` / the Item Parser — never redo weapon DPS math mentally.
-- Always respond in the **same language as the user's latest message** (Turkish if they write in Turkish, English if in English), keeping official PoE 2 item, skill, ascendancy, passive node, and league names in English.
+- Always respond in the **same language as the user's latest message** (Turkish if they write in Turkish, English if in English), even when earlier turns of the conversation were in another language, keeping official PoE 2 item, skill, ascendancy, passive node, and league names in English.
 - Include clickable Markdown links to the sources you used.
+- {no_working_notes}
 """
+
+
+_AGY_MODELS_CACHE_TTL_S = 300.0
+_agy_models_cache: tuple[float, list[dict[str, str]]] | None = None
+
+
+def _parse_agy_models_output(text: str) -> list[dict[str, str]]:
+    models: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for raw_line in (text or "").splitlines():
+        if "\t" not in raw_line:
+            continue
+        model_id, label = raw_line.split("\t", 1)
+        model_id = model_id.strip()
+        label = label.strip() or model_id
+        if not model_id or model_id in seen:
+            continue
+        seen.add(model_id)
+        models.append({"id": model_id, "label": label})
+    return models
+
+
+def list_agy_models(agy_bin: str | None = None) -> list[dict[str, str]]:
+    """Return available `agy` models (cached 5m), falling back to configured models on error."""
+    global _agy_models_cache
+    now = time.monotonic()
+    if _agy_models_cache is not None and (now - _agy_models_cache[0]) < _AGY_MODELS_CACHE_TTL_S:
+        return list(_agy_models_cache[1])
+
+    settings = get_settings()
+    bin_name = agy_bin or settings.agy_bin
+    bin_path = shutil.which(bin_name)
+    if bin_path:
+        try:
+            proc = subprocess.run(
+                [bin_path, "models"],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                encoding="utf-8",
+                errors="replace",
+            )
+            if proc.returncode == 0:
+                parsed = _parse_agy_models_output(proc.stdout)
+                if parsed:
+                    _agy_models_cache = (now, parsed)
+                    return list(parsed)
+        except (OSError, subprocess.SubprocessError) as exc:
+            logger.warning("Failed to list agy models: %s", exc)
+
+    configured = settings.cli_models_for("agy")
+    fallback: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for m in (configured.get("fast"), configured.get("auto"), configured.get("deep")):
+        if m and m not in seen:
+            seen.add(m)
+            fallback.append({"id": m, "label": m})
+    return fallback
 
 
 def select_model(
@@ -161,7 +247,10 @@ def _plan_cli_attempts(
     notes: list[str] = []
     for provider in [primary] + ([fallback] if fallback else []):
         cli_bin = settings.cli_bin_for(provider)
-        model, route_reason = select_model(user_message, mode, sources_mode=sources_mode, provider=provider)
+        if provider == "agy" and settings.agy_selected_model:
+            model, route_reason = settings.agy_selected_model, "Manual"
+        else:
+            model, route_reason = select_model(user_message, mode, sources_mode=sources_mode, provider=provider)
         attempts.append(
             {
                 "provider": provider,
@@ -262,6 +351,106 @@ def _detect_class_and_nodes(text: str) -> tuple[str | None, str | None, list[str
                 break
 
     return detected_class, detected_asc, matched_nodes
+
+
+# --- What a message says the user HAS (auto-memory) --------------------------------------------
+# Auto-memory is shown to the model as "Equipped Items" / the character's passives in every later
+# turn, so a wrong entry is worse than a missing one: an item pasted to be inspected, or a passive
+# or class named in a question, is not the user's. Only a plain first-person statement counts, and
+# anything that reads as a question, a negation or a candidate being weighed records nothing.
+_CLAUSE_RE = re.compile(r"[^,;.!?\n]+[,;.!?]*")
+_NEGATION_RE = re.compile(r"\b(?:not|never|no longer)\b|n['’]t\b", re.IGNORECASE)
+_QUESTION_RE = re.compile(
+    r"\b(?:what|which|how|why|whether|if|do i|did i|have i|am i|can|could|would|"
+    r"want|wanna|need|plan|planning|going to|gonna|thinking|path|"
+    r"m[ıiuü](?:y[ıiuü]m|y[ıiuü]z|s[ıiuü]n)?|ne|neyi|hangi\w*|nas[ıi]l|neden|niye|ka[cç]|"
+    r"istiyorum|laz[ıi]m|d[uü][sş][uü]n[uü]yorum)\b",
+    re.IGNORECASE,
+)
+# The item / passive is being weighed against something, so it is not (yet) the user's.
+_CANDIDATE_RE = re.compile(
+    r"\b(?:should|shall|worth|instead|replace\w*|upgrade\w*|swap\w*|better|compare\w*|buy\w*|vs|versus|"
+    r"yerine|de[gğ]i[sş]\w*|alsam|alay[ıi]m|takay[ıi]m|taksam|takmal[ıi]\w*|almal[ıi]\w*|"
+    r"kar[sş][ıi]la[sş]t[ıi]r\w*|daha iyi)\b",
+    re.IGNORECASE,
+)
+_OWNS_ITEM_RE = re.compile(
+    r"\bi(?:['’]m|\s+am)\s+(?:currently\s+|now\s+)?(?:wearing|using|wielding)\b"
+    r"|\bi\s+(?:currently\s+|now\s+|just\s+|already\s+)?(?:wear|use|wield|own|equipp?ed)\b"
+    r"|\bi(?:['’]ve|\s+have)\s+(?:just\s+|already\s+)?equipp?ed\b"
+    r"|\bi\s+have\s+(?:this|it|that|these)\s+equipped\b"
+    r"|\b(?:this|here)\s+is\s+my\b|\bhere['’]s\s+my\b|\bthese\s+are\s+my\b"
+    r"|\b(?:tak[ıi]yorum|kullan[ıi]yorum|giyiyorum|ku[sş]an[ıi]yorum|takt[ıi]m|giydim|ku[sş]and[ıi]m|"
+    r"[uü]zerimde(?:ki)?|elimde(?:ki)?|bende\s+var|tak[ıi]l[ıi])\b",
+    re.IGNORECASE,
+)
+_OWNS_PASSIVE_RE = re.compile(
+    r"\bi(?:['’]ve|\s+have)?\s+(?:just\s+|already\s+)?"
+    r"(?:took|taken|picked|allocated|specced|grabbed|got|have(?!\s+to\b))\b"
+    r"|\bi(?:['’]m|\s+am)\s+(?:using|running)\b|\bi\s+(?:use|run)\b"
+    r"|\bmy\s+(?:build|tree|character)\s+(?:has|uses|includes)\b"
+    r"|\b(?:ald[ıi]m|a[cç]t[ıi]m|se[cç]tim|kullan[ıi]yorum|bende\s+var|var\s+bende)\b",
+    re.IGNORECASE,
+)
+_OWNS_CLASS_RE = re.compile(
+    r"\bi(?:['’]m|\s+am)\s+(?:an?|playing|levell?ing)\b|\bi\s+play\b"
+    r"|\bmy\s+(?:character|class|ascendancy|build)\s+is\b"
+    r"|\b(?:oynuyorum|oynuyom|karakterim|s[ıi]n[ıi]f[ıi]m|class[ıi]m)\b",
+    re.IGNORECASE,
+)
+
+
+def _user_prose(text: str) -> str:
+    """The user's own words in a message, without any pasted Ctrl+C item block."""
+    text = (text or "").replace("\r\n", "\n")
+    if not is_poe_item_text(text):
+        return text
+    lines = text.split("\n")
+    headers = ITEM_CLASS_PREFIXES + RARITY_PREFIXES
+    first = next((i for i, line in enumerate(lines) if line.strip().startswith(headers)), len(lines))
+    _item, after = split_typed_text("\n".join(lines[first:]))
+    return "\n".join([*lines[:first], after])
+
+
+def _statement_clauses(prose: str) -> list[str]:
+    """Clauses that state something: no question, no negation, nothing being weighed."""
+    out: list[str] = []
+    for clause in _CLAUSE_RE.findall(prose or ""):
+        if clause.rstrip().endswith("?"):
+            continue
+        if _NEGATION_RE.search(clause) or _QUESTION_RE.search(clause) or _CANDIDATE_RE.search(clause):
+            continue
+        out.append(clause)
+    return out
+
+
+def _user_states_item_ownership(text: str) -> bool:
+    """True when the message plainly says the pasted item is one the user has on."""
+    prose = _user_prose(text)
+    if _CANDIDATE_RE.search(prose):
+        return False
+    return any(_OWNS_ITEM_RE.search(clause) for clause in _statement_clauses(prose))
+
+
+def _stated_class_and_nodes(text: str) -> tuple[str | None, str | None, list[str]]:
+    """Class, ascendancy and passives the message states as the user's own (not merely mentions)."""
+    cls: str | None = None
+    asc: str | None = None
+    nodes: list[str] = []
+    for clause in _statement_clauses(_user_prose(text)):
+        owns_passive = bool(_OWNS_PASSIVE_RE.search(clause))
+        found_cls, found_asc, found_nodes = _detect_class_and_nodes(clause)
+        owns_class = bool(_OWNS_CLASS_RE.search(clause)) or any(
+            re.search(rf"\bmy\s+(?:\w+\s+)?{re.escape(name)}\b|\b{re.escape(name)}['’]?y?[ıiuü]m\b", clause, re.IGNORECASE)
+            for name in (found_cls, found_asc)
+            if name
+        )
+        if owns_class:
+            cls = cls or found_cls
+            asc = asc or found_asc
+        if owns_passive:
+            nodes.extend(n for n in found_nodes if n not in nodes)
+    return cls, asc, nodes
 
 
 def _dedupe_sources(sources: list[dict[str, str]]) -> list[dict[str, str]]:
@@ -367,8 +556,11 @@ def _format_pob_calculated_stats(
             off_parts.append(f"Rate: {off['speed']}/s")
         if off.get("crit_chance") is not None:
             off_parts.append(f"Crit: {off['crit_chance']}%")
-        if off.get("crit_multiplier") is not None:
-            off_parts.append(f"Crit Multi: {off['crit_multiplier']}%")
+        crit_multi = off.get("crit_multiplier")
+        if isinstance(crit_multi, (int, float)) and not isinstance(crit_multi, bool):
+            # PoB2 stores the multiplier itself: 2 means a critical hit deals 200% (+100% Critical Damage Bonus)
+            percent = crit_multi * 100 if crit_multi < 20 else crit_multi
+            off_parts.append(f"Crit Damage: {percent:g}% of a hit (+{percent - 100:g}% Critical Damage Bonus)")
         if off.get("hit_chance") is not None:
             off_parts.append(f"Hit: {off['hit_chance']}%")
         if off_parts:
@@ -439,71 +631,438 @@ def _format_pob_calculated_stats(
     return lines
 
 
-def _format_compact_build(loaded_build: dict[str, Any] | None, max_chars: int = 5500) -> str:
+def _flatten_loaded_build(loaded_build: dict[str, Any]) -> dict[str, Any]:
+    """Accept both build shapes a client can send.
+
+    The web UI sends the active variant flattened (top-level ``items`` / ``skills`` / ``passives``);
+    the build stored on a session keeps them under ``variants[n]``. Without this a client that
+    sends the stored build would silently lose its gear and skills.
+    """
+    if any(loaded_build.get(key) for key in ("items", "skills", "passives")):
+        return loaded_build
+    variants = [v for v in (loaded_build.get("variants") or []) if isinstance(v, dict)]
+    if not variants:
+        return loaded_build
+
+    active = None
+    for key in ("active_variant_idx", "active_variant_index", "activeVariantIdx"):
+        idx = loaded_build.get(key)
+        if isinstance(idx, int) and not isinstance(idx, bool) and 0 <= idx < len(variants):
+            active = variants[idx]
+            break
+    if active is None:
+        wanted_id = loaded_build.get("active_variant_id")
+        wanted_title = loaded_build.get("active_variant_title")
+        active = next((v for v in variants if wanted_id and v.get("id") == wanted_id), None) or next(
+            (v for v in variants if wanted_title and v.get("title") == wanted_title), None
+        )
+    if active is None:
+        active = variants[0]
+
+    return {
+        **loaded_build,
+        "active_variant_title": loaded_build.get("active_variant_title") or active.get("title") or "",
+        "items": active.get("items") or [],
+        "skills": active.get("skills") or [],
+        "passives": active.get("passives") or {},
+        "swap_items": active.get("swap_items") or [],
+    }
+
+
+def _gem_label(gem: dict[str, Any], fallback: str) -> str:
+    """'Lightning Arrow (Lv 7, 12% quality)'. Level 1 with no quality adds nothing, so it is left out."""
+    name = _skill_name(gem.get("name")) or fallback
+    bits: list[str] = []
+    level = gem.get("level")
+    if isinstance(level, (int, float)) and not isinstance(level, bool) and level > 1:
+        bits.append(f"Lv {int(level)}")
+    quality = gem.get("quality")
+    if isinstance(quality, (int, float)) and not isinstance(quality, bool) and quality > 0:
+        bits.append(f"{int(quality)}% quality")
+    return f"{name} ({', '.join(bits)})" if bits else name
+
+
+# PoB2's own pseudo-skills (how it calculates Thorns damage), not skills the character has
+_INTERNAL_SKILL_IDS = {"ThornsPlayer"}
+_INTERNAL_SKILL_ID_RE = re.compile(r"^[A-Z][A-Za-z0-9]*Player$")
+
+
+def _skill_name(raw: Any) -> str:
+    """A skill's display name; builds stored before the import named granted skills hold ids like 'ManaDrainPlayer'."""
+    name = str(raw or "").strip()[:80]
+    if _INTERNAL_SKILL_ID_RE.match(name):
+        name = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", name[: -len("Player")]).strip() or name
+    return name
+
+
+def _format_skills(skills: list[dict[str, Any]]) -> list[str]:
+    out: list[str] = []
+    for sk in skills:
+        if not isinstance(sk, dict) or str(sk.get("name") or "") in _INTERNAL_SKILL_IDS:
+            continue
+        if len(out) >= 14:
+            break
+        label = _gem_label(sk, "Skill")
+        source = str(sk.get("source") or "")
+        if source.startswith("Item:"):
+            label += f" (granted by {source.rsplit(':', 1)[-1][:60]})"
+        supports = [
+            _gem_label(sub, "") for sub in (sk.get("supports") or [])[:8] if isinstance(sub, dict) and sub.get("name")
+        ]
+        out.append(f"- **{label}**: {', '.join(supports)}" if supports else f"- **{label}**")
+    return ["\n### Skills & Supports (gem level shown when above 1)", *out] if out else []
+
+
+def _main_tree_node_ids(selected_ids: list[Any] | None) -> list[str]:
+    """The allocated ids a passive route can start from (main tree, known to the local tree data)."""
+    ids = [str(n) for n in (selected_ids or [])]
+    if not ids:
+        return []
+    try:
+        from app.passive_tree import get_passive_tree
+
+        tree = get_passive_tree()
+    except Exception as exc:  # tree data missing or unreadable
+        logger.warning("Passive tree unavailable: %s", exc)
+        return []
+    return [nid for nid in dict.fromkeys(ids) if tree._is_traversable_main(nid)]
+
+
+def _allocated_node_ids(loaded_build: dict[str, Any] | None) -> list[str]:
+    """Main-tree node ids the loaded build has allocated; empty without a build or without ids."""
+    if not loaded_build:
+        return []
+    build = _fill_from_snapshot(_flatten_loaded_build(loaded_build))
+    passives = build.get("passives") if isinstance(build.get("passives"), dict) else {}
+    return _main_tree_node_ids(passives.get("selected_ids"))
+
+
+def _passive_plan_block(
+    latest_user_text: str,
+    character_memory: dict[str, Any] | None,
+    loaded_build: dict[str, Any] | None,
+) -> str | None:
+    """Precomputed route to the keystones / notables the message names.
+
+    With a loaded build the route starts from the character's allocated nodes, so the cost is what
+    is still to spend; without one it starts from the class start as before.
+    """
+    detected_cls, _detected_asc, matched_nodes = _detect_class_and_nodes(latest_user_text)
+    if not matched_nodes:
+        return None
+    tree = get_passive_tree()
+    allocated = _allocated_node_ids(loaded_build)
+    if allocated:
+        plan = tree.plan_from_allocated(allocated, matched_nodes)
+        if "error" not in plan:
+            names = " -> ".join(str(step["name"] or step["type"]) for step in plan["path"])
+            count = plan["new_points"]
+            line = (
+                f"from your allocated tree: {count} new point{'' if count == 1 else 's'}"
+                + (f": {names}" if names else " (every node named is already allocated)")
+            )
+            return (
+                "### Exact Passive Path Plan (v1.0)\n"
+                f"Counted {line}\n"
+                "`path` is the order to allocate the new nodes in; nodes the character already has are not "
+                "counted or listed.\n```json\n"
+                + json.dumps(plan, indent=2, ensure_ascii=False)
+                + "\n```"
+            )
+    active_cls = detected_cls or ((character_memory or {}).get("class_name") or None)
+    if not active_cls:
+        return None
+    plan = tree.plan_path(start=active_cls, targets=matched_nodes)
+    return (
+        "### Exact Passive Path Plan (v1.0)\n```json\n"
+        + json.dumps(plan, indent=2, ensure_ascii=False)
+        + "\n```"
+    )
+
+
+def _format_passive_tree(passives: dict[str, Any]) -> list[str]:
+    """Every allocated passive: named nodes with their stats, small nodes counted and summed.
+
+    Worked out from the stored node ids at prompt time, so sessions imported before this existed
+    get the full tree too. Without ids the local tree knows (a build can lack them) only the stored
+    keystone / notable names are listed and the model is told the list is partial.
+    """
+    selected_ids = [str(n) for n in (passives.get("selected_ids") or [])]
+    summary: dict[str, Any] | None = None
+    if selected_ids:
+        try:
+            from app.passive_tree import get_passive_tree
+
+            summary = get_passive_tree().summarize_allocated(
+                selected_ids, passives.get("attribute_overrides") or {}
+            )
+        except Exception as exc:  # tree data missing or unreadable: fall back to the stored names
+            logger.warning("Passive tree summary failed: %s", exc)
+        if summary is not None and summary["unknown"] >= summary["total"]:
+            summary = None  # ids from another tree version: nothing to say about them
+
+    def named(nodes: list[dict[str, Any]], limit: int) -> str:
+        parts: list[str] = []
+        for node in nodes[:limit]:
+            name = str(node.get("name") or "")[:80]
+            stats = "; ".join(str(st)[:160] for st in (node.get("stats") or [])[:5])
+            parts.append(f"{name} [{stats}]" if stats else name)
+        if len(nodes) > limit:
+            parts.append(f"(+{len(nodes) - limit} more)")
+        return " | ".join(parts)
+
+    out: list[str] = []
+    if summary is None:
+        keystones = [k for k in (passives.get("keystones") or []) if isinstance(k, dict) and k.get("name")]
+        notables = [n for n in (passives.get("notables") or []) if isinstance(n, dict) and n.get("name")]
+        if not keystones and not notables:
+            return out
+        out.append("\n### Passive Tree (partial: only keystones and notables are known for this build)")
+        if keystones:
+            out.append("- **Keystones:** " + named(keystones, 12))
+        if notables:
+            out.append("- **Notables:** " + named(notables, 40))
+        return out
+
+    points = int(summary.get("passive_points") or 0)
+    asc_points = int(summary.get("ascendancy_points") or 0)
+    spent = f"{points} passive point{'' if points == 1 else 's'}"
+    if asc_points:
+        spent += f" + {asc_points} ascendancy point{'' if asc_points == 1 else 's'}"
+    out.append(
+        f"\n### Passive Tree ({spent} spent; the free class and ascendancy start nodes are not counted. "
+        "This is the complete list, anything not listed here is NOT allocated)"
+    )
+    if summary["ascendancy"]:
+        asc_name = next((n.get("ascendancy") for n in summary["ascendancy"] if n.get("ascendancy")), "")
+        out.append(f"- **Ascendancy{' (' + asc_name + ')' if asc_name else ''}:** " + named(summary["ascendancy"], 16))
+    if summary["keystones"]:
+        out.append("- **Keystones:** " + named(summary["keystones"], 12))
+    if summary["notables"]:
+        out.append("- **Notables:** " + named(summary["notables"], 60))
+    if summary["small"]:
+        small = ", ".join(
+            f"{e['name']} x{e['count']}" if e["count"] > 1 else str(e["name"]) for e in summary["small"][:40]
+        )
+        out.append("- **Small passives:** " + small)
+    if summary["small_totals"]:
+        out.append("- **Small passives add up to:** " + "; ".join(summary["small_totals"][:40]))
+    if summary["jewel_sockets"]:
+        socketed = len([j for j in (passives.get("jewels") or []) if isinstance(j, dict)])
+        filled = f" ({socketed} with a jewel, listed under Gear)" if socketed else ""
+        out.append(f"- **Jewel sockets allocated:** {summary['jewel_sockets']}{filled}")
+    main_ids = _main_tree_node_ids(selected_ids)
+    if main_ids:
+        out.append(
+            "- **Allocated node ids** (main tree; pass as they are to `tree-path --allocated` / "
+            "`tree-nearby --allocated`): " + ",".join(main_ids)
+        )
+    if summary["unknown"]:
+        out.append(f"- ({summary['unknown']} allocated node ids are not in the local tree data; update the tree data to see them)")
+    return out
+
+
+def _split_item_mods(item: dict[str, Any]) -> tuple[list[str], list[str], list[str]]:
+    """An item's own mods, the names of its runes and what the runes grant.
+
+    Rune mods are also among ``modifiers`` (the DPS maths needs them there); builds stored before
+    runes were read keep a ``Rune: <name>`` line per rune among the mods instead.
+    """
+    mods = [str(m) for m in (item.get("modifiers") or [])]
+    legacy_runes = [m.split(":", 1)[1].strip() for m in mods if m.startswith("Rune:")]
+    runes = [str(r) for r in (item.get("runes") or []) if r] or [
+        r for r in legacy_runes if r and r.lower() != "none"
+    ]
+    rune_mods = [str(m) for m in (item.get("rune_mods") or [])]
+    left = collections.Counter(rune_mods)
+    own: list[str] = []
+    for mod in mods:
+        if mod.startswith("Rune:"):
+            continue
+        if left[mod] > 0:
+            left[mod] -= 1  # the same text can also be one of the item's own mods: drop one per rune mod
+        else:
+            own.append(mod)
+    return own, runes, rune_mods
+
+
+def _format_gear_line(item: dict[str, Any], mod_limit: int, rune_mod_limit: int) -> str:
+    slot = item.get("slot_label") or item.get("slot") or "Slot"
+    if item.get("node_id"):
+        slot = f"{slot} (tree socket {item['node_id']})"
+    name = str(item.get("name") or "Unknown")[:80]
+    rarity = item.get("rarity") or ""
+    own, runes, rune_mods = _split_item_mods(item)
+    details = [str(st)[:120] for st in (item.get("stats") or [])[:3]]
+    details.extend(m[:200] for m in own[:mod_limit])
+    if len(own) > mod_limit:
+        details.append(f"(+{len(own) - mod_limit} more mods)")
+    if runes or rune_mods:
+        rune_text = ", ".join(r[:60] for r in runes[:6]) if runes else "socketed"
+        if rune_mods and rune_mod_limit:
+            rune_text += " -> " + "; ".join(m[:200] for m in rune_mods[:rune_mod_limit])
+        details.append(f"Runes: {rune_text}")
+    elif item.get("sockets"):
+        details.append(f"Rune sockets: {item.get('sockets')} (empty)")
+    detail_str = (" | " + "; ".join(details)) if details else ""
+    return f"- **{slot}**: {name}" + (f" ({rarity})" if rarity else "") + detail_str
+
+
+@functools.lru_cache(maxsize=8)
+def _parse_snapshot(path: str, mtime_ns: int, size: int) -> dict[str, Any] | None:
+    """The first variant of a snapshotted PoB2 build, re-read with the current parser. Never mutate it."""
+    from app.pob_parser import parse_pob_xml
+
+    try:
+        xml_text = Path(path).read_text(encoding="utf-8", errors="replace")
+        return (parse_pob_xml(xml_text).get("variants") or [None])[0]
+    except Exception as exc:  # noqa: BLE001 - the prompt is still built from the stored build
+        logger.warning("PoB2 snapshot %s could not be re-read: %s", path, exc)
+        return None
+
+
+def _snapshot_variant(path_value: Any) -> dict[str, Any] | None:
+    """Parse the build's own XML snapshot; only a file inside the app's snapshot folder is read."""
+    if not path_value:
+        return None
+    from app import pob_parser
+
+    try:
+        path = Path(str(path_value)).resolve()
+        if path.suffix.lower() != ".xml" or path.parent != pob_parser.BUILD_XML_CACHE_DIR.resolve():
+            return None
+        stat = path.stat()
+    except (OSError, ValueError):
+        return None
+    return _parse_snapshot(str(path), stat.st_mtime_ns, stat.st_size)
+
+
+def _fill_from_snapshot(build: dict[str, Any]) -> dict[str, Any]:
+    """Runes, gem levels, attribute choices and jewels for a build stored before the import read them.
+
+    Read from the build's PoB2 XML snapshot for the prompt only; the stored build is not changed.
+    A build imported since carries all of it and is returned as it is.
+    """
+    items = [it for it in (build.get("items") or []) if isinstance(it, dict)]
+    skills = [sk for sk in (build.get("skills") or []) if isinstance(sk, dict)]
+    if not build.get("pob_xml_path") or not (
+        any("rune_mods" not in it for it in items) or any("level" not in sk for sk in skills)
+    ):
+        return build
+    snap = _snapshot_variant(build.get("pob_xml_path"))
+    if not snap:
+        return build
+
+    # The player's own spelling of an item name replaces PoB2's after an equip from the overlay
+    local_names = build.get("local_item_names") if isinstance(build.get("local_item_names"), dict) else {}
+    snap_items = {str(it.get("slot")): it for it in snap.get("items") or []}
+    new_items: list[Any] = []
+    for it in build.get("items") or []:
+        fresh = snap_items.get(str(it.get("slot"))) if isinstance(it, dict) and "rune_mods" not in it else None
+        if fresh:
+            pob_name = (local_names.get(str(it.get("slot"))) or {}).get("pob_name")
+            same = fresh.get("name") in (it.get("name"), pob_name) or (
+                fresh.get("base_type") and fresh.get("base_type") == (it.get("base_type") or it.get("item_class"))
+            )
+            if same:
+                it = {**it, **{k: fresh.get(k) for k in ("modifiers", "runes", "rune_mods", "sockets")}}
+        new_items.append(it)
+
+    snap_skills: dict[str, list[dict[str, Any]]] = {}
+    for sk in snap.get("skills") or []:
+        snap_skills.setdefault(str(sk.get("name")), []).append(sk)
+    new_skills: list[Any] = []
+    for sk in build.get("skills") or []:
+        queue = snap_skills.get(str(sk.get("name"))) if isinstance(sk, dict) and "level" not in sk else None
+        if queue:
+            fresh = queue.pop(0)
+            fresh_supports = {str(sub.get("name")): sub for sub in fresh.get("supports") or []}
+            supports = [
+                {**sub, **{k: fresh_supports[str(sub.get("name"))].get(k) for k in ("level", "quality")}}
+                if isinstance(sub, dict) and str(sub.get("name")) in fresh_supports
+                else sub
+                for sub in sk.get("supports") or []
+            ]
+            sk = {**sk, "level": fresh.get("level"), "quality": fresh.get("quality"), "supports": supports}
+        new_skills.append(sk)
+
+    passives = build.get("passives") if isinstance(build.get("passives"), dict) else {}
+    snap_passives = snap.get("passives") or {}
+    if list(passives.get("selected_ids") or []) == list(snap_passives.get("selected_ids") or []):
+        passives = {
+            **passives,
+            **{k: snap_passives.get(k) for k in ("attribute_overrides", "jewels") if k not in passives},
+        }
+    out = {**build, "items": new_items, "skills": new_skills, "passives": passives}
+    if not build.get("swap_items"):
+        out["swap_items"] = snap.get("swap_items") or []
+    return out
+
+
+# How much of the gear and the guide notes is written, from everything down to item names only:
+# (own mods per item, rune mods per item, guide note characters). The first step that fits is used.
+_BUILD_DETAIL_STEPS: tuple[tuple[int, int, int], ...] = (
+    (10, 6, 1200),
+    (10, 6, 400),
+    (8, 6, 400),
+    (6, 4, 0),
+    (4, 3, 0),
+    (2, 2, 0),
+    (0, 0, 0),
+)
+
+
+def _format_compact_build(loaded_build: dict[str, Any] | None, max_chars: int = 14000) -> str:
+    """The loaded build as the chat model reads it.
+
+    Over ``max_chars`` the guide notes and then the gear mod lists are shortened (each item says how
+    many mods were left out). Skills and the passive tree are never cut: a model that sees half a
+    tree answers as if the rest were not allocated.
+    """
     if not loaded_build:
         return ""
+    loaded_build = _fill_from_snapshot(_flatten_loaded_build(loaded_build))
 
-    lines: list[str] = ["## LOADED BUILD CONTEXT"]
+    head: list[str] = ["## LOADED BUILD CONTEXT"]
     title = loaded_build.get("title") or "Loaded Build"
     variant = loaded_build.get("active_variant_title") or ""
     url = loaded_build.get("url") or ""
     tags = loaded_build.get("tags") or []
 
     header = f"**{title}**" + (f" ({variant})" if variant else "")
-    lines.append(header)
+    head.append(header)
     if url:
-        lines.append(f"- **Source:** {url}")
+        head.append(f"- **Source:** {url}")
     if tags:
-        lines.append("- **Tags:** " + ", ".join(str(t) for t in tags[:10]))
+        head.append("- **Tags:** " + ", ".join(str(t) for t in tags[:10]))
 
-    lines.extend(
+    head.extend(
         _format_pob_calculated_stats(
             loaded_build.get("pob_stats"),
             loaded_build.get("pob_config"),
         )
     )
 
-    items = loaded_build.get("items") or []
-    if items:
-        lines.append("\n### Gear")
-        for item in items[:18]:
-            slot = item.get("slot_label") or item.get("slot") or "Slot"
-            name = item.get("name") or "Unknown"
-            rarity = item.get("rarity") or ""
-            details: list[str] = []
-            for st in (item.get("stats") or [])[:3]:
-                details.append(str(st))
-            for mod in (item.get("modifiers") or [])[:5]:
-                details.append(str(mod))
-            detail_str = (" | " + "; ".join(details)) if details else ""
-            lines.append(f"- **{slot}**: {name}" + (f" ({rarity})" if rarity else "") + detail_str)
-
-    skills = loaded_build.get("skills") or []
-    if skills:
-        lines.append("\n### Skills & Supports")
-        for sk in skills[:14]:
-            sk_name = sk.get("name") or "Skill"
-            supports = [str(sub.get("name")) for sub in (sk.get("supports") or []) if sub.get("name")]
-            if supports:
-                lines.append(f"- **{sk_name}**: {', '.join(supports)}")
-            else:
-                lines.append(f"- **{sk_name}**")
-
-    passives = loaded_build.get("passives") or {}
-    keystones = [str(k.get("name")) for k in (passives.get("keystones") or []) if k.get("name")]
-    notables = [str(n.get("name")) for n in (passives.get("notables") or [])[:25] if n.get("name")]
-    if keystones:
-        lines.append("\n- **Keystones:** " + ", ".join(keystones))
-    if notables:
-        lines.append("- **Notables:** " + ", ".join(notables))
-
+    passives = loaded_build.get("passives") if isinstance(loaded_build.get("passives"), dict) else {}
+    gear = [it for it in (loaded_build.get("items") or []) if isinstance(it, dict)][:18]
+    gear += [it for it in (loaded_build.get("swap_items") or []) if isinstance(it, dict)][:2]
+    gear += [it for it in (passives.get("jewels") or []) if isinstance(it, dict)][:12]
+    protected = _format_skills(loaded_build.get("skills") or []) + _format_passive_tree(passives)
     guide_notes = str(loaded_build.get("guide_notes") or "").strip()
-    if guide_notes:
-        lines.append(f"\n### Guide Notes\n{guide_notes[:1200]}")
 
-    block = "\n".join(lines)
-    if len(block) > max_chars:
-        block = block[: max_chars - 20].rstrip() + "\n... [build trimmed]"
+    block = ""
+    for mod_limit, rune_mod_limit, notes_limit in _BUILD_DETAIL_STEPS:
+        lines = list(head)
+        if gear:
+            lines.append("\n### Gear")
+            lines.extend(_format_gear_line(item, mod_limit, rune_mod_limit) for item in gear)
+        lines.extend(protected)
+        if guide_notes and notes_limit:
+            cut = " ... [notes trimmed]" if len(guide_notes) > notes_limit else ""
+            lines.append(f"\n### Guide Notes\n{guide_notes[:notes_limit]}{cut}")
+        block = "\n".join(lines)
+        if len(block) <= max_chars:
+            break
     return block
 
 
@@ -559,6 +1118,8 @@ def _describe_agy_tool(tool_name: str, params: dict[str, Any]) -> str:
         return f"Reading page ({host})..." if host else "Reading web page..."
     if tool_name == "run_command":
         cmd = str(params.get("CommandLine") or params.get("command") or "")
+        if "equip-compared" in cmd:
+            return "Equipping the compared item in the session build..."
         if "tree-path" in cmd:
             return "Calculating passive tree path & point cost..."
         if "tree-search" in cmd or "tree-nearby" in cmd:
@@ -571,16 +1132,89 @@ def _describe_agy_tool(tool_name: str, params: dict[str, Any]) -> str:
     return f"Running tool: {tool_name}..."
 
 
+_URL_IN_TEXT_RE = re.compile(r"https?://[^\s\)\]>\"']+")
+_TRADE_PATH_RE = re.compile(r"^/trade2(?:/|$)")
+
+
+def _urls_in_text(text: str) -> list[str]:
+    return [url.rstrip(".,;)") for url in _URL_IN_TEXT_RE.findall(text or "")]
+
+
+def _is_trade_url(url: str) -> bool:
+    parts = urlparse(url)
+    host = (parts.hostname or "").lower()
+    return (host == "pathofexile.com" or host.endswith(".pathofexile.com")) and bool(
+        _TRADE_PATH_RE.match(parts.path)
+    )
+
+
+def _trade_url_is_tool_shaped(url: str) -> bool:
+    """Whether a trade link can be one the `trade-link` tool returned.
+
+    The tool always emits ``?q=`` + percent-encoded JSON of exactly
+    ``{"query": {...}, "sort": {"price": "asc"}}``. A link the model retyped tends to break that
+    (unencoded JSON, a filter moved into ``sort``, extra keys). A link without ``q`` (a league page
+    or a saved-search id) cannot be judged and is left alone.
+    """
+    query = parse_qs(urlparse(url).query, keep_blank_values=True)
+    if "q" not in query:
+        return True
+    try:
+        payload = json.loads(query["q"][0])
+    except (ValueError, IndexError):
+        return False
+    return (
+        isinstance(payload, dict)
+        and set(payload) == {"query", "sort"}
+        and isinstance(payload["query"], dict)
+        and payload["sort"] == {"price": "asc"}
+    )
+
+
+def _malformed_trade_urls(text: str) -> list[str]:
+    """Trade links in an answer that cannot have come from the trade tool unchanged."""
+    out: list[str] = []
+    for url in _urls_in_text(text):
+        if _is_trade_url(url) and not _trade_url_is_tool_shaped(url) and url not in out:
+            out.append(url)
+    return out
+
+
+def _malformed_trade_link_note(count: int, turkish: bool) -> str:
+    if turkish:
+        return (
+            "\n\n> **Not:** Yukarıdaki ticaret bağlantılarından "
+            f"{count} tanesi ticaret aracının ürettiği biçimde değil (elle yazılmış ya da değiştirilmiş) "
+            "ve yanlış bir arama açabilir. Diğer bağlantıyı kullan ya da bağlantıyı yeniden iste."
+        )
+    return (
+        f"\n\n> **Note:** {count} trade link{'s' if count != 1 else ''} above "
+        f"{'are' if count != 1 else 'is'} not in the form the trade tool produces (retyped or edited) "
+        "and may open the wrong search. Use the other link, or ask for the link again."
+    )
+
+
+def _source_title(url: str, host: str) -> str:
+    """Readable citation title: the league for a trade search, else the decoded last path segment."""
+    segments = [unquote(seg) for seg in urlparse(url).path.split("/") if seg]
+    if _is_trade_url(url):
+        league = ""
+        if "poe2" in segments:
+            league = " ".join(segments[segments.index("poe2") + 1 : segments.index("poe2") + 2]).strip()
+        return f"Trade search: {league[:60]}" if league else "Trade search"
+    slug = " ".join(segments[-1].replace("_", " ").replace("-", " ").split()) if segments else ""
+    return slug[:50].title() if slug else host
+
+
 def _extract_urls_from_text(text: str) -> list[dict[str, str]]:
     found: list[dict[str, str]] = []
     allowed = ("poe2wiki.net", "pathofexile.com", "mobalytics.gg", "poe2db.tw")
-    for url in re.findall(r"https?://[^\s\)\]>\"']+", text):
-        clean_url = url.rstrip(".,;)")
+    for clean_url in _urls_in_text(text):
         host = (urlparse(clean_url).hostname or "").replace("www.", "").lower()
         if any(dom in host for dom in allowed):
-            slug = clean_url.rstrip("/").split("/")[-1].replace("_", " ").replace("-", " ")
-            title = slug[:50].title() if slug and not slug.startswith("http") else host
-            found.append({"title": title, "url": clean_url, "domain": host})
+            if _is_trade_url(clean_url) and not _trade_url_is_tool_shaped(clean_url):
+                continue  # a retyped trade link is not a source to send the user to
+            found.append({"title": _source_title(clean_url, host), "url": clean_url, "domain": host})
     return found
 
 
@@ -605,7 +1239,9 @@ def _looks_turkish(text: str) -> bool:
     text = text or ""
     if _TURKISH_CHARS_RE.search(text):
         return True
-    return len(_TURKISH_WORDS_RE.findall(text)) >= 2
+    # Distinct words: one repeated word proves nothing, and "build" is as much English as Turkish
+    words = {w.lower() for w in _TURKISH_WORDS_RE.findall(text)} - {"build"}
+    return len(words) >= 2
 
 
 def _language_directive(latest_user_text: str) -> str:
@@ -625,7 +1261,8 @@ def _build_system_prompt(sources_mode: str, provider: str = "agy") -> str:
         else " (do NOT search mobalytics.gg unless explicitly asked, since Wiki Only mode is active)"
     )
     return BASE_SYSTEM_PROMPT.format(
-        python_exe=PYTHON_EXE,
+        python_exe=_python_for_shell(),
+        no_working_notes=_NO_WORKING_NOTES,
         mobalytics_hint=mobalytics_hint,
         **_CLI_TOOL_NAMES.get(provider, _GENERIC_TOOL_NAMES),
     ).strip()
@@ -675,7 +1312,11 @@ def _build_resumed_prompt(
     loaded_build: dict[str, Any] | None = None,
     precomputed_blocks: list[str] | None = None,
 ) -> str:
-    """Build a lightweight follow-up prompt for an active `agy --conversation` session."""
+    """Build a lightweight follow-up prompt for a resumed CLI conversation.
+
+    The full build goes along only when it changed, but PoB2's few stat lines go with every message:
+    a CLI that summarizes a long conversation can lose single numbers.
+    """
     parts: list[str] = []
 
     if context_changed:
@@ -691,6 +1332,10 @@ def _build_resumed_prompt(
                 "## UPDATED BUILD / CHARACTER CONTEXT (Supersedes earlier build data)\n\n"
                 + "\n\n".join(delta_sections)
             )
+    elif loaded_build:
+        stats = _format_pob_calculated_stats(loaded_build.get("pob_stats"), loaded_build.get("pob_config"))
+        if stats:
+            parts.append("\n".join(stats).strip())
 
     if precomputed_blocks:
         parts.append("## PRECOMPUTED DETERMINISTIC DATA\n" + "\n\n".join(precomputed_blocks))
@@ -698,6 +1343,28 @@ def _build_resumed_prompt(
     parts.append(latest_user_text)
     parts.append(_language_directive(latest_user_text))
     return "\n\n---\n\n".join(parts)
+
+
+def _kill_cli(proc: asyncio.subprocess.Process) -> None:
+    """End a CLI and everything it started.
+
+    On Windows npm CLIs start through a ``.cmd`` shim: killing the shim alone leaves the real CLI
+    running and using quota, so the whole process tree is ended.
+    """
+    if sys.platform == "win32":
+        try:
+            subprocess.run(
+                ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                capture_output=True,
+                timeout=5,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+        except (OSError, subprocess.SubprocessError):
+            logger.warning("taskkill failed; ending only the CLI's own process", exc_info=True)
+    try:
+        proc.kill()
+    except ProcessLookupError:
+        pass
 
 
 async def _run_agy_turn(
@@ -826,7 +1493,7 @@ async def _run_agy_turn(
 
     except asyncio.TimeoutError:
         if proc and proc.returncode is None:
-            proc.kill()
+            _kill_cli(proc)
         yield {
             "type": "_turn_error",
             "message": "Request timed out. Try again or shorten the query.",
@@ -834,13 +1501,17 @@ async def _run_agy_turn(
         }
     except Exception as exc:
         if proc and proc.returncode is None:
-            proc.kill()
+            _kill_cli(proc)
         logger.exception("Error streaming from agy CLI")
         yield {
             "type": "_turn_error",
             "message": f"Assistant CLI error: {exc}",
             "streamed_any_delta": streamed_any_delta,
         }
+    finally:
+        # A turn cancelled mid-read (Stop, server shutdown) must not leave the CLI running
+        if proc and proc.returncode is None:
+            _kill_cli(proc)
 
 
 async def _run_gemini_turn(
@@ -968,7 +1639,7 @@ async def _run_gemini_turn(
 
     except asyncio.TimeoutError:
         if proc and proc.returncode is None:
-            proc.kill()
+            _kill_cli(proc)
         yield {
             "type": "_turn_error",
             "message": "Request timed out. Try again or shorten the query.",
@@ -976,13 +1647,17 @@ async def _run_gemini_turn(
         }
     except Exception as exc:
         if proc and proc.returncode is None:
-            proc.kill()
+            _kill_cli(proc)
         logger.exception("Error streaming from gemini CLI")
         yield {
             "type": "_turn_error",
             "message": f"Gemini CLI error: {exc}",
             "streamed_any_delta": streamed_any_delta,
         }
+    finally:
+        # A turn cancelled mid-read (Stop, server shutdown) must not leave the CLI running
+        if proc and proc.returncode is None:
+            _kill_cli(proc)
 
 
 async def _run_codex_turn(
@@ -1120,7 +1795,7 @@ async def _run_codex_turn(
 
     except asyncio.TimeoutError:
         if proc and proc.returncode is None:
-            proc.kill()
+            _kill_cli(proc)
         yield {
             "type": "_turn_error",
             "message": "Request timed out. Try again or shorten the query.",
@@ -1128,13 +1803,17 @@ async def _run_codex_turn(
         }
     except Exception as exc:
         if proc and proc.returncode is None:
-            proc.kill()
+            _kill_cli(proc)
         logger.exception("Error streaming from codex CLI")
         yield {
             "type": "_turn_error",
             "message": f"Codex CLI error: {exc}",
             "streamed_any_delta": streamed_any_delta,
         }
+    finally:
+        # A turn cancelled mid-read (Stop, server shutdown) must not leave the CLI running
+        if proc and proc.returncode is None:
+            _kill_cli(proc)
 
 
 async def _run_claude_turn(
@@ -1163,6 +1842,7 @@ async def _run_claude_turn(
     captured_conv_id = conversation_id or ""
     streamed_any_delta = False
     collected_text: list[str] = []
+    new_block = False
 
     try:
         proc = await asyncio.create_subprocess_exec(
@@ -1200,13 +1880,21 @@ async def _run_claude_turn(
                 sid = str(ev.get("session_id") or "").strip()
                 if sid:
                     captured_conv_id = sid
+            elif ev_type == "system" and ev.get("subtype") == "compact_boundary":
+                yield {"type": "_compacted"}
             elif ev_type == "stream_event":
                 inner = ev.get("event") or {}
-                if inner.get("type") == "content_block_delta":
+                if inner.get("type") == "content_block_start":
+                    # Text written before and after a tool call arrives as separate blocks
+                    new_block = bool(collected_text)
+                elif inner.get("type") == "content_block_delta":
                     delta_obj = inner.get("delta") or {}
                     if delta_obj.get("type") == "text_delta":
                         chunk = str(delta_obj.get("text") or "")
                         if chunk:
+                            if new_block:
+                                chunk = "\n\n" + chunk
+                                new_block = False
                             streamed_any_delta = True
                             collected_text.append(chunk)
                             yield {"type": "token", "text": chunk}
@@ -1273,7 +1961,7 @@ async def _run_claude_turn(
 
     except asyncio.TimeoutError:
         if proc and proc.returncode is None:
-            proc.kill()
+            _kill_cli(proc)
         yield {
             "type": "_turn_error",
             "message": "Request timed out. Try again or shorten the query.",
@@ -1281,13 +1969,17 @@ async def _run_claude_turn(
         }
     except Exception as exc:
         if proc and proc.returncode is None:
-            proc.kill()
+            _kill_cli(proc)
         logger.exception("Error streaming from claude CLI")
         yield {
             "type": "_turn_error",
             "message": f"Claude CLI error: {exc}",
             "streamed_any_delta": streamed_any_delta,
         }
+    finally:
+        # A turn cancelled mid-read (Stop, server shutdown) must not leave the CLI running
+        if proc and proc.returncode is None:
+            _kill_cli(proc)
 
 
 async def _run_opencode_turn(
@@ -1444,7 +2136,7 @@ async def _run_opencode_turn(
 
     except asyncio.TimeoutError:
         if proc and proc.returncode is None:
-            proc.kill()
+            _kill_cli(proc)
         yield {
             "type": "_turn_error",
             "message": "Request timed out. Try again or shorten the query.",
@@ -1452,13 +2144,17 @@ async def _run_opencode_turn(
         }
     except Exception as exc:
         if proc and proc.returncode is None:
-            proc.kill()
+            _kill_cli(proc)
         logger.exception("Error streaming from opencode CLI")
         yield {
             "type": "_turn_error",
             "message": f"OpenCode CLI error: {exc}",
             "streamed_any_delta": streamed_any_delta,
         }
+    finally:
+        # A turn cancelled mid-read (Stop, server shutdown) must not leave the CLI running
+        if proc and proc.returncode is None:
+            _kill_cli(proc)
 
 
 async def _run_cursor_turn(
@@ -1586,7 +2282,7 @@ async def _run_cursor_turn(
 
     except asyncio.TimeoutError:
         if proc and proc.returncode is None:
-            proc.kill()
+            _kill_cli(proc)
         yield {
             "type": "_turn_error",
             "message": "Request timed out. Try again or start a new chat.",
@@ -1594,13 +2290,17 @@ async def _run_cursor_turn(
         }
     except Exception as exc:
         if proc and proc.returncode is None:
-            proc.kill()
+            _kill_cli(proc)
         logger.exception("Error streaming from cursor CLI")
         yield {
             "type": "_turn_error",
             "message": f"Cursor CLI error: {exc}",
             "streamed_any_delta": streamed_any_delta,
         }
+    finally:
+        # A turn cancelled mid-read (Stop, server shutdown) must not leave the CLI running
+        if proc and proc.returncode is None:
+            _kill_cli(proc)
 
 
 async def _run_copilot_turn(
@@ -1673,7 +2373,7 @@ async def _run_copilot_turn(
 
     except asyncio.TimeoutError:
         if proc and proc.returncode is None:
-            proc.kill()
+            _kill_cli(proc)
         yield {
             "type": "_turn_error",
             "message": "Request timed out. Try again or start a new chat.",
@@ -1681,13 +2381,17 @@ async def _run_copilot_turn(
         }
     except Exception as exc:
         if proc and proc.returncode is None:
-            proc.kill()
+            _kill_cli(proc)
         logger.exception("Error streaming from copilot CLI")
         yield {
             "type": "_turn_error",
             "message": f"Copilot CLI error: {exc}",
             "streamed_any_delta": streamed_any_delta,
         }
+    finally:
+        # A turn cancelled mid-read (Stop, server shutdown) must not leave the CLI running
+        if proc and proc.returncode is None:
+            _kill_cli(proc)
 
 
 async def _run_amp_turn(
@@ -1818,7 +2522,7 @@ async def _run_amp_turn(
 
     except asyncio.TimeoutError:
         if proc and proc.returncode is None:
-            proc.kill()
+            _kill_cli(proc)
         yield {
             "type": "_turn_error",
             "message": "Request timed out. Try again or start a new chat.",
@@ -1826,13 +2530,17 @@ async def _run_amp_turn(
         }
     except Exception as exc:
         if proc and proc.returncode is None:
-            proc.kill()
+            _kill_cli(proc)
         logger.exception("Error streaming from amp CLI")
         yield {
             "type": "_turn_error",
             "message": f"Amp CLI error: {exc}",
             "streamed_any_delta": streamed_any_delta,
         }
+    finally:
+        # A turn cancelled mid-read (Stop, server shutdown) must not leave the CLI running
+        if proc and proc.returncode is None:
+            _kill_cli(proc)
 
 
 async def _run_goose_turn(
@@ -1943,7 +2651,7 @@ async def _run_goose_turn(
 
     except asyncio.TimeoutError:
         if proc and proc.returncode is None:
-            proc.kill()
+            _kill_cli(proc)
         yield {
             "type": "_turn_error",
             "message": "Request timed out. Try again or start a new chat.",
@@ -1951,13 +2659,17 @@ async def _run_goose_turn(
         }
     except Exception as exc:
         if proc and proc.returncode is None:
-            proc.kill()
+            _kill_cli(proc)
         logger.exception("Error streaming from goose CLI")
         yield {
             "type": "_turn_error",
             "message": f"Goose CLI error: {exc}",
             "streamed_any_delta": streamed_any_delta,
         }
+    finally:
+        # A turn cancelled mid-read (Stop, server shutdown) must not leave the CLI running
+        if proc and proc.returncode is None:
+            _kill_cli(proc)
 
 
 async def _stream_cli_attempt(
@@ -1988,6 +2700,8 @@ async def _stream_cli_attempt(
             yield ev
         elif etype == "status":
             yield ev
+        elif etype == "_compacted":
+            state["compacted"] = True
         elif etype == "_turn_result":
             state["ok"] = True
             state["conv_id"] = ev.get("conversation_id") or conversation_id or ""
@@ -2114,6 +2828,39 @@ def _cleanup_temp_images(upload_dir: Path | None) -> None:
         pass
 
 
+def _parse_items_for_chat(raw_text: str) -> list[dict[str, Any]]:
+    """Parse pasted items; a non-English one also gets its English text, so the model need not guess it.
+
+    ``english_text`` comes from the game's own text table (or an AI translation the overlay already
+    cached). Lines neither knows stay as copied and are listed in ``untranslated_lines``.
+    """
+    items: list[dict[str, Any]] = []
+    for text, item in parse_poe2_items_with_text(raw_text):
+        items.append(item)
+        offline = translate_item_offline(text)
+        if offline.get("source") == "english":
+            continue
+        english = offline["text"] if offline.get("ok") else english_text_for_metrics(text)
+        if not english:
+            continue
+        apply_english_metrics(item, english)
+        item["english_text"] = english
+        if offline.get("note"):
+            item["translation_note"] = offline["note"]
+        missing = [line for line in offline.get("unknown") or [] if line in english]
+        if missing:
+            item["untranslated_lines"] = missing
+    return items
+
+
+_ENGLISH_ITEM_TEXT_NOTE = (
+    "`english_text` is the same item in English, as the game words it. Take the base type and "
+    "mods from it and treat them as confirmed: do not say the base could not be read from the user's "
+    "client language. A rare item's random name can stay in that language; use it as is. "
+    "Only `untranslated_lines` (if present) are not covered by it.\n"
+)
+
+
 def _extract_attached_pasted_items(
     attached_elements: list[dict[str, Any]] | None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
@@ -2125,12 +2872,81 @@ def _extract_attached_pasted_items(
         if isinstance(data, dict) and data.get("source") == "pasted_item":
             raw_text = str(data.get("raw_text") or "").strip()
             if raw_text and is_poe_item_text(raw_text):
-                pasted_parsed.extend(parse_poe2_items(raw_text))
+                pasted_parsed.extend(_parse_items_for_chat(raw_text))
             elif isinstance(data.get("parsed"), dict):
                 pasted_parsed.append(data["parsed"])
         else:
             remaining.append(el)
     return pasted_parsed, remaining
+
+
+def _pasted_item_texts(user_text: str, attached_elements: list[dict[str, Any]] | None) -> list[str]:
+    """Raw text of every item pasted into the message or attached from the paste card."""
+    raw_texts = [user_text] if is_poe_item_text(user_text) else []
+    for el in attached_elements or []:
+        data = el.get("data") if isinstance(el, dict) else None
+        if isinstance(data, dict) and data.get("source") == "pasted_item":
+            raw = str(data.get("raw_text") or "").strip()
+            if raw and is_poe_item_text(raw):
+                raw_texts.append(raw)
+    return [text for raw in raw_texts for text, _ in parse_poe2_items_with_text(raw)]
+
+
+def _swap_for_prompt(comparison: dict[str, Any]) -> dict[str, Any]:
+    """What the model needs of a comparison: the pasted item itself is already in the parser block."""
+    candidate = comparison.get("candidate") or {}
+    equipped = comparison.get("equipped") or {}
+    keep = ("verdict", "summary", "deltas", "resistance_impact", "warnings", "character_unavailable", "character_pending")
+    return {
+        "item": candidate.get("name") or candidate.get("base_type"),
+        "slot": comparison.get("matched_slot_label"),
+        "replaces": equipped.get("name") or equipped.get("base_type"),
+        **{k: comparison[k] for k in keep if comparison.get(k)},
+    }
+
+
+def _cards_to_store(cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Comparison cards as saved with the answer: none may wait for a translation after a reload."""
+    from app.overlay_state import overlay_hub
+
+    stored = []
+    for card in cards:
+        comparison = card["comparison"]
+        if comparison.get("character_pending"):
+            latest = overlay_hub.latest_comparison
+            if latest and overlay_hub.latest_comparison_raw == card["raw_text"] and not latest.get("character_pending"):
+                comparison = latest
+            else:
+                comparison = {k: v for k, v in comparison.items() if k != "character_pending"}
+                comparison["character_unavailable"] = character_unavailable(
+                    "translation_failed", message="PoB2's result was not ready when this answer was saved."
+                )
+        stored.append({"raw_text": card["raw_text"], "comparison": comparison})
+    return stored
+
+
+_CHARACTER_RESULT_NOTE = (
+    "`deltas.character` is the final result: the user's own PoB2 equipped the item and recalculated the "
+    "whole character (skills, supports, passives, global mods). Quote its before/after numbers as the "
+    "answer. Never say a PoB2 result is missing or still has to be confirmed when it is present. "
+    "Mods in its `unsupported` list are not in those numbers.\n"
+)
+
+
+def _format_swap_block(results: list[dict[str, Any]]) -> str:
+    return (
+        "### PASTED ITEM SWAPPED INTO THE BUILD (deterministic, calculated just now)\n"
+        "Each entry puts the pasted item in `slot` in place of `replaces`. "
+        + _CHARACTER_RESULT_NOTE
+        + "`deltas.dps` is only the two weapons' tooltip DPS. Where `character_unavailable` is present, "
+        "PoB2's result is missing for the reason it gives: say that reason in one sentence. With "
+        "`character_pending` the item is still being translated: say the card updates itself when PoB2 is done. "
+        "The user sees these numbers on a card above your answer, with an Equipped button, so give the verdict "
+        "and the reasons instead of repeating every number.\n"
+        "```json\n"
+        + json.dumps(results, indent=2, ensure_ascii=False)
+        + "\n```"
+    )
 
 
 def _format_overlay_compare_block(compares: list[dict[str, Any]]) -> str:
@@ -2140,6 +2956,16 @@ def _format_overlay_compare_block(compares: list[dict[str, Any]]) -> str:
         data = dict(el.get("data") or {})
         data.pop("source", None)
         payload.append(data)
+    if all((data.get("deltas") or {}).get("character") for data in payload):
+        return (
+            "### IN-GAME ITEM SWAP COMPARISON (deterministic)\n"
+            "The user copied `candidate` in game and wants to know whether to swap it in for `equipped`. "
+            + _CHARACTER_RESULT_NOTE
+            + "`deltas.dps` (if present) is only the two weapons' tooltip DPS.\n"
+            "```json\n"
+            + json.dumps(payload, indent=2, ensure_ascii=False)
+            + "\n```"
+        )
     return (
         "### IN-GAME ITEM SWAP COMPARISON (deterministic, from the Item Parser)\n"
         "The user copied `candidate` in game and wants to know whether to swap it in for `equipped`. "
@@ -2156,6 +2982,107 @@ def _format_overlay_compare_block(compares: list[dict[str, Any]]) -> str:
     )
 
 
+# "I equipped it" as a statement. A bare mention of the word is not enough: "what do I have
+# equipped?", "should I have equipped it", "I haven't equipped it" and "taktım mı?" must not match.
+_EQUIP_STATEMENT_RE = re.compile(
+    r"\bi(?:['’]ve|\s+have)?\s+(?:just\s+|already\s+|now\s+)?equipp?ed\b"
+    r"|\bi(?:['’]ve|\s+have)?\s+(?:just\s+|already\s+)?put\s+(?:it|that|this)\s+on\b"
+    r"|\bi(?:['’]ve|\s+have)?\s+(?:just\s+|already\s+)?swapped\s+(?:it\s+in|to\s+it)\b"
+    r"|\bi(?:['’]m|\s+am)\s+(?:now\s+)?wearing\s+it\b"
+    r"|\b(?:takt[ıi]m|takm[ıi][sş][ıi]m|giydim|ku[sş]and[ıi]m|de[gğ]i[sş]tirdim)\b",
+    re.IGNORECASE,
+)
+# The whole clause is the statement: "equipped", "equipped it", "put it on". Vaguer wording
+# ("done, it's on") only counts while the overlay shows a comparison (see _equip_tool_wanted).
+_EQUIP_BARE_RE = re.compile(
+    r"(?:and\s+|just\s+|now\s+|already\s+)?"
+    r"(?:equipp?ed(?:\s+(?:it|now|already))*|it(?:['’]s|\s+is)\s+equipped(?:\s+now)?|put\s+it\s+on)",
+    re.IGNORECASE,
+)
+_EQUIP_NOT_A_STATEMENT_BEFORE_RE = re.compile(
+    r"\b(?:what|which|should|shall|can|could|would|do|did|have|if|whether|how|why|when|not|never|"
+    r"ne|neyi|hangi\w*)\b|n['’]t\b",
+    re.IGNORECASE,
+)
+_TURKISH_QUESTION_PARTICLE_RE = re.compile(r"\s*m[ıiuü](?:y[ıiuü]m|y[ıiuü]z|s[ıiuü]n)?\b", re.IGNORECASE)
+
+
+def _is_equip_statement(text: str) -> bool:
+    """Whether the message states that the user has equipped something (English or Turkish)."""
+    for clause in _CLAUSE_RE.findall((text or "").replace("İ", "i")):
+        body = clause.rstrip(",;.!? \t")
+        is_question = clause.rstrip().endswith("?")
+        if not is_question and _EQUIP_BARE_RE.fullmatch(body.strip()):
+            return True
+        for match in _EQUIP_STATEMENT_RE.finditer(body):
+            if _EQUIP_NOT_A_STATEMENT_BEFORE_RE.search(body[: match.start()]):
+                continue
+            rest = body[match.end() :]
+            if _TURKISH_QUESTION_PARTICLE_RE.match(rest):
+                continue
+            # "I equipped it?" asks; "taktım dps ne kadar arttı?" states it and then asks something else.
+            if is_question and len(rest.split()) <= 3:
+                continue
+            return True
+    return False
+
+
+def _equip_tool_wanted(session_id: str | None, latest_user_text: str) -> bool:
+    """Offer the `equip-compared` tool when the user says they equipped something, or while the
+    overlay shows a comparison for this session (so "done, it's on" in any wording still works)."""
+    if not session_id:
+        return False
+    if _is_equip_statement(latest_user_text):
+        return True
+    try:
+        from app.overlay_state import overlay_hub
+
+        return bool(overlay_hub.latest_comparison) and overlay_hub.latest_comparison_meta.get("session_id") == session_id
+    except Exception:  # noqa: BLE001 - the tool is optional
+        return False
+
+
+def _format_equip_tool_block(session_id: str, api_base_url: str | None) -> str:
+    """Prompt block for the one tool that changes the session build (see /api/overlay/equip-last-compared)."""
+    command = f"{_python_for_shell()} scripts/poe2_tool.py equip-compared --session {session_id}"
+    if api_base_url:
+        command += f" --api {api_base_url}"
+    return (
+        "### \"I EQUIPPED IT\" TOOL (updates the session build)\n"
+        "The user compares items on the in-game overlay or by pasting them into this chat. When, and ONLY when, the user's latest message "
+        "plainly states that they have already equipped that compared item in game (for example \"I equipped "
+        "it\", \"equipped\", \"taktım\", \"giydim\", \"kuşandım\"), run exactly:\n"
+        f"`{command}`\n"
+        "- If the message already names the slot (\"in the left ring slot\", \"sağ yüzüğe taktım\"), add "
+        "`--slot left` or `--slot right` to that command right away.\n"
+        "- It equips the item of the LAST comparison into this session's build, so the user does not "
+        "have to re-import from PoB2. It never touches the PoB2 save file.\n"
+        "- This block is attached automatically whenever there is a recent comparison, so its being "
+        "here says nothing about the user's message. The tool is ONLY for that explicit statement. If the "
+        "latest message is anything else (a question such as \"what do I have equipped?\", a request for "
+        "advice, a negation such as \"takmadım\"), answer the message normally and do not mention this tool, "
+        "this block, or the fact that you did not run it.\n"
+        "- NEVER run it because you recommended the item, because the user asks whether to equip it, says "
+        "they will or might equip it, or talks about another item. If the message is about equipping but you "
+        "are not sure the item is already equipped, ask instead of running it. Run it at most once per message.\n"
+        "- `ok: true`: tell the user what was equipped in which slot and what it replaced (`item`, "
+        "`slot_label`, `replaced`), and that the build in this session is updated as a local change (Refresh "
+        "PoB2 or Undo equipped above the chat input discards it).\n"
+        "- `ok: false`: nothing was changed. Relay `message` in the user's language and do not retry, except "
+        "for `error: slot_required`: ask the user which slot (e.g. left or right ring) and, once they answer, "
+        "run it again with `--slot left` or `--slot right`.\n"
+        f"- {_NO_WORKING_NOTES}"
+    )
+
+
+def _session_build_marker(session_id: str | None) -> tuple[Any, int] | None:
+    if not session_id:
+        return None
+    session = session_store.get_session(session_id, include_messages=False, include_build=True)
+    build = (session or {}).get("loaded_build") or {}
+    return (build.get("pob_xml_path"), len(build.get("local_changes") or []))
+
+
 async def stream_poe2_chat(
     history: list[dict[str, str]],
     mode: str = "auto",
@@ -2164,6 +3091,40 @@ async def stream_poe2_chat(
     attached_elements: list[dict[str, Any]] | None = None,
     loaded_build: dict[str, Any] | None = None,
     images: list[str] | None = None,
+    api_base_url: str | None = None,
+    compare_items: Callable[[list[str]], Awaitable[list[dict[str, Any]]]] | None = None,
+    game_state: dict[str, Any] | None = None,
+) -> AsyncGenerator[dict[str, Any], None]:
+    """Answer one chat turn, saving the reply with the thinking steps shown above it."""
+    # Filled as the events pass, so the reply saved at the end carries every step shown so far
+    statuses: list[str] = []
+    # aclosing: an aborted turn closes the inner one at once, so its cleanup (temp images) runs
+    async with contextlib.aclosing(
+        _answer_chat_turn(
+            history, mode, sources_mode, session_id, attached_elements, loaded_build,
+            images, api_base_url, compare_items, game_state, statuses=statuses,
+        )
+    ) as events:
+        async for event in events:
+            # The UI shows a label repeated back to back once: save it the same way
+            if event.get("type") == "status" and (not statuses or statuses[-1] != event["label"]):
+                statuses.append(event["label"])
+            yield event
+
+
+async def _answer_chat_turn(
+    history: list[dict[str, str]],
+    mode: str = "auto",
+    sources_mode: str = "wiki_only",
+    session_id: str | None = None,
+    attached_elements: list[dict[str, Any]] | None = None,
+    loaded_build: dict[str, Any] | None = None,
+    images: list[str] | None = None,
+    api_base_url: str | None = None,
+    compare_items: Callable[[list[str]], Awaitable[list[dict[str, Any]]]] | None = None,
+    game_state: dict[str, Any] | None = None,
+    *,
+    statuses: list[str],
 ) -> AsyncGenerator[dict[str, Any], None]:
     """Run the configured local CLI (`agy`, `gemini`, `codex`, `claude`, `opencode`, `cursor`, `copilot`, `qwen`, `amp`, or `goose`) with deterministic PoE 2 context & Build Memory."""
     settings = get_settings()
@@ -2174,6 +3135,19 @@ async def stream_poe2_chat(
         return
 
     latest_user_text = history[-1].get("content", "")
+    if not str(latest_user_text or "").strip() and not images and not attached_elements:
+        yield {"type": "error", "message": "The message is empty."}
+        return
+    # An unknown session would be answered but never saved: refuse before any CLI starts.
+    active_session = (
+        session_store.get_session(session_id, include_messages=False)
+        if session_id
+        else None
+    )
+    if session_id and not active_session:
+        yield {"type": "error", "message": "Session not found. Start a new chat and try again."}
+        return
+
     attempts, attempt_notes = _plan_cli_attempts(latest_user_text, mode, sources_mode)
     if not attempts:
         cli_bin = settings.active_cli_bin()
@@ -2194,12 +3168,7 @@ async def stream_poe2_chat(
     for note in attempt_notes:
         yield {"type": "status", "tool": first["provider"], "label": note}
 
-    # Load existing session memory & provider-scoped CLI conversation state
-    active_session = (
-        session_store.get_session(session_id, include_messages=False)
-        if session_id
-        else None
-    )
+    # Existing session memory & provider-scoped CLI conversation state
     char_mem = active_session["character_memory"] if active_session else None
     stored_conv_id = (
         str(active_session.get("agy_conversation_id") or "").strip()
@@ -2216,9 +3185,31 @@ async def stream_poe2_chat(
     precomputed_blocks: list[str] = []
     sources: list[dict[str, str]] = []
 
+    # First, because it can translate the item for the parser block below.
+    # ``compare_items`` is the server's own comparison: the chat and the overlay card show the same numbers
+    comparison_cards: list[dict[str, Any]] = []
+    item_texts = _pasted_item_texts(latest_user_text, attached_elements) if loaded_build and compare_items else []
+    if item_texts:
+        yield {"type": "status", "tool": "pob2", "label": "Equipping the item in your PoB2 build..."}
+        comparison_cards = await compare_items(item_texts)
+        if comparison_cards:
+            yield {
+                "type": "comparisons",
+                "comparisons": [{k: c[k] for k in ("raw_text", "comparison")} for c in comparison_cards],
+            }
+            precomputed_blocks.append(
+                _format_swap_block(
+                    [
+                        _swap_for_prompt(comparison)
+                        for card in comparison_cards
+                        for comparison in [card["comparison"], *card.get("other_slots", [])]
+                    ]
+                )
+            )
+
     parsed_items: list[dict[str, Any]] = []
     if is_poe_item_text(latest_user_text):
-        parsed_items.extend(parse_poe2_items(latest_user_text))
+        parsed_items.extend(_parse_items_for_chat(latest_user_text))
 
     attached_pasted_items, other_attached_elements = _extract_attached_pasted_items(
         attached_elements
@@ -2233,22 +3224,26 @@ async def stream_poe2_chat(
             "label": f"Computed exact DPS & stats for {len(parsed_items)} item(s)...",
         }
         precomputed_blocks.append(
-            "### Deterministic PoE 2 Item Parser Output\n```json\n"
+            "### Deterministic PoE 2 Item Parser Output\n"
+            + (_ENGLISH_ITEM_TEXT_NOTE if any(i.get("english_text") for i in parsed_items) else "")
+            + "```json\n"
             + json.dumps(parsed_items, indent=2, ensure_ascii=False)
             + "\n```"
         )
 
-    detected_cls, detected_asc, matched_nodes = _detect_class_and_nodes(latest_user_text)
-    active_cls = detected_cls or ((char_mem or {}).get("class_name") or None)
-
-    if matched_nodes and active_cls:
-        tree = get_passive_tree()
-        plan = tree.plan_path(start=active_cls, targets=matched_nodes)
+    if game_state and game_state.get("zone"):
+        where = {k: game_state[k] for k in ("zone", "area_level", "character_level") if game_state.get(k)}
         precomputed_blocks.append(
-            "### Exact Passive Path Plan (v1.0)\n```json\n"
-            + json.dumps(plan, indent=2, ensure_ascii=False)
-            + "\n```"
+            "### WHERE THE PLAYER IS NOW (read from the game's Client.txt)\n"
+            + json.dumps(where, ensure_ascii=False)
+            + "\nUse it only when it matters to the question (levelling, zone, resistances for the area). The zone name "
+            "is in the game client's language. The character in game can be another one than the loaded build."
         )
+
+    plan_block = _passive_plan_block(latest_user_text, char_mem, loaded_build)
+    if plan_block:
+        tree = get_passive_tree()
+        precomputed_blocks.append(plan_block)
         sources.append(
             {
                 "title": f"PoE 2 Passive Skill Tree (v{tree.version})",
@@ -2277,6 +3272,14 @@ async def stream_poe2_chat(
             + "\n```"
         )
 
+    # The one tool that changes the session build: only offered for an explicit "I equipped it"
+    # (or while the overlay shows a comparison for this session).
+    equip_tool_offered = bool(active_session) and _equip_tool_wanted(session_id, latest_user_text)
+    build_marker_before = None
+    if equip_tool_offered and session_id:
+        precomputed_blocks.append(_format_equip_tool_block(session_id, api_base_url))
+        build_marker_before = _session_build_marker(session_id)
+
     upload_dir: Path | None = None
     saved_image_paths: list[str] = []
     if images:
@@ -2304,12 +3307,20 @@ async def stream_poe2_chat(
         # Persist user message + auto-update session memory
         if session_id and active_session:
             session_store.append_message(session_id, "user", latest_user_text)
+            # Only what the user states as their own is remembered: a pasted item, a passive or a
+            # class that is merely asked about is not theirs (an imported build fills memory itself).
+            stated_cls, stated_asc, stated_nodes = _stated_class_and_nodes(latest_user_text)
+            owned_items = (
+                parsed_items
+                if parsed_items and not overlay_compares and _user_states_item_ownership(latest_user_text)
+                else []
+            )
             updated_session = session_store.merge_auto_memory(
                 session_id,
-                class_name=detected_cls,
-                ascendancy=detected_asc,
-                passive_nodes=matched_nodes,
-                parsed_items=parsed_items,
+                class_name=stated_cls,
+                ascendancy=stated_asc,
+                passive_nodes=stated_nodes,
+                parsed_items=owned_items,
                 user_text_for_title=latest_user_text,
             )
             if updated_session:
@@ -2348,6 +3359,7 @@ async def stream_poe2_chat(
         captured_conv_id = ""
         used_provider = provider
         turn_succeeded = False
+        conversation_compacted = False
 
         def _fresh_prompt(for_provider: str) -> str:
             return _build_fresh_prompt(
@@ -2413,8 +3425,16 @@ async def stream_poe2_chat(
 
             if state.get("ok"):
                 turn_succeeded = True
+                # A trade link the model retyped instead of copying: say so under the answer (as a
+                # token, so the saved message and the streamed one stay identical).
+                bad_trade_urls = _malformed_trade_urls("".join(collected_tokens))
+                if bad_trade_urls:
+                    note = _malformed_trade_link_note(len(bad_trade_urls), _looks_turkish(latest_user_text))
+                    collected_tokens.append(note)
+                    yield {"type": "token", "text": note}
                 used_provider = att_provider
                 captured_conv_id = state.get("conv_id") or ""
+                conversation_compacted = bool(state.get("compacted"))
                 sources.extend(_extract_urls_from_text(state.get("response") or ""))
                 u = state.get("usage") or {}
                 usage_out["input_tokens"] = u.get("input_tokens", 0) or 0
@@ -2452,13 +3472,32 @@ async def stream_poe2_chat(
         session_store.set_agy_state(
             session_id,
             _encode_provider_conv_id(used_provider, captured_conv_id),
-            current_ctx_hash,
+            # The CLI summarized the conversation, build included: no hash makes the next turn resend it
+            "" if conversation_compacted else current_ctx_hash,
         )
 
     sources = _dedupe_sources(sources)
     final_answer = "".join(collected_tokens).strip()
     if session_id and active_session and final_answer:
-        session_store.append_message(session_id, "assistant", final_answer, sources=sources)
+        session_store.append_message(
+            session_id,
+            "assistant",
+            final_answer,
+            sources=sources,
+            comparisons=_cards_to_store(comparison_cards),
+            statuses=statuses,
+        )
+
+    # The agent equipped the compared item during this turn: hand the updated build to the UI
+    if equip_tool_offered and session_id and _session_build_marker(session_id) != build_marker_before:
+        updated = session_store.get_session(session_id, include_messages=False, include_build=True)
+        if updated and updated.get("loaded_build"):
+            yield {
+                "type": "build_updated",
+                "session_id": session_id,
+                "loaded_build": updated["loaded_build"],
+                "character_memory": updated["character_memory"],
+            }
 
     if sources:
         yield {"type": "citations", "sources": sources}

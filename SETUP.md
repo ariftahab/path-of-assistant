@@ -8,7 +8,7 @@
 >      - **Option 2 — MCP Server Only ([`mcp-setup.md`](mcp-setup.md)):** Lightweight Python-only `stdio` MCP server (`backend/mcp_server.py`) that exposes all 14 deterministic PoE 2 tools directly inside your AI client (Antigravity, Claude Desktop/Code, Cursor, Codex, Gemini CLI). **Explicitly warn the user** that MCP-only mode does **NOT** include the visual/interactive UI (no Passive Tree Canvas, Equipment Paperdoll, Skills Grid, Mobalytics visual panel, Drag-to-Chat, Item Paste/Build Memory modals, or Build Environments sidebar).
 >      - **Option 3 — Both:** Set up the Full Hybrid Workspace **and** register the MCP server using the same `backend/.venv`.
 >   2. If the user chooses **Option 2 (MCP Server Only)**, switch to [`mcp-setup.md`](mcp-setup.md) and skip Node.js / frontend / `CLI_PROVIDER` setup.
->   3. If the user chooses **Option 1 or 3**, **ask which local AI CLI** they want to use as the app's runtime (`agy`, `gemini`, `codex`, `claude`, `opencode`, `cursor`, `copilot`, `qwen`, `amp`, or `goose`) before configuring `backend/.env`.
+>   3. If the user chooses **Option 1 or 3**, **ask which local AI CLI** they want to use as the app's runtime (`agy`, `gemini`, `codex`, `claude`, `opencode`, `cursor`, `copilot`, `qwen`, `amp`, or `goose`) before configuring `backend/.env`. **Also ask whether they have a paid AI subscription**; if not, follow [No AI subscription?](#no-ai-subscription) in Step 2.1.
 > - Do **NOT** ask for paid LLM API keys (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, etc.) — this app runs **100% locally via the user's chosen CLI** plus free deterministic PoE 2 tools.
 > - After setup, use the bundled PoE 2 Oracle skill (`.agents/skills/poe2-oracle/SKILL.md` / `.claude/skills/poe2-oracle/SKILL.md`) whenever working on PoE 2 data, passive tree queries, or build debugging.
 
@@ -17,7 +17,7 @@
 ## 1. Architecture Overview
 
 - **LLM Engine (`backend/app/agent.py`):** Configurable local AI CLI runtime (`CLI_PROVIDER` in `backend/.env`), supporting:
-  - **`agy`** — Antigravity CLI (`gemini-4-neon-low` / `medium` / `high`) via `stream-json` *(default)*
+  - **`agy`** — Antigravity CLI (`gemini-4-neon-*`, or `gemini-4-hydrogen-*` on the free plan) via `stream-json` *(default)*
   - **`gemini`** — Google Gemini CLI (`gemini-2.5-flash` / `gemini-2.5-pro`) via `stream-json`
   - **`codex`** — OpenAI Codex CLI (`codex exec --json`)
   - **`claude`** — Claude Code CLI (`claude -p --output-format stream-json`) *(see ToS warning below)*
@@ -44,8 +44,8 @@
 ### Step 2.1 — Ask the User Which Local CLI Runtime to Use
 **AI Agent Instruction:** Ask the user directly which CLI runtime they want to configure for this app, and wait for their answer before writing `backend/.env`:
 
-1. **Antigravity (`agy`)** *(Recommended — default, Gemini 4 Neon, permitted local binary usage)*
-2. **Google Gemini CLI (`gemini`)** *(Open-source Google CLI, free Google account tier available)*
+1. **Antigravity (`agy`)** *(Recommended — default, permitted local binary usage. Works with a free Google account: the free plan has a weekly quota and Gemini 4 Hydrogen; paid plans add Gemini 4 Neon)*
+2. **Google Gemini CLI (`gemini`)** *(Enterprise Code Assist or a Gemini API key only. Google moved free, AI Pro and AI Ultra accounts to Antigravity CLI on June 18, 2026: choose `agy` for those)*
 3. **OpenAI Codex CLI (`codex`)** *(Uses your local Codex CLI installation)*
 4. **Claude Code CLI (`claude`)** *(⚠️ **Anthropic ToS Warning:** Anthropic prohibits routing consumer Claude Pro/Max OAuth subscriptions through third-party apps and may suspend accounts. Only choose `claude` if you accept this risk or authenticate Claude Code via `ANTHROPIC_API_KEY`.)*
 5. **OpenCode CLI (`opencode`)** *(Open-source multi-provider CLI — uses whichever provider/model you configured in OpenCode, or optional `provider/model` overrides)*
@@ -54,6 +54,17 @@
 8. **Qwen Code CLI (`qwen`)** *(Open-source Qwen Code CLI with session resume)*
 9. **Sourcegraph Amp CLI (`amp`)** *(Uses your local Amp CLI installation)*
 10. **Block Goose CLI (`goose`)** *(Open-source Goose CLI — uses your configured Goose provider/model)*
+
+#### No AI subscription?
+Plans and free model lists change often: check the linked page before relying on it (last checked December 18, 2026).
+
+| Option | What it needs | Limits |
+| --- | --- | --- |
+| **Antigravity (`agy`)** — easiest | A Google account, [$0 plan](https://antigravity.google/pricing) | Weekly quota (size not published), Gemini 4 Hydrogen only. Use the free-plan models in [Option A](#configure-backendenv) |
+| **OpenCode (`opencode`) with a free model** | An OpenCode account, a model marked free in [OpenCode's list](https://opencode.ai/docs/zen/) | Some models are free for a limited time, and some may use your data for training: tell the user to read the list |
+| **OpenCode with [Ollama](https://opencode.ai/docs/providers/)** | A model downloaded with Ollama, no account | No quota and the model runs on the PC, but it shares the graphics card with the game, and small models answer less reliably |
+
+**Without any AI CLI** the overlay's item compare and its PoB2 character DPS still work. The chat does not, and neither does the translation of a non-English item with a line the game text table does not know.
 
 ### Step 2.2 — Verify Base Runtimes & Chosen CLI
 Verify Python, Node.js, and the **user's chosen CLI** are installed and authenticated before proceeding:
@@ -67,11 +78,12 @@ Then verify **only the CLI the user selected**:
 - If **`agy`**:
   ```bash
   agy --version
-  agy models          # Must list gemini-4-neon-low / medium / high (if not logged in, ask the user to run `agy login`)
+  agy models          # If not logged in, ask the user to run `agy login`
   ```
+  On a paid plan use the `gemini-4-neon-*` models. On the free plan, or when `agy models` lists no Neon model, use `gemini-4-hydrogen-*` (see Option A in Section 3).
 - If **`gemini`**:
   ```bash
-  gemini --version    # If not logged in, ask the user to run `gemini` once to complete Google login
+  gemini --version    # Needs Enterprise Code Assist or the user's own GEMINI_API_KEY; personal Google login no longer works
   ```
 - If **`codex`**:
   ```bash
@@ -119,6 +131,12 @@ AGY_FAST_MODEL=gemini-4-neon-low
 AGY_AUTO_MODEL=gemini-4-neon-medium
 AGY_DEEP_MODEL=gemini-4-neon-high
 AGY_TIMEOUT_SECONDS=120
+```
+  On the **free plan**, replace the three model lines with:
+```env
+AGY_FAST_MODEL=gemini-4-hydrogen-low
+AGY_AUTO_MODEL=gemini-4-hydrogen-medium
+AGY_DEEP_MODEL=gemini-4-hydrogen-high
 ```
 
 - **Option B — Google Gemini CLI (`gemini`):**
@@ -173,8 +191,21 @@ REDIS_URL=
 CACHE_TTL_SECONDS=43200
 MAX_PAGE_CHARS=12000
 CORS_ORIGINS=http://localhost:3000,http://127.0.0.1:8765
+# Live trade price check: off by default (see below)
+TRADE_PRICE_CHECK_ENABLED=false
 ```
 *(Do NOT ask for or configure paid LLM API keys.)*
+
+The main CLI, the fallback CLI and the Antigravity model can also be changed later in the app's **Settings** dialog. A choice saved there wins over `CLI_PROVIDER` / `CLI_FALLBACK_PROVIDER` in `backend/.env`.
+
+### Live Trade Price Check (Optional — off by default)
+The assistant can build `pathofexile.com/trade2` search links without any setting. The live price check (`trade-price` / `poe2_trade_price`) is separate and **opt-in**: it runs the search and reads the cheapest listings through the trade site's undocumented API (`api/trade2`). That use is not approved by Grinding Gear Games and is at the user's own risk.
+
+**AI Agent Instruction:** Leave `TRADE_PRICE_CHECK_ENABLED=false` unless the user, after being told the sentence above, asks for it. Do not turn it on by default.
+
+- **Turn it on:** open **Settings** (gear button in the app header) and switch on **Live price check**; the choice is saved in `backend/data/app_settings.json` and stays until changed. Without the app, set `TRADE_PRICE_CHECK_ENABLED=true` in `backend/.env`. The setting is read on every check, so the chat, `scripts/poe2_tool.py` and the MCP server all follow it (an environment variable of the same name overrides the file).
+- **While it is off:** nothing is sent; the tool returns `error: price_check_disabled` and the assistant passes on the explanation and a trade search link instead of a price.
+- **While it is on:** every result carries a `disclosure` with the notice above. The tool uses at most half of each of GGG's rate-limit rules and at most 4 new checks per minute, and answers "try again in N seconds/minutes" instead of going further.
 
 ### Refresh PoE 2 Passive Skill Tree (Optional — `tree.json` is already bundled)
 To update `backend/data/tree.json` for a newer PoE 2 patch:

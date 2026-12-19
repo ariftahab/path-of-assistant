@@ -361,7 +361,7 @@
     .side-rail {
       position: fixed;
       left: 18px;
-      top: 50%;
+      top: calc(50% + 33px); /* centred below the 67px top bar */
       transform: translateY(-50%);
       z-index: 35;
       width: 148px;
@@ -1517,6 +1517,56 @@
       .cli-grid { grid-template-columns: 1fr; }
       .stage-tabs { grid-template-columns: 1fr; }
     }
+
+    /* Floating support button */
+    .support-fab {
+      position: fixed;
+      right: 20px;
+      bottom: 20px;
+      z-index: 35; /* below the top bar and the lightbox */
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      padding: 12px 18px;
+      border-radius: 999px;
+      border: 1px solid #f0d49c;
+      background: var(--gold);
+      color: #1c0f0a;
+      font-size: 14px;
+      font-weight: 700;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+      transition: background-color 140ms ease;
+    }
+
+    .support-fab:hover {
+      background: #ecca8d;
+      color: #1c0f0a;
+    }
+
+    .support-fab:focus-visible {
+      outline: 2px solid var(--ink);
+      outline-offset: 3px;
+    }
+
+    .support-fab svg {
+      width: 18px;
+      height: 18px;
+      flex-shrink: 0;
+    }
+
+    @media (max-width: 640px) {
+      .support-fab {
+        right: 14px;
+        bottom: 14px;
+        padding: 10px 15px;
+        font-size: 13px;
+      }
+
+      /* Room to scroll the last footer line clear of the button */
+      footer {
+        padding-bottom: 84px;
+      }
+    }
   </style>
 </head>
 <body>
@@ -1580,7 +1630,17 @@
     <a href="dps-calculator/">Item DPS Calc</a>
     <a href="pob2-ai/">PoB2 AI Guide</a>
     <a href="mcp/">MCP Server Page</a>
+    <a href="https://buymeacoffee.com/ariftahab" target="_blank" rel="noopener noreferrer">Support</a>
   </nav>
+
+  <a class="support-fab" href="https://buymeacoffee.com/ariftahab" target="_blank" rel="noopener noreferrer">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+      <path d="M4 9h13v6a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5V9Z"/>
+      <path d="M17 10h1.5a2.5 2.5 0 0 1 0 5H17"/>
+      <path d="M8 3v2.5M12.5 3v2.5"/>
+    </svg>
+    Support
+  </a>
 
   <main>
     <section class="hero">
@@ -2206,6 +2266,7 @@
           <a href="https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2" target="_blank" rel="noopener noreferrer">Path of Building 2</a>
           <a href="https://www.poe2wiki.net" target="_blank" rel="noopener noreferrer">poe2wiki.net</a>
           <a href="#feedback">Feedback</a>
+          <a href="https://buymeacoffee.com/ariftahab" target="_blank" rel="noopener noreferrer">Buy me a coffee</a>
         </div>
       </div>
       <p class="disclaimer">

@@ -64,8 +64,32 @@ def test_fresh_prompt_never_truncates_latest_user_message():
     assert latest_question in prompt
     assert "UNIQUE_MARKER_999" in prompt
     assert "## LATEST USER MESSAGE" in prompt
-    # Compact build + bounded history should keep total size reasonable instead of bloating indefinitely
-    assert len(_format_compact_build(huge_build)) <= 5500
+    # Compact build + bounded history should keep total size reasonable instead of bloating indefinitely.
+    # The budget has room for the complete passive tree, runes and gem levels.
+    assert len(_format_compact_build(huge_build)) <= 14000
+
+
+def test_over_budget_build_shortens_gear_and_notes_but_never_skills_or_passives():
+    build = _make_huge_build()
+    full = _format_compact_build(build)
+    skills_and_tree = full[full.index("### Skills & Supports") : full.index("### Guide Notes")].rstrip()
+    assert "+107 to Maximum Life" in full and "Notable 39" in skills_and_tree
+
+    # Guide notes go first: the gear is still complete
+    notes_cut = _format_compact_build(build, max_chars=len(full) - 100)
+    assert "[notes trimmed]" in notes_cut and "(+" not in notes_cut.split("### Skills")[0]
+
+    tight = _format_compact_build(build, max_chars=4200)
+    assert len(tight) <= 4200
+    assert skills_and_tree in tight  # every skill, support and passive, word for word
+    assert "### Guide Notes" not in tight
+    assert "Mirror Tier Item 17" in tight  # every item is still named
+    assert "more mods)" in tight  # and says that mods were left out
+
+    # A budget nothing fits in: gear down to its names, skills and passives still whole
+    tiny = _format_compact_build(build, max_chars=500)
+    assert skills_and_tree in tiny and "Mirror Tier Item 17" in tiny
+    assert "to Maximum Life" not in tiny
 
 
 def test_resumed_prompt_is_lightweight_unless_context_changed():
@@ -82,6 +106,12 @@ def test_resumed_prompt_is_lightweight_unless_context_changed():
     assert unchanged.startswith("Peki quiver ne alayım?")
     assert "UPDATED BUILD" not in unchanged and "Lightning Arrow Deadeye Endgame" not in unchanged
     assert unchanged.endswith("league names in English.")
+
+    # PoB2's numbers always go along: a CLI that summarized the chat may have lost some of them
+    build["pob_stats"] = {"defence": {"life": 719}, "resistances": {"fire": 13, "lightning": 29}}
+    with_stats = _build_resumed_prompt("Direnç mi can mı?", context_changed=False, loaded_build=build)
+    assert "Fire: 13% | Lightning: 29%" in with_stats and "Life: 719" in with_stats
+    assert "Mirror Tier Item" not in with_stats
 
     changed = _build_resumed_prompt(
         "PoB2 güncelledim, şimdi bak.",

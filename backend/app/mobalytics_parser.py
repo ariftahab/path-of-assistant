@@ -317,6 +317,33 @@ def parse_mobalytics_html(html: str, url: str) -> dict[str, Any]:
     }
 
 
+MOBALYTICS_BLOCKED_MESSAGE = (
+    "Mobalytics is blocking automated requests right now (its Cloudflare check answered instead of the "
+    "build page), so this guide cannot be read. Import the build from Path of Building 2 instead: a "
+    "pobb.in link, a PoB2 share code or your local PoB2 save."
+)
+_CHALLENGE_MARKERS = ("just a moment", "cf-chl", "challenge-platform", "cf-browser-verification", "attention required")
+
+
+class MobalyticsBlockedError(RuntimeError):
+    """mobalytics.gg answered with a bot challenge instead of the page. Never worked around."""
+
+
+def _is_bot_challenge(resp: httpx.Response) -> bool:
+    """True for a Cloudflare challenge / block page (HTTP 403, 429 or 503), not for an ordinary error."""
+    if resp.status_code not in (403, 429, 503):
+        return False
+    if (resp.headers.get("cf-mitigated") or "").lower() == "challenge":
+        return True
+    try:
+        body = (resp.text or "")[:20000].lower()
+    except Exception:
+        body = ""
+    if any(marker in body for marker in _CHALLENGE_MARKERS):
+        return True
+    return resp.status_code == 403 and "cloudflare" in (resp.headers.get("server") or "").lower()
+
+
 async def fetch_and_parse_mobalytics_build(url: str) -> dict[str, Any]:
     """Fetch a Mobalytics PoE 2 build URL directly over HTTP (with 12h TTL cache) and parse structured items/skills/passives."""
     validated_url = _validate_mobalytics_url(url)
@@ -331,6 +358,8 @@ async def fetch_and_parse_mobalytics_build(url: str) -> dict[str, Any]:
         headers=MOBALYTICS_HEADERS,
     ) as client:
         resp = await client.get(validated_url)
+        if _is_bot_challenge(resp):
+            raise MobalyticsBlockedError(MOBALYTICS_BLOCKED_MESSAGE)
         resp.raise_for_status()
         html = resp.text or ""
 

@@ -1,6 +1,19 @@
 export type ModelMode = "auto" | "fast" | "deep";
 export type SourcesMode = "wiki_only" | "full";
 
+export interface ModelOption {
+  id: string;
+  label: string;
+}
+
+export async function fetchAvailableModels(): Promise<{ models: ModelOption[] }> {
+  const res = await fetch(`${API_BASE}/api/models`);
+  if (!res.ok) {
+    throw new Error(`Failed to fetch models (${res.status})`);
+  }
+  return res.json();
+}
+
 export interface SourceCitation {
   title: string;
   url: string;
@@ -64,11 +77,19 @@ export interface SessionSummary {
   updated_at: number;
 }
 
+/** An item pasted into the chat, compared with the session's build. */
+export interface ChatComparison {
+  raw_text: string;
+  comparison: OverlayComparisonResult;
+}
+
 export interface StoredMessage {
   id: string;
   role: "user" | "assistant";
   content: string;
   sources: SourceCitation[];
+  comparisons?: ChatComparison[];
+  statuses?: string[];
   created_at: number;
 }
 
@@ -78,6 +99,7 @@ export interface SessionDetail extends SessionSummary {
 }
 
 export interface MobalyticsItem {
+  base_type?: string;
   slot: string;
   slot_label: string;
   name: string;
@@ -89,13 +111,19 @@ export interface MobalyticsItem {
   stats: string[];
   modifiers: string[];
   runes: string[];
+  /** What the socketed runes grant (PoB2 imports); these lines are also in `modifiers`. */
+  rune_mods?: string[];
+  /** Number of rune sockets (PoB2 imports). */
+  sockets?: number;
 }
 
 export interface MobalyticsSkill {
   name: string;
   icon_url: string;
   gem_icon_url: string;
-  supports: { name: string; icon_url: string }[];
+  level?: number | null;
+  quality?: number | null;
+  supports: { name: string; icon_url: string; level?: number | null; quality?: number | null }[];
 }
 
 export interface MobalyticsPassives {
@@ -103,12 +131,18 @@ export interface MobalyticsPassives {
   selected_ids: string[];
   keystones: { id?: string; name: string; stats: string[] }[];
   notables: { id?: string; name: string; stats: string[] }[];
+  /** PoB2 imports: ids of "+5 to any Attribute" nodes by the attribute picked for them. */
+  attribute_overrides?: Record<string, string[]>;
+  /** PoB2 imports: jewels socketed in the tree. */
+  jewels?: (MobalyticsItem & { node_id?: string })[];
 }
 
 export interface MobalyticsVariant {
   id: string;
   title: string;
   items: MobalyticsItem[];
+  /** PoB2 imports: the weapons of weapon set 2. */
+  swap_items?: MobalyticsItem[];
   skills: MobalyticsSkill[];
   gem_requirements?: { str?: number; dex?: number; int?: number };
   passives: MobalyticsPassives;
@@ -193,11 +227,18 @@ export interface MobalyticsBuild {
   author: string;
   tags: string[];
   guide_notes: string;
+  class_name?: string;
+  ascendancy?: string;
+  level?: string;
   pob_stats?: PoBCalculatedStats;
   pob_config?: PoBConfigSummary;
   variants: MobalyticsVariant[];
   cached?: boolean;
   session?: SessionDetail;
+  /** Items equipped from the overlay or the chat since the last PoB2 import (PoB2 builds only). */
+  local_changes?: OverlayLocalChange[];
+  /** Refresh PoB2 only: how many local changes the refreshed build replaced. */
+  replaced_local_changes?: number;
 }
 
 export interface AttachedBuildElement {
@@ -213,7 +254,15 @@ export type StreamEvent =
   | { type: "status"; tool: string; label: string }
   | { type: "token"; text: string }
   | { type: "citations"; sources: SourceCitation[] }
+  | { type: "comparisons"; comparisons: ChatComparison[] }
   | { type: "session_updated"; session: SessionSummary }
+  /** The assistant equipped the compared item during this turn: the session build changed. */
+  | {
+      type: "build_updated";
+      session_id: string;
+      loaded_build: MobalyticsBuild;
+      character_memory: CharacterMemory;
+    }
   | { type: "done"; usage: UsageStats }
   | { type: "error"; message: string };
 
@@ -335,6 +384,13 @@ export async function parseMobalyticsBuild(
   return res.json();
 }
 
+/** End a turn on the server. Aborting the stream alone leaves it running so its reply is saved. */
+export async function stopChatTurn(turnId: string): Promise<void> {
+  await fetch(`${API_BASE}/api/chat/stop/${encodeURIComponent(turnId)}`, { method: "POST" }).catch(
+    () => {}
+  );
+}
+
 export async function streamChat(
   messages: ChatMessagePayload[],
   mode: ModelMode,
@@ -344,7 +400,8 @@ export async function streamChat(
   sessionId?: string | null,
   attachedElements?: AttachedBuildElement[],
   loadedBuildContext?: Record<string, unknown> | null,
-  images?: string[]
+  images?: string[],
+  turnId?: string
 ): Promise<void> {
   const res = await fetch(`${API_BASE}/api/chat`, {
     method: "POST",
@@ -357,6 +414,7 @@ export async function streamChat(
       attached_elements: attachedElements && attachedElements.length > 0 ? attachedElements : null,
       loaded_build: loadedBuildContext || null,
       images: images && images.length > 0 ? images : null,
+      turn_id: turnId || null,
     }),
     signal,
   });
@@ -451,10 +509,57 @@ export interface OverlayCharacterImpact {
   translated?: boolean;
 }
 
+/** Why a comparison has no PoB2 character result. `code` is stable; `message` is shown on the card. */
+export interface OverlayCharacterUnavailable {
+  code:
+    | "pob2_not_installed"
+    | "no_build"
+    | "not_pob2_build"
+    | "no_pob2_snapshot"
+    | "pob2_build_unreadable"
+    | "pob2_item_unreadable"
+    | "pob2_slot_mismatch"
+    | "engine_paused"
+    | "translation_failed";
+  message: string;
+  /** The underlying error text (PoB2's or the translator's), when there is one. */
+  detail?: string;
+  /** engine_paused only: seconds until PoB2 is tried again. */
+  retry_in_s?: number;
+}
+
+/** How a non-English item was turned into the English text PoB2 read. */
+export interface OverlayTranslationInfo {
+  source: "game_data" | "ai_cli";
+  cached: boolean;
+  /** Set when the weapon base type was changed to match the damage the item shows. */
+  note?: string;
+}
+
+/** An item equipped into the session build from the overlay or the chat (not saved in PoB2). */
+export interface OverlayLocalChange {
+  slot: string;
+  slot_label: string;
+  pob_slot: string;
+  item: string;
+  replaced: string | null;
+  /** Unix time in seconds. */
+  at: number;
+}
+
 export interface OverlayComparisonResult {
   verdict: "upgrade" | "sidegrade" | "downgrade" | "inspect";
-  /** PoB2 character DPS is still being worked out (non-English item being translated). */
+  /** Set once this item was equipped into the session build. */
+  applied?: OverlayLocalChange;
+  /** The session whose build this was compared against. */
+  session_id?: string | null;
+  /** PoB2 character DPS is still being worked out (non-English item being translated by the AI CLI). */
   character_pending?: boolean;
+  /** Longest the background translation can take before the server gives up, in seconds. */
+  character_pending_timeout_s?: number;
+  /** Present whenever there is no PoB2 character result and nothing is pending. */
+  character_unavailable?: OverlayCharacterUnavailable;
+  translation?: OverlayTranslationInfo;
   matched_slot: string | null;
   matched_slot_label: string;
   available_slots: { slot: string; label: string }[];
@@ -501,6 +606,8 @@ export interface OverlayBuildSummary {
   skills: MobalyticsSkill[];
   keystones: { id?: string; name: string; stats: string[] }[];
   notables: { id?: string; name: string; stats: string[] }[];
+  /** Items equipped from the overlay since the last PoB2 import; Refresh PoB2 replaces them. */
+  local_changes?: OverlayLocalChange[];
 }
 
 export interface OverlayStateResponse {
@@ -518,6 +625,9 @@ export interface OverlayStateResponse {
   latest_comparison: OverlayComparisonResult | null;
   latest_comparison_raw: string;
   latest_comparison_at: number;
+  /** The native overlay window is open (it applies its own settings). */
+  overlay_running: boolean;
+  drawer_key: string;
 }
 
 export async function getOverlayState(
@@ -558,6 +668,61 @@ export async function compareOverlayItem(
   return res.json();
 }
 
+export interface OverlayLocalChangeResponse {
+  ok: boolean;
+  session_id: string;
+  message: string;
+  local_changes: OverlayLocalChange[];
+  /** The comparison on screen recomputed against the changed build (null when there is none). */
+  comparison: OverlayComparisonResult | null;
+  loaded_build: MobalyticsBuild;
+}
+
+async function postLocalChange(
+  path: string,
+  body: Record<string, unknown>,
+  fallback: string
+): Promise<OverlayLocalChangeResponse> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    let detail = `${fallback} (${res.status})`;
+    try {
+      const err = await res.json();
+      if (typeof err?.detail === "string") detail = err.detail;
+    } catch {}
+    throw new Error(detail);
+  }
+  return res.json();
+}
+
+/** The player equipped this item in game: put it into the session build as a local change. */
+export async function equipOverlayItem(
+  sessionId: string,
+  rawText: string,
+  slot: string
+): Promise<OverlayLocalChangeResponse> {
+  return postLocalChange(
+    "/api/overlay/equip-item",
+    { session_id: sessionId, raw_text: rawText, slot },
+    "Could not equip the item"
+  );
+}
+
+/** Discard every local change of the session and restore the build as imported from PoB2. */
+export async function undoOverlayLocalChanges(
+  sessionId: string
+): Promise<OverlayLocalChangeResponse> {
+  return postLocalChange(
+    "/api/overlay/undo-local-changes",
+    { session_id: sessionId },
+    "Could not undo the local changes"
+  );
+}
+
 export async function clearOverlayComparison(): Promise<void> {
   await fetch(`${API_BASE}/api/overlay/clear-comparison`, { method: "POST" });
 }
@@ -574,8 +739,59 @@ export async function updateOverlayConfig(patch: {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(patch),
   });
-  if (!res.ok) throw new Error(`Failed to update overlay config (${res.status})`);
+  if (!res.ok) {
+    let detail = `Failed to update overlay config (${res.status})`;
+    try {
+      const err = await res.json();
+      if (typeof err?.detail === "string") detail = err.detail;
+    } catch {}
+    throw new Error(detail);
+  }
   return res.json();
+}
+
+/** Ask the running overlay window to do something (see OverlayHUD.applyOverlayCommand). */
+export async function sendOverlayCommand(
+  command: "set_drawer_key" | "reset_drawer_key" | "quit",
+  payload?: Record<string, unknown>
+): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/overlay/command`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ command, payload: payload ?? null }),
+  });
+  if (!res.ok) throw new Error(`Could not reach the overlay (${res.status})`);
+}
+
+/** A compared item as a chat attachment. */
+export function comparisonElement(comparison: OverlayComparisonResult): AttachedBuildElement {
+  return {
+    kind: "item",
+    name: comparison.candidate.name || comparison.candidate.base_type || "Candidate Item",
+    subtitle: `${comparison.matched_slot_label} (${comparison.verdict.toUpperCase()})`,
+    data: {
+      source: "overlay_compare",
+      verdict: comparison.verdict,
+      candidate: comparison.candidate,
+      equipped: comparison.equipped,
+      deltas: comparison.deltas,
+      resistance_impact: comparison.resistance_impact,
+      warnings: comparison.warnings,
+      summary: comparison.summary,
+    },
+  };
+}
+
+/** The question and attachment behind "Ask AI: should I equip this?" (overlay and main app). */
+export function askAboutComparison(comparison: OverlayComparisonResult): {
+  prompt: string;
+  element: AttachedBuildElement;
+} {
+  const name = comparison.candidate.name || comparison.candidate.base_type || "this item";
+  return {
+    prompt: `Should I swap in "${name}" for my ${comparison.matched_slot_label}? Summary: ${comparison.summary}. Give a concise 3-bullet verdict considering my PoB2 build and resistance caps.`,
+    element: comparisonElement(comparison),
+  };
 }
 
 export function getOverlayEventsUrl(): string {
@@ -599,4 +815,152 @@ export async function launchInGameOverlay(): Promise<{
     throw new Error(detail);
   }
   return res.json();
+}
+
+export interface ItemRatingMod {
+  type: "Prefix" | "Suffix" | null;
+  affix: string;
+  lines: string[];
+  tier: number | null;
+  tiers: number | null;
+  best_tier: number | null;
+  /** False when this mod changes none of the DPS, defence and resistance stats PoB2 reports. */
+  used?: boolean;
+}
+
+export interface ItemRating {
+  slot: string;
+  name: string;
+  rarity: string;
+  rating: string | null;
+  reasons: string[];
+  mods: ItemRatingMod[];
+  impact: { label: string; text: string }[] | null;
+}
+
+export interface ItemUpgrade {
+  slot: string;
+  pob_slot: string;
+  current: string;
+  gain: number;
+  mods: { type: "Prefix" | "Suffix"; lines: string[]; gain: number }[];
+  compare: { label: string; now: number; target: number }[];
+  advice: { action: "now" | "wait"; level: number; text: string };
+  trade_url: string | null;
+}
+
+async function postItemCheck(path: string, body: object) {
+  const res = await fetch(`${API_BASE}${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    let detail = `Could not check the items (${res.status})`;
+    try {
+      const err = await res.json();
+      if (typeof err?.detail === "string") detail = err.detail;
+    } catch {}
+    throw new Error(detail);
+  }
+  return res.json();
+}
+
+export async function rateEquippedItems(sessionId: string): Promise<ItemRating[]> {
+  return (await postItemCheck("/api/item-ratings", { session_id: sessionId })).items;
+}
+
+/** Click handler that opens trade site links in the default browser, also when the app runs in another one. */
+export async function openTradeLink(e: { preventDefault: () => void }, url: string | undefined) {
+  if (!url?.startsWith("https://www.pathofexile.com/trade2/")) return;
+  e.preventDefault();
+  try {
+    const res = await fetch(`${API_BASE}/api/open-trade-link`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url }),
+    });
+    if (res.ok && (await res.json()).opened) return;
+  } catch {
+    // Opened here instead
+  }
+  window.open(url, "_blank", "noopener,noreferrer");
+}
+
+/** The most helpful mods for one slot, or null when nothing is clearly better. */
+export async function findItemUpgrade(sessionId: string, slot: string): Promise<ItemUpgrade | null> {
+  return (await postItemCheck("/api/item-upgrade", { session_id: sessionId, slot })).upgrade;
+}
+
+/** What a build guide file asks for in one slot, checked against the equipped item. */
+export interface GuideSlot {
+  unique: string;
+  wearing_unique: boolean;
+  base: string;
+  /** Set when the guide's advice for this slot starts at a higher level than the character has. */
+  from_level: number | null;
+  wants: { text: string; have: "yes" | "partly" | "no" | "unknown" }[];
+  notes: string[];
+}
+
+export interface GuideSkill {
+  name: string;
+  have: "yes" | "no";
+  from_level: number | null;
+  /** "partly": another tier of the same support gem is linked */
+  supports: { name: string; have: "yes" | "partly" | "no" }[];
+}
+
+export interface BuildGuide {
+  name: string;
+  stages: string[];
+  stage: number;
+  description: string;
+  slots: Record<string, GuideSlot>;
+  skills: GuideSkill[];
+}
+
+async function guideRequest(query: string, init?: RequestInit): Promise<BuildGuide | null> {
+  const res = await fetch(`${API_BASE}/api/build-guide${query}`, init);
+  const body = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw new Error(typeof body?.detail === "string" ? body.detail : `Could not read the guide (${res.status})`);
+  }
+  return body?.guide ?? null;
+}
+
+function postGuide(path: string, body: object) {
+  return guideRequest(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+}
+
+export function getBuildGuide(sessionId: string, variant: number) {
+  return guideRequest(`?session_id=${encodeURIComponent(sessionId)}&variant=${variant}`);
+}
+
+/** Add the game's Build Planner file (.build), or the .zip Mobalytics exports, as this build's guide. */
+export async function uploadBuildGuide(sessionId: string, file: File) {
+  if (file.size > 5_000_000) throw new Error("The file is too large (max 5 MB).");
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error("The file could not be read."));
+    reader.readAsDataURL(file);
+  });
+  return postGuide("", {
+    session_id: sessionId,
+    filename: file.name,
+    content_base64: dataUrl.slice(dataUrl.indexOf(",") + 1),
+  });
+}
+
+export function setBuildGuideStage(sessionId: string, stage: number) {
+  return postGuide("/stage", { session_id: sessionId, stage });
+}
+
+export function deleteBuildGuide(sessionId: string) {
+  return guideRequest(`?session_id=${encodeURIComponent(sessionId)}`, { method: "DELETE" });
 }

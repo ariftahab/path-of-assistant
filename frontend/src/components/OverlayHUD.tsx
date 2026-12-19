@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  AlertTriangle,
   CheckCircle2,
   Clipboard,
   Eye,
@@ -12,15 +11,15 @@ import {
   Lock,
   MapPin,
   MessageSquare,
+  MessageSquarePlus,
   Minus,
   PanelRightOpen,
   RefreshCw,
   Send,
   Shield,
-  Sparkles,
   Square,
   Swords,
-  Trash2,
+  Undo2,
   Unlock,
   X,
 } from "lucide-react";
@@ -31,14 +30,23 @@ import {
   OverlayComparisonResult,
   OverlayPreferences,
   OverlayStateResponse,
+  askAboutComparison,
   clearOverlayComparison,
   compareOverlayItem,
+  comparisonElement,
+  createSession,
+  equipOverlayItem,
   getOverlayEventsUrl,
   getOverlayState,
+  stopChatTurn,
   streamChat,
   syncLocalPoB2Build,
+  undoOverlayLocalChanges,
   updateOverlayConfig,
 } from "@/lib/api";
+import { DrawerHotkey, hotkeyFromEvent } from "@/lib/hotkey";
+import ComparisonCard from "./ComparisonCard";
+import { useKeptScroll } from "@/lib/useKeptScroll";
 import MarkdownRenderer from "./MarkdownRenderer";
 
 type OverlayMode = "mini" | "compare" | "drawer";
@@ -67,37 +75,10 @@ interface PyWebViewBridge {
   close_overlay?: () => Promise<unknown>;
 }
 
-interface DrawerHotkey {
-  vk: number;
-  mods: number;
-  label: string;
-}
-
 interface HotkeyResult {
   ok: boolean;
   reason?: string;
   hotkey: DrawerHotkey;
-}
-
-// Win32 RegisterHotKey modifier flags
-const MOD_ALT = 0x1;
-const MOD_CONTROL = 0x2;
-const MOD_SHIFT = 0x4;
-const MODIFIER_KEYS = new Set(["Control", "Alt", "Shift", "Meta", "AltGraph", "CapsLock"]);
-
-// Turn a keydown into a Win32 hotkey. In WebView2 on Windows, keyCode is the Windows virtual-key code.
-function hotkeyFromEvent(e: KeyboardEvent): DrawerHotkey | null {
-  if (MODIFIER_KEYS.has(e.key)) return null;
-  const vk = e.keyCode;
-  if (!vk) return null;
-  const mods = (e.ctrlKey ? MOD_CONTROL : 0) | (e.altKey ? MOD_ALT : 0) | (e.shiftKey ? MOD_SHIFT : 0);
-  let name = e.key;
-  if (name === " ") name = "Space";
-  else if (name.length === 1) name = name.toUpperCase();
-  // Shift changes the printed character (Shift+1 = "!"); show the unshifted key instead.
-  if (e.shiftKey && /^Digit\d$/.test(e.code)) name = e.code.slice(5);
-  const parts = [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift", name].filter(Boolean);
-  return { vk, mods, label: parts.join("+") };
 }
 
 declare global {
@@ -117,47 +98,6 @@ function fmtCompact(val: number | null | undefined): string {
   if (Math.abs(val) >= 1_000_000) return `${(val / 1_000_000).toFixed(2)}M`;
   if (Math.abs(val) >= 10_000) return `${(val / 1_000).toFixed(1)}k`;
   return Math.round(val).toLocaleString();
-}
-
-function rarityTextClass(rarity?: string | null): string {
-  switch ((rarity || "").toLowerCase()) {
-    case "unique":
-      return "text-[#e08245]";
-    case "rare":
-      return "text-[#f2d079]";
-    case "magic":
-      return "text-[#8ea6ff]";
-    default:
-      return "text-[#e6dfd7]";
-  }
-}
-
-function verdictStyle(verdict: OverlayComparisonResult["verdict"]): {
-  label: string;
-  cls: string;
-} {
-  switch (verdict) {
-    case "upgrade":
-      return {
-        label: "UPGRADE",
-        cls: "border-emerald-500/45 bg-emerald-500/15 text-emerald-300",
-      };
-    case "downgrade":
-      return {
-        label: "DOWNGRADE",
-        cls: "border-rose-500/45 bg-rose-500/15 text-rose-300",
-      };
-    case "sidegrade":
-      return {
-        label: "SIDEGRADE",
-        cls: "border-[#dfba78]/45 bg-[#dfba78]/15 text-[#f2d291]",
-      };
-    default:
-      return {
-        label: "INSPECT",
-        cls: "border-zinc-500/40 bg-zinc-500/15 text-zinc-200",
-      };
-  }
 }
 
 export default function OverlayHUD() {
@@ -183,6 +123,19 @@ export default function OverlayHUD() {
   const [manualPaste, setManualPaste] = useState<string>("");
   const [compareError, setCompareError] = useState<string>("");
   const [isComparing, setIsComparing] = useState<boolean>(false);
+  // The background translation of the shown item never reported back (see the pending effect below)
+  const [pendingTimedOut, setPendingTimedOut] = useState<boolean>(false);
+  // Counts fresh comparisons, so copying the same item again restarts the pending wait
+  const [compareSeq, setCompareSeq] = useState<number>(0);
+
+  // "Equipped": the compared item goes into the session build as a local change
+  const [isEquipping, setIsEquipping] = useState<boolean>(false);
+  const [equipError, setEquipError] = useState<string>("");
+  const [isUndoingLocal, setIsUndoingLocal] = useState<boolean>(false);
+  const [localChangesError, setLocalChangesError] = useState<string>("");
+  const [showLocalChanges, setShowLocalChanges] = useState<boolean>(false);
+  const [confirmRefreshPoB, setConfirmRefreshPoB] = useState<boolean>(false);
+  const selectedSessionIdRef = useRef<string>("");
 
   // Sync & settings state
   const [isRefreshingPoB, setIsRefreshingPoB] = useState(false);
@@ -194,8 +147,12 @@ export default function OverlayHUD() {
   const [chatInput, setChatInput] = useState<string>("");
   const [isStreaming, setIsStreaming] = useState<boolean>(false);
   const [attachCompared, setAttachCompared] = useState<boolean>(true);
+  const [isStartingChat, setIsStartingChat] = useState<boolean>(false);
+  // The last session made by "New chat", so pressing it again before writing does not make another
+  const freshSessionIdRef = useRef<string>("");
   const abortRef = useRef<AbortController | null>(null);
-  const chatEndRef = useRef<HTMLDivElement | null>(null);
+  const turnIdRef = useRef<string | null>(null);
+  const { attach: chatScrollRef, follow: followChat } = useKeptScroll(messages);
   const isDraggingOpacityRef = useRef<boolean>(false);
   const opacitySaveTimerRef = useRef<number | null>(null);
 
@@ -232,6 +189,10 @@ export default function OverlayHUD() {
       // Backend might still be warming up
     }
   }, []);
+
+  useEffect(() => {
+    selectedSessionIdRef.current = selectedSessionId;
+  }, [selectedSessionId]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -332,10 +293,46 @@ export default function OverlayHUD() {
         if (locked) setModeState("mini");
       } else if (cmd === "collapse") {
         setModeState("mini");
+      } else if (cmd === "set_drawer_key") {
+        const key = payload as unknown as DrawerHotkey | undefined;
+        if (key) {
+          getBridge()
+            ?.set_hotkey?.(key.vk, key.mods, key.label)
+            .then(applyHotkeyResult)
+            .catch(() => {});
+        }
+      } else if (cmd === "reset_drawer_key") {
+        resetDrawerKey();
+      } else if (cmd === "quit") {
+        getBridge()?.close_overlay?.().catch(() => {});
       }
     },
-    []
+    [applyHotkeyResult, resetDrawerKey]
   );
+
+  // Settings can also be changed in the main app: only this window can apply them to itself
+  const prefsRef = useRef(prefs);
+  useEffect(() => {
+    prefsRef.current = prefs;
+  }, [prefs]);
+  const applyPrefsToWindow = useCallback((next: OverlayPreferences) => {
+    const bridge = getBridge();
+    const current = prefsRef.current;
+    if (!bridge) return;
+    if (next.opacity !== current.opacity && !isDraggingOpacityRef.current) {
+      bridge.set_opacity?.(next.opacity).catch(() => {});
+    }
+    if (next.auto_hide_outside_poe2 !== current.auto_hide_outside_poe2) {
+      bridge.set_auto_hide?.(next.auto_hide_outside_poe2).catch(() => {});
+    }
+    if (next.auto_compare_clipboard !== current.auto_compare_clipboard) {
+      bridge.set_auto_compare?.(next.auto_compare_clipboard).catch(() => {});
+    }
+    if (next.click_through !== current.click_through) {
+      bridge.set_click_through?.(next.click_through).catch(() => {});
+      if (next.click_through) setModeState("mini");
+    }
+  }, []);
 
   // Register direct 0ms JS command receiver for native pywebview hotkey calls
   useEffect(() => {
@@ -345,6 +342,42 @@ export default function OverlayHUD() {
     };
   }, [applyOverlayCommand]);
 
+  // Fetch the server's current comparison for the item on the card. Used when the event stream
+  // (re)connects and while a translation is pending, so a missed "update" event cannot leave the
+  // card on "translating" forever. Never opens a card or switches to another item.
+  const resyncComparison = useCallback(async () => {
+    try {
+      const data = await getOverlayState();
+      const latest = data.latest_comparison;
+      const raw = data.latest_comparison_raw || "";
+      if (!latest) return;
+      setComparisonRaw((prevRaw) => {
+        if (prevRaw && prevRaw === raw) setComparison(latest);
+        return prevRaw;
+      });
+    } catch {
+      // Backend unreachable: the next reconnect tries again
+    }
+  }, []);
+
+  // While character DPS is pending: re-check every 15 s, and stop waiting once the server's own
+  // limit has passed.
+  const pendingTimeoutS = comparison?.character_pending
+    ? comparison.character_pending_timeout_s ?? 195
+    : 0;
+  useEffect(() => {
+    setPendingTimedOut(false);
+    if (!pendingTimeoutS) return;
+    const poll = window.setInterval(resyncComparison, 15000);
+    const giveUp = window.setTimeout(() => {
+      resyncComparison().finally(() => setPendingTimedOut(true));
+    }, (pendingTimeoutS + 10) * 1000);
+    return () => {
+      window.clearInterval(poll);
+      window.clearTimeout(giveUp);
+    };
+  }, [comparisonRaw, compareSeq, pendingTimeoutS, resyncComparison]);
+
   // Live SSE subscription for clipboard item compares, Client.txt zone/level updates, and global hotkeys
   useEffect(() => {
     const es = new EventSource(getOverlayEventsUrl());
@@ -352,10 +385,14 @@ export default function OverlayHUD() {
     es.onmessage = (ev) => {
       try {
         const msg = JSON.parse(ev.data);
-        if (msg.type === "client_log" && msg.payload) {
+        if (msg.type === "connected") {
+          // First frame of every (re)connection: catch up on anything published while offline
+          resyncComparison();
+        } else if (msg.type === "client_log" && msg.payload) {
           setClientLog(msg.payload as ClientLogState);
         } else if (msg.type === "preferences" && msg.payload) {
           const incoming = msg.payload as OverlayPreferences;
+          applyPrefsToWindow(incoming);
           setPrefs((prev) =>
             isDraggingOpacityRef.current
               ? { ...incoming, opacity: prev.opacity }
@@ -366,6 +403,10 @@ export default function OverlayHUD() {
           setComparisonRaw("");
           setManualPaste("");
           setCompareError("");
+          setEquipError("");
+        } else if (msg.type === "build_updated") {
+          // An item was equipped (here or by the chat assistant), undone, or replaced by Refresh PoB2
+          loadState(selectedSessionIdRef.current || null);
         } else if (msg.type === "item_compared" && msg.payload?.comparison && msg.payload?.update) {
           // Background result (e.g. PoB2 character DPS of a translated item): refresh the card only
           // while it still shows the same item, without reopening a popup the player closed.
@@ -377,7 +418,9 @@ export default function OverlayHUD() {
         } else if (msg.type === "item_compared" && msg.payload?.comparison) {
           setComparison(msg.payload.comparison as OverlayComparisonResult);
           setComparisonRaw(msg.payload.raw_text || "");
+          setCompareSeq((n) => n + 1);
           setCompareError("");
+          setEquipError("");
           setAttachCompared(true);
           setDrawerTab("compare");
           setModeState((prev) => (prev === "drawer" ? "drawer" : "compare"));
@@ -392,7 +435,7 @@ export default function OverlayHUD() {
     return () => {
       es.close();
     };
-  }, [applyOverlayCommand]);
+  }, [applyOverlayCommand, applyPrefsToWindow, loadState, resyncComparison]);
 
   // ESC collapses popup/drawer back to Mini HUD when running inside native WebView2
   useEffect(() => {
@@ -405,33 +448,35 @@ export default function OverlayHUD() {
     return () => window.removeEventListener("keydown", onKey);
   }, [isNative, mode, setMode, isCapturingKey]);
 
-  useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages]);
-
   const handleManualCompare = useCallback(
     async (raw: string, slotOverride?: string | null) => {
       const cleaned = raw.trim();
       if (!cleaned) return;
       setIsComparing(true);
       setCompareError("");
+      setEquipError("");
       try {
         const res = await compareOverlayItem(cleaned, {
-          sessionId: selectedSessionId || null,
+          // The ref, not the state: after a session switch this still runs with the old closure
+          sessionId: selectedSessionIdRef.current || null,
           slotOverride: slotOverride || null,
           source: "manual",
         });
         setComparison(res.comparison);
         setComparisonRaw(cleaned);
+        setCompareSeq((n) => n + 1);
         setManualPaste("");
         setAttachCompared(true);
       } catch (err) {
-        setCompareError(err instanceof Error ? err.message : "Could not parse item.");
+        const message = err instanceof Error ? err.message : "Could not parse item.";
+        setCompareError(message);
+        // The selected session was deleted meanwhile: pick up the session list again
+        if (/session does not exist/i.test(message)) void loadState(null);
       } finally {
         setIsComparing(false);
       }
     },
-    [selectedSessionId]
+    [loadState]
   );
 
   const handleClearComparison = useCallback(async () => {
@@ -439,6 +484,7 @@ export default function OverlayHUD() {
     setComparisonRaw("");
     setManualPaste("");
     setCompareError("");
+    setEquipError("");
     try {
       await clearOverlayComparison();
     } catch {
@@ -467,18 +513,71 @@ export default function OverlayHUD() {
     }
   }, [handleManualCompare, setMode]);
 
-  const handleRefreshPoB = useCallback(async () => {
+  const localChanges = useMemo(() => state?.build?.local_changes ?? [], [state?.build?.local_changes]);
+
+  const runRefreshPoB = useCallback(async () => {
+    setConfirmRefreshPoB(false);
     setIsRefreshingPoB(true);
     try {
       const res = await syncLocalPoB2Build(selectedSessionId || undefined);
       await loadState(res.session?.id || selectedSessionId);
-      flashNotice("PoB2 build synced!");
+      flashNotice(
+        res.replaced_local_changes
+          ? `PoB2 build synced! It replaced ${res.replaced_local_changes} local change${
+              res.replaced_local_changes === 1 ? "" : "s"
+            }.`
+          : "PoB2 build synced!"
+      );
     } catch (err) {
       flashNotice(err instanceof Error ? err.message : "PoB2 sync failed.");
     } finally {
       setIsRefreshingPoB(false);
     }
   }, [flashNotice, loadState, selectedSessionId]);
+
+  // Refresh PoB2 replaces items equipped from the overlay: ask first when there are any
+  const handleRefreshPoB = useCallback(() => {
+    if (localChanges.length > 0) {
+      setConfirmRefreshPoB(true);
+      return;
+    }
+    runRefreshPoB();
+  }, [localChanges.length, runRefreshPoB]);
+
+  // The player equipped the compared item in game: put it into the build it was compared against
+  const handleEquipped = useCallback(async () => {
+    const slot = comparison?.matched_slot;
+    const sessionId = comparison?.session_id;
+    if (!comparison || !slot || !sessionId || !comparisonRaw || isEquipping) return;
+    setIsEquipping(true);
+    setEquipError("");
+    try {
+      const res = await equipOverlayItem(sessionId, comparisonRaw, slot);
+      if (res.comparison) setComparison(res.comparison);
+      await loadState(selectedSessionIdRef.current || sessionId);
+    } catch (err) {
+      setEquipError(err instanceof Error ? err.message : "Could not equip the item.");
+    } finally {
+      setIsEquipping(false);
+    }
+  }, [comparison, comparisonRaw, isEquipping, loadState]);
+
+  const handleUndoLocalChanges = useCallback(async () => {
+    const sessionId = state?.active_session?.id;
+    if (!sessionId || isUndoingLocal) return;
+    setIsUndoingLocal(true);
+    setLocalChangesError("");
+    try {
+      const res = await undoOverlayLocalChanges(sessionId);
+      await loadState(sessionId);
+      setShowLocalChanges(false);
+      flashNotice(res.message);
+    } catch (err) {
+      setLocalChangesError(err instanceof Error ? err.message : "Could not undo the local changes.");
+    } finally {
+      setIsUndoingLocal(false);
+    }
+  }, [flashNotice, isUndoingLocal, loadState, state?.active_session?.id]);
 
   const handleSessionChange = useCallback(
     async (newId: string) => {
@@ -490,6 +589,43 @@ export default function OverlayHUD() {
     },
     [comparisonRaw, handleManualCompare, loadState]
   );
+
+  // A new session of the same build: the CLI starts over with a small context and the full build
+  const handleNewChat = useCallback(async () => {
+    if (isStreaming || isStartingChat) return;
+    if (messages.length === 0 && freshSessionIdRef.current && freshSessionIdRef.current === selectedSessionId) {
+      flashNotice("This is already a new chat.");
+      return;
+    }
+    setIsStartingChat(true);
+    try {
+      const current = state?.active_session;
+      const envKey = current?.env_key || "general";
+      const created = await createSession(
+        envKey === "general" ? "New Build Session" : `${current?.env_title} — New Chat`,
+        undefined,
+        envKey,
+        current?.env_title || "General"
+      );
+      freshSessionIdRef.current = created.id;
+      setMessages([]);
+      setChatInput("");
+      await handleSessionChange(created.id);
+      flashNotice("New chat started with the same build.");
+    } catch (err) {
+      flashNotice(err instanceof Error ? err.message : "Could not start a new chat.");
+    } finally {
+      setIsStartingChat(false);
+    }
+  }, [
+    flashNotice,
+    handleSessionChange,
+    isStartingChat,
+    isStreaming,
+    messages.length,
+    selectedSessionId,
+    state?.active_session,
+  ]);
 
   const handleOpacityChange = useCallback((nextOpacity: number) => {
     const clamped = Math.max(0.35, Math.min(1, nextOpacity));
@@ -547,8 +683,13 @@ export default function OverlayHUD() {
             res.client_log.found ? "Client.txt connected!" : "Client.txt not found at that path."
           );
         }
-      } catch {
-        flashNotice("Could not save overlay preference.");
+      } catch (err) {
+        // e.g. a log path that is not an existing Client.txt (HTTP 400 with the reason)
+        flashNotice(
+          patch.client_txt_path !== undefined && err instanceof Error
+            ? err.message
+            : "Could not save overlay preference."
+        );
       }
     },
     [flashNotice]
@@ -596,26 +737,10 @@ export default function OverlayHUD() {
 
       const attachedElements: AttachedBuildElement[] = [];
       if (includeComparedItem && comparison) {
-        attachedElements.push({
-          kind: "item",
-          name:
-            comparison.candidate.name ||
-            comparison.candidate.base_type ||
-            "Candidate Item",
-          subtitle: `${comparison.matched_slot_label} (${comparison.verdict.toUpperCase()})`,
-          data: {
-            source: "overlay_compare",
-            verdict: comparison.verdict,
-            candidate: comparison.candidate,
-            equipped: comparison.equipped,
-            deltas: comparison.deltas,
-            resistance_impact: comparison.resistance_impact,
-            warnings: comparison.warnings,
-            summary: comparison.summary,
-          },
-        });
+        attachedElements.push(comparisonElement(comparison));
       }
 
+      followChat();
       setMessages((prev) => [
         ...prev,
         { id: userId, role: "user", content: trimmed },
@@ -626,6 +751,8 @@ export default function OverlayHUD() {
 
       const controller = new AbortController();
       abortRef.current = controller;
+      const turnId = crypto.randomUUID();
+      turnIdRef.current = turnId;
 
       try {
         await streamChat(
@@ -658,7 +785,9 @@ export default function OverlayHUD() {
           controller.signal,
           selectedSessionId || undefined,
           attachedElements.length > 0 ? attachedElements : undefined,
-          loadedBuildForChat
+          loadedBuildForChat,
+          undefined,
+          turnId
         );
       } catch (err) {
         if ((err as Error)?.name !== "AbortError") {
@@ -682,6 +811,7 @@ export default function OverlayHUD() {
     [
       attachCompared,
       comparison,
+      followChat,
       isStreaming,
       loadedBuildForChat,
       messages,
@@ -693,10 +823,7 @@ export default function OverlayHUD() {
     if (!comparison) return;
     setDrawerTab("chat");
     setMode("drawer");
-    const name =
-      comparison.candidate.name || comparison.candidate.base_type || "this item";
-    const q = `Should I swap in "${name}" for my ${comparison.matched_slot_label}? Summary: ${comparison.summary}. Give a concise 3-bullet verdict considering my PoB2 build and resistance caps.`;
-    sendOverlayPrompt(q, true);
+    sendOverlayPrompt(askAboutComparison(comparison).prompt, true);
   }, [comparison, sendOverlayPrompt, setMode]);
 
   const pobOff = state?.build?.pob_stats?.offence;
@@ -718,6 +845,52 @@ export default function OverlayHUD() {
         <span className="opacity-70">{label}</span>
         <span>{val}%</span>
       </span>
+    );
+  };
+
+  // Items equipped from the overlay or the chat since the last PoB2 import, with the undo control
+  const renderLocalChanges = () => {
+    if (localChanges.length === 0) return null;
+    const summary = localChanges
+      .map((c) => `${c.slot_label}: ${c.item}${c.replaced ? ` (was ${c.replaced})` : ""}`)
+      .join("\n");
+    return (
+      <div className="border-b border-[#4a3720] bg-[#17100a] px-3 py-1.5 text-[11px]" data-local-changes={localChanges.length}>
+        <div className="flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => setShowLocalChanges((v) => !v)}
+            title={summary}
+            className="shrink-0 rounded border border-amber-500/45 bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-amber-200 transition hover:border-amber-400"
+          >
+            Local changes ({localChanges.length})
+          </button>
+          <span className="min-w-0 flex-1 truncate text-[10.5px] text-[#a08a7f]">
+            Equipped here, not saved in PoB2
+          </span>
+          <button
+            type="button"
+            disabled={isUndoingLocal}
+            onClick={handleUndoLocalChanges}
+            title="Discard all local changes and restore the build as imported from PoB2"
+            className="inline-flex shrink-0 items-center gap-1 rounded border border-[#543427] bg-[#1a0e10] px-1.5 py-0.5 text-[10.5px] font-medium text-[#dfba78] transition hover:border-[#dfba78] disabled:opacity-50"
+          >
+            {isUndoingLocal ? <Loader2 className="h-3 w-3 animate-spin" /> : <Undo2 className="h-3 w-3" />}
+            Undo all
+          </button>
+        </div>
+        {showLocalChanges && (
+          <ul className="mt-1.5 space-y-0.5 text-[10.5px] text-[#d6c9bf]">
+            {localChanges.map((c, i) => (
+              <li key={`${c.slot}-${c.at}-${i}`} className="leading-snug">
+                <span className="text-[#c9a86a]">{c.slot_label}:</span> {c.item}
+                {c.replaced ? <span className="text-[#8f7c77]"> (was {c.replaced})</span> : null}
+              </li>
+            ))}
+          </ul>
+        )}
+        {localChangesError && <div className="mt-1 text-[10.5px] text-rose-300">{localChangesError}</div>}
+      </div>
     );
   };
 
@@ -838,329 +1011,17 @@ export default function OverlayHUD() {
       );
     }
 
-    const vStyle = verdictStyle(comparison.verdict);
-    const dpsDelta = comparison.deltas.dps;
-    const character = comparison.deltas.character;
-    const defDeltas = comparison.deltas.defences || {};
-    const hiDeltas = comparison.deltas.highlights || {};
-
     return (
-      <div className="space-y-2.5">
-        {/* Verdict + Slot Selector */}
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <span
-              className={`rounded border px-2 py-0.5 font-mono text-[11px] font-bold tracking-wider ${vStyle.cls}`}
-            >
-              {vStyle.label}
-            </span>
-            <span className="text-[11px] text-[#a69590]">
-              vs. <strong className="text-[#efe6da]">{comparison.matched_slot_label}</strong>
-            </span>
-          </div>
-
-          <div className="flex items-center gap-1">
-            {comparison.available_slots.length > 1 &&
-              comparison.available_slots.map((s) => (
-                <button
-                  key={s.slot}
-                  type="button"
-                  onClick={() => handleManualCompare(comparisonRaw, s.slot)}
-                  className={`rounded px-1.5 py-0.5 text-[10.5px] font-medium transition ${
-                    comparison.matched_slot === s.slot
-                      ? "border border-[#dfba78]/60 bg-[#241612] text-[#dfba78]"
-                      : "border border-[#2f1c1e] bg-[#120a0b] text-[#9b8984] hover:text-[#efe6da]"
-                  }`}
-                >
-                  {s.label}
-                </button>
-              ))}
-            <button
-              type="button"
-              onClick={handleClearComparison}
-              title="Clear compared item"
-              className="inline-flex items-center gap-1 rounded border border-[#3a2224] bg-[#140a0b] px-1.5 py-0.5 text-[10.5px] text-[#b49f99] transition hover:border-rose-500/50 hover:text-rose-200"
-            >
-              <Trash2 className="h-3 w-3" />
-              Clear
-            </button>
-          </div>
-        </div>
-
-        {/* Item Header */}
-        <div className="rounded-lg border border-[#3d2324] bg-[#110809] p-3">
-          <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0">
-              <div
-                className={`truncate font-serif text-sm font-semibold ${rarityTextClass(
-                  comparison.candidate.rarity
-                )}`}
-              >
-                {comparison.candidate.name || comparison.candidate.base_type || "Item"}
-              </div>
-              {comparison.candidate.base_type &&
-                comparison.candidate.base_type !== comparison.candidate.name && (
-                  <div className="truncate text-[11px] text-[#a69590]">
-                    {comparison.candidate.base_type}
-                  </div>
-                )}
-            </div>
-            <div className="shrink-0 text-right font-mono text-[10.5px] text-[#8a7671]">
-              {comparison.candidate.item_class || ""}
-              {comparison.candidate.item_level ? ` · iLvl ${comparison.candidate.item_level}` : ""}
-            </div>
-          </div>
-
-          {comparison.equipped && (
-            <div className="mt-2 flex items-center justify-between border-t border-[#261416] pt-1.5 text-[11px] text-[#8f7c77]">
-              <span className="truncate">
-                Equipped: <span className="text-[#d6c9bf]">{comparison.equipped.name}</span>
-              </span>
-            </div>
-          )}
-        </div>
-
-        {/* Character DPS from the user's own PoB2 (exact) */}
-        {character && character.dps_after !== null && character.dps_before !== null && (
-          <div className="rounded-lg border border-[#dfba78]/40 bg-gradient-to-b from-[#21140f] to-[#110809] p-3">
-            <div className="flex items-baseline justify-between gap-2">
-              <div>
-                <div className="text-[10px] uppercase tracking-wider text-[#c9a86a]">
-                  Character {character.dps_label} · PoB2
-                </div>
-                <div className="font-mono text-xl font-bold text-[#f3cf88]">
-                  {Math.round(character.dps_after).toLocaleString()}
-                  <span className="ml-1.5 text-xs font-normal text-[#8e7a74]">
-                    (was {Math.round(character.dps_before).toLocaleString()})
-                  </span>
-                </div>
-              </div>
-              {character.dps_pct !== null && (
-                <div
-                  className={`rounded-md border px-2 py-1 font-mono text-sm font-bold ${
-                    character.dps_pct > 0
-                      ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
-                      : character.dps_pct < 0
-                      ? "border-rose-500/40 bg-rose-500/15 text-rose-300"
-                      : "border-zinc-600/40 bg-zinc-700/20 text-zinc-300"
-                  }`}
-                >
-                  {character.dps_pct > 0 ? "+" : ""}
-                  {character.dps_pct}%
-                </div>
-              )}
-            </div>
-            <div className="mt-2 flex flex-wrap gap-1.5 font-mono text-[11px]">
-              {(
-                [
-                  ["Life", character.life_before, character.life_after],
-                  ["ES", character.energy_shield_before, character.energy_shield_after],
-                  ["EHP", character.ehp_before, character.ehp_after],
-                ] as [string, number | undefined, number | undefined][]
-              )
-                .filter(
-                  ([, before, after]) =>
-                    before !== undefined && after !== undefined && Math.round(after) !== Math.round(before)
-                )
-                .map(([label, before, after]) => (
-                  <span
-                    key={label}
-                    className={`rounded border px-1.5 py-0.5 ${
-                      (after as number) > (before as number)
-                        ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
-                        : "border-rose-500/30 bg-rose-500/10 text-rose-300"
-                    }`}
-                  >
-                    {label} {Math.round(before as number).toLocaleString()} → {Math.round(after as number).toLocaleString()}
-                  </span>
-                ))}
-              <span className="rounded border border-[#2d1a1c] bg-[#0c0607] px-1.5 py-0.5 text-[#8f7c77]">
-                as {character.pob_slot}, calculated by your PoB2
-                {character.translated ? " (item translated to English)" : ""}
-              </span>
-            </div>
-            {character.unsupported && character.unsupported.length > 0 && (
-              <div className="mt-1.5 text-[10px] text-[#a08a7f]">
-                PoB2 could not read {character.unsupported.length} line
-                {character.unsupported.length > 1 ? "s" : ""}, left out of these numbers:{" "}
-                {character.unsupported.join(" · ")}
-              </div>
-            )}
-          </div>
-        )}
-        {!character && comparison.character_pending && (
-          <div className="rounded-lg border border-[#dfba78]/25 bg-[#120a0b] p-2.5 text-[11px] text-[#c9a86a]">
-            <span className="animate-pulse">Translating the item for PoB2…</span> character DPS will
-            appear here in a few seconds.
-          </div>
-        )}
-
-        {/* Weapon DPS Delta */}
-        {dpsDelta ? (
-          <div className="rounded-lg border border-[#4c2d23] bg-gradient-to-b from-[#1a0e10] to-[#110809] p-3">
-            <div className="flex items-baseline justify-between gap-2">
-              <div>
-                <div className="text-[10px] uppercase tracking-wider text-[#9c8983]">
-                  Weapon Total DPS
-                </div>
-                <div className="font-mono text-xl font-bold text-[#f3cf88]">
-                  {dpsDelta.candidate_total.toLocaleString()}
-                  <span className="ml-1.5 text-xs font-normal text-[#8e7a74]">
-                    (was {dpsDelta.equipped_total.toLocaleString()})
-                  </span>
-                </div>
-              </div>
-              <div
-                className={`rounded-md border px-2 py-1 font-mono text-sm font-bold ${
-                  dpsDelta.diff > 0
-                    ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
-                    : dpsDelta.diff < 0
-                    ? "border-rose-500/40 bg-rose-500/15 text-rose-300"
-                    : "border-zinc-600/40 bg-zinc-700/20 text-zinc-300"
-                }`}
-              >
-                {dpsDelta.pct > 0 ? "+" : ""}
-                {dpsDelta.pct}%
-              </div>
-            </div>
-            <div className="mt-2 flex flex-wrap gap-1.5 font-mono text-[11px]">
-              {dpsDelta.pdps_diff !== 0 && (
-                <span className="rounded border border-[#2d1a1c] bg-[#0c0607] px-1.5 py-0.5 text-[#dcd1c7]">
-                  pDPS {dpsDelta.pdps_diff > 0 ? "+" : ""}
-                  {dpsDelta.pdps_diff}
-                </span>
-              )}
-              {dpsDelta.edps_diff !== 0 && (
-                <span className="rounded border border-[#2d1a1c] bg-[#0c0607] px-1.5 py-0.5 text-[#8fc7f8]">
-                  eDPS {dpsDelta.edps_diff > 0 ? "+" : ""}
-                  {dpsDelta.edps_diff}
-                </span>
-              )}
-              {dpsDelta.cdps_diff !== 0 && (
-                <span className="rounded border border-[#2d1a1c] bg-[#0c0607] px-1.5 py-0.5 text-[#d8b4fe]">
-                  cDPS {dpsDelta.cdps_diff > 0 ? "+" : ""}
-                  {dpsDelta.cdps_diff}
-                </span>
-              )}
-            </div>
-          </div>
-        ) : comparison.candidate.dps?.total_dps ? (
-          <div className="rounded-lg border border-[#4c2d23] bg-[#140a0b] p-3">
-            <div className="flex items-baseline justify-between">
-              <span className="text-[10px] uppercase tracking-wider text-[#9c8983]">
-                Parsed Total DPS
-              </span>
-              <span className="font-mono text-lg font-bold text-[#f3cf88]">
-                {comparison.candidate.dps.total_dps.toLocaleString()}
-              </span>
-            </div>
-            <div className="mt-1 flex flex-wrap gap-2 font-mono text-[11px] text-[#a69590]">
-              <span>pDPS {comparison.candidate.dps.physical_dps}</span>
-              <span>eDPS {comparison.candidate.dps.elemental_dps}</span>
-              <span>APS {comparison.candidate.dps.attacks_per_second}</span>
-            </div>
-          </div>
-        ) : null}
-
-        {/* Defences & Highlights Delta Pills */}
-        {(Object.keys(defDeltas).length > 0 || Object.keys(hiDeltas).length > 0) && (
-          <div className="flex flex-wrap gap-1.5">
-            {Object.entries(hiDeltas).map(([k, v]) => (
-              <span
-                key={k}
-                className={`rounded border px-2 py-0.5 font-mono text-[11px] font-semibold ${
-                  v > 0
-                    ? "border-emerald-500/35 bg-emerald-500/12 text-emerald-300"
-                    : "border-rose-500/35 bg-rose-500/12 text-rose-300"
-                }`}
-              >
-                {v > 0 ? "+" : ""}
-                {v} {k.replace("max_", "").replace("_", " ")}
-              </span>
-            ))}
-            {Object.entries(defDeltas).map(([k, v]) => (
-              <span
-                key={k}
-                className={`rounded border px-2 py-0.5 font-mono text-[11px] font-semibold ${
-                  v > 0
-                    ? "border-emerald-500/35 bg-emerald-500/12 text-emerald-300"
-                    : "border-rose-500/35 bg-rose-500/12 text-rose-300"
-                }`}
-              >
-                {v > 0 ? "+" : ""}
-                {v} {k.replace("_rating", "").replace("_", " ")}
-              </span>
-            ))}
-          </div>
-        )}
-
-        {/* Live PoB2 Resistance Cap Impact */}
-        {comparison.resistance_impact.length > 0 && (
-          <div className="rounded-lg border border-[#352022] bg-[#110809] p-2.5">
-            <div className="mb-1.5 flex items-center gap-1.5 text-[10.5px] font-semibold uppercase tracking-wider text-[#b7a39c]">
-              <Shield className="h-3 w-3 text-[#dfba78]" />
-              Live PoB2 Resistance Cap Impact
-            </div>
-            <div className="grid grid-cols-2 gap-1.5">
-              {comparison.resistance_impact.map((r) => (
-                <div
-                  key={r.element}
-                  className={`flex items-center justify-between rounded border px-2 py-1 font-mono text-[11px] ${
-                    r.status === "drops_below_cap"
-                      ? "border-rose-500/50 bg-rose-500/15 text-rose-200"
-                      : r.status === "reaches_cap"
-                      ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-200"
-                      : "border-[#2a181a] bg-[#0b0607] text-[#d6c9bf]"
-                  }`}
-                >
-                  <span>{r.label}</span>
-                  <span>
-                    {r.current}% → <strong>{r.projected}%</strong>
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* Warnings */}
-        {comparison.warnings.length > 0 && (
-          <div className="space-y-1">
-            {comparison.warnings.map((w, i) => (
-              <div
-                key={i}
-                className="flex items-center gap-1.5 rounded-md border border-rose-500/45 bg-rose-500/15 px-2.5 py-1.5 text-[11.5px] font-medium text-rose-200"
-              >
-                <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-rose-400" />
-                <span>{w}</span>
-              </div>
-            ))}
-          </div>
-        )}
-
-        {/* Candidate Key Mods */}
-        {comparison.candidate.mods && comparison.candidate.mods.length > 0 && (
-          <div className="max-h-28 overflow-y-auto rounded-lg border border-[#2a1719] bg-[#0c0607] px-2.5 py-2">
-            <ul className="space-y-0.5 text-[11px] text-[#9eb4e8]">
-              {comparison.candidate.mods.slice(0, 8).map((mod, idx) => (
-                <li key={idx} className="leading-snug">
-                  {mod}
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-
-        {/* 1-Click Ask AI CTA */}
-        <button
-          type="button"
-          onClick={askAIAboutComparedItem}
-          className="flex w-full items-center justify-center gap-1.5 rounded-md border border-[#c94648] bg-gradient-to-b from-[#b83335] to-[#9e2a2b] px-3 py-2 text-xs font-semibold text-[#fff8f0] shadow transition hover:from-[#c93d3f] hover:to-[#ab2d2f]"
-        >
-          <Sparkles className="h-3.5 w-3.5" />
-          Ask AI Strategist: Should I Equip This?
-        </button>
-      </div>
+      <ComparisonCard
+        comparison={comparison}
+        pendingTimedOut={pendingTimedOut}
+        isEquipping={isEquipping}
+        equipError={equipError}
+        onSelectSlot={(slot) => handleManualCompare(comparisonRaw, slot)}
+        onClear={handleClearComparison}
+        onEquip={handleEquipped}
+        onAskAI={askAIAboutComparedItem}
+      />
     );
   };
 
@@ -1211,6 +1072,7 @@ export default function OverlayHUD() {
           </div>
         </div>
 
+        {renderLocalChanges()}
         <div className="flex-1 overflow-y-auto p-3">{renderComparisonCard()}</div>
 
         <div className="flex items-center justify-between border-t border-[#241416] bg-[#0e0708] px-3 py-1.5 font-mono text-[10px] text-[#7f6d68]">
@@ -1299,6 +1161,8 @@ export default function OverlayHUD() {
           {renderResBadge("Ch", pobRes?.chaos, "text-[#d8b4fe]")}
         </div>
       </div>
+
+      {renderLocalChanges()}
 
       {/* Navigation Tabs */}
       <div className="grid grid-cols-3 border-b border-[#2a1719] bg-[#110809] text-xs font-medium">
@@ -1404,7 +1268,26 @@ export default function OverlayHUD() {
       {/* TAB 2: QUICK AI CHAT */}
       {drawerTab === "chat" && (
         <div className="flex min-h-0 flex-1 flex-col">
-          <div className="flex-1 space-y-2.5 overflow-y-auto p-3">
+          <div className="flex items-center justify-between gap-2 border-b border-[#241416] px-3 py-1.5">
+            <span className="min-w-0 truncate text-[11px] text-[#9b8984]">
+              {state?.active_session?.env_title || "No build loaded"}
+            </span>
+            <button
+              type="button"
+              disabled={isStreaming || isStartingChat}
+              onClick={handleNewChat}
+              title="Start a new chat with the same build"
+              className="inline-flex shrink-0 items-center gap-1 rounded border border-[#543427] bg-[#1a0e10] px-2 py-1 text-[11px] font-medium text-[#dfba78] hover:border-[#dfba78] disabled:opacity-50"
+            >
+              {isStartingChat ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : (
+                <MessageSquarePlus className="h-3 w-3" />
+              )}
+              New chat
+            </button>
+          </div>
+          <div ref={chatScrollRef} className="flex-1 space-y-2.5 overflow-y-auto p-3">
             {messages.length === 0 ? (
               <div className="space-y-2.5 pt-2">
                 <p className="text-xs text-[#a69590]">
@@ -1456,7 +1339,6 @@ export default function OverlayHUD() {
                 </div>
               ))
             )}
-            <div ref={chatEndRef} />
           </div>
 
           <div className="border-t border-[#2a1719] bg-[#100809] p-2.5">
@@ -1493,7 +1375,10 @@ export default function OverlayHUD() {
               {isStreaming ? (
                 <button
                   type="button"
-                  onClick={() => abortRef.current?.abort()}
+                  onClick={() => {
+                    if (turnIdRef.current) void stopChatTurn(turnIdRef.current);
+                    abortRef.current?.abort();
+                  }}
                   className="rounded-md border border-rose-500/50 bg-rose-600/20 p-2 text-rose-200 hover:bg-rose-600/30"
                   title="Stop generation"
                 >
@@ -1533,6 +1418,29 @@ export default function OverlayHUD() {
                 Refresh PoB2
               </button>
             </div>
+
+            {confirmRefreshPoB && (
+              <div className="mb-2 rounded border border-amber-500/40 bg-amber-500/10 p-2 text-[11px] leading-snug text-amber-200">
+                This replaces {localChanges.length} local change{localChanges.length === 1 ? "" : "s"} with
+                the build saved in PoB2.
+                <div className="mt-1.5 flex gap-1.5">
+                  <button
+                    type="button"
+                    onClick={runRefreshPoB}
+                    className="rounded border border-amber-500/50 bg-amber-500/20 px-2 py-0.5 font-medium text-amber-100 hover:bg-amber-500/30"
+                  >
+                    Replace and refresh
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmRefreshPoB(false)}
+                    className="rounded border border-[#3a2224] bg-[#140a0b] px-2 py-0.5 text-[#d6c9bf] hover:text-[#efe6da]"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
 
             {state?.sessions && state.sessions.length > 0 ? (
               <select

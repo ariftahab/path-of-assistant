@@ -18,6 +18,7 @@ import httpx
 from app.item_parser import parse_single_item
 from app.mobalytics_parser import SLOT_LABELS
 from app.passive_tree import get_passive_tree
+from app.weapon_dps import resolve_pob_range
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +48,13 @@ POB_SLOT_MAP: dict[str, str] = {
 }
 
 
+# Weapon set 2, as PoB2 names its slots -> (slot id, label)
+POB_SWAP_SLOT_MAP: dict[str, tuple[str, str]] = {
+    "Weapon 1 Swap": ("mainHandSwap", "Weapon Set 2 Main Hand"),
+    "Weapon 2 Swap": ("offHandSwap", "Weapon Set 2 Off Hand"),
+}
+
+
 ALLOWED_POB_HOSTS = {"pobb.in", "pastebin.com"}
 MAX_POB_LINK_RESPONSE_BYTES = 2_000_000
 
@@ -60,7 +68,7 @@ async def _resolve_raw_code(code_or_url: str) -> tuple[str, str]:
         host = hostname[4:] if hostname.startswith("www.") else hostname
         if parsed.scheme != "https" or host not in ALLOWED_POB_HOSTS:
             raise ValueError(
-                "Sadece pobb.in veya pastebin.com linkleri desteklenir."
+                "Only pobb.in and pastebin.com links are supported."
             )
 
         # Always rebuild the fetch URL from a fixed scheme+host; never reuse
@@ -135,6 +143,33 @@ def decode_pob_xml(raw_code: str) -> str:
         raise ValueError(f"Invalid Path of Building 2 code: {exc}") from exc
 
 
+def _build_item(item_data: dict[str, Any], slot: str, slot_label: str) -> dict[str, Any]:
+    """A parsed PoB2 item block as the build's item dict for one slot."""
+    return {
+        "slot": slot,
+        "slot_label": slot_label,
+        "name": item_data["name"],
+        "slug": item_data["name"].lower().replace(" ", "-"),
+        "item_class": item_data.get("base_type") or "",
+        "base_type": item_data.get("base_type") or "",
+        "quality": item_data.get("quality") or 0,
+        "is_unique": item_data["is_unique"],
+        "rarity": item_data["rarity"],
+        "icon_url": "",
+        "stats": item_data.get("stats") or [],
+        "modifiers": item_data.get("modifiers") or [],
+        "runes": item_data.get("runes") or [],
+        "rune_mods": item_data.get("rune_mods") or [],
+        "sockets": item_data.get("sockets") or 0,
+    }
+
+
+def _skill_display_name(skill_id: str) -> str:
+    """'ManaDrainPlayer' -> 'Mana Drain': a readable name for a granted skill PoB2 stores by id only."""
+    name = re.sub(r"Player$", "", skill_id.strip())
+    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", name).strip() or skill_id
+
+
 def _parse_pob_item_block(raw_text: str) -> dict[str, Any]:
     """Parse PoB XML <Item> text into our standard item dict."""
     lines = [ln.strip() for ln in raw_text.strip().splitlines() if ln.strip()]
@@ -144,6 +179,9 @@ def _parse_pob_item_block(raw_text: str) -> dict[str, Any]:
     mods: list[str] = []
     stats: list[str] = []
     quality = 0
+    runes: list[str] = []
+    rune_mods: list[str] = []
+    sockets = 0
 
     # Try our deterministic Ctrl+C parser first if it has section separators
     if "--------" in raw_text:
@@ -158,6 +196,15 @@ def _parse_pob_item_block(raw_text: str) -> dict[str, Any]:
                 stats.append(f"Total DPS: {d.get('total_dps')} (pDPS {d.get('physical_dps')} / eDPS {d.get('elemental_dps')})")
             for k, v in (parsed.get("defences") or {}).items():
                 stats.append(f"{k.replace('_', ' ').title()}: {v}")
+            for ln in lines:
+                # A game copy lists no rune names, only what they grant: '... (rune)' mod lines
+                if ln.startswith("Sockets:"):
+                    sockets = len(ln.split(":", 1)[1].split())
+                elif ln.startswith("Rune:"):
+                    rune_name = ln.split(":", 1)[1].strip()
+                    if rune_name and rune_name.lower() != "none":
+                        runes.append(rune_name)
+            rune_mods = [str(m) for m in mods if "(rune)" in str(m).lower()]
             return {
                 "name": name,
                 "base_type": base_type,
@@ -166,6 +213,9 @@ def _parse_pob_item_block(raw_text: str) -> dict[str, Any]:
                 "stats": stats,
                 "modifiers": mods,
                 "quality": parsed.get("quality") or 0,
+                "runes": runes,
+                "rune_mods": rune_mods,
+                "sockets": sockets,
                 "parsed_full": parsed,
             }
 
@@ -189,6 +239,13 @@ def _parse_pob_item_block(raw_text: str) -> dict[str, Any]:
         elif ln.startswith(("Armour:", "Evasion:", "Energy Shield:", "Physical Damage:", "Elemental Damage:", "Critical Hit Chance:", "Attacks per Second:")):
             stats.append(ln)
             in_mods = True
+        elif ln.startswith("Rune:"):
+            # The socketed rune's name; what it grants follows as {rune}-tagged mod lines
+            rune_name = ln.split(":", 1)[1].strip()
+            if rune_name and rune_name.lower() != "none":
+                runes.append(rune_name)
+        elif ln.startswith("Sockets:"):
+            sockets = len(ln.split(":", 1)[1].split())
         elif ln.startswith("Implicits:"):
             in_mods = True
         elif ln.startswith(meta_prefixes):
@@ -196,10 +253,13 @@ def _parse_pob_item_block(raw_text: str) -> dict[str, Any]:
         elif not in_mods and len(header_lines) < 2:
             header_lines.append(ln)
         else:
-            # Strip PoB tags like {crafted}, {range:0.5}
-            clean_mod = re.sub(r"\{[^}]+\}", "", ln).strip()
+            # '{range:0.5}(120-160)% increased Physical Damage' -> '140% increased Physical Damage',
+            # the rolled value PoB2 shows; then strip the remaining PoB tags like {crafted}
+            clean_mod = re.sub(r"\{[^}]+\}", "", resolve_pob_range(ln)).strip()
             if clean_mod:
                 mods.append(clean_mod)
+                if "{rune}" in ln:
+                    rune_mods.append(clean_mod)
 
     if len(header_lines) >= 2:
         name, base_type = header_lines[0], header_lines[1]
@@ -216,6 +276,9 @@ def _parse_pob_item_block(raw_text: str) -> dict[str, Any]:
         "stats": stats[:6],
         "modifiers": mods,
         "quality": quality,
+        "runes": runes,
+        "rune_mods": rune_mods,
+        "sockets": sockets,
     }
 
 
@@ -320,6 +383,10 @@ def _parse_pob_player_stats(build_el: ET.Element | None) -> dict[str, Any]:
     return structured
 
 
+# PoB2 omits settings left at their default from the XML; its default penalty is "Endgame (-60%)"
+POB_DEFAULT_RESISTANCE_PENALTY = -60
+
+
 def _parse_pob_config(root: ET.Element) -> dict[str, Any]:
     """Extract active PoB2 <Config> settings (Act/resistance penalty, enemy level, boss, charges, etc.)."""
     config_el = root.find("Config")
@@ -355,12 +422,9 @@ def _parse_pob_config(root: ET.Element) -> dict[str, Any]:
             if sval:
                 inputs[name] = sval
 
-    if not inputs:
-        return {}
-
     summary: dict[str, Any] = {
         "title": (target_set.attrib.get("title") if target_set is not None else "") or "Default",
-        "resistance_penalty": inputs.get("resistancePenalty"),
+        "resistance_penalty": inputs.get("resistancePenalty", POB_DEFAULT_RESISTANCE_PENALTY),
         "enemy_level": inputs.get("enemyLevel"),
         "enemy_is_boss": inputs.get("enemyIsBoss"),
         "inputs": inputs,
@@ -395,6 +459,7 @@ def parse_pob_xml(xml_text: str, source_url: str = "") -> dict[str, Any]:
                 items_by_id[iid] = _parse_pob_item_block(it_el.text)
 
     equipped_items: list[dict[str, Any]] = []
+    swap_items: list[dict[str, Any]] = []
     if items_el is not None:
         active_set_id = items_el.attrib.get("activeItemSet")
         item_sets = items_el.findall("ItemSet")
@@ -413,24 +478,16 @@ def parse_pob_xml(xml_text: str, source_url: str = "") -> dict[str, Any]:
             mapped_slot = POB_SLOT_MAP.get(pob_slot)
             if not mapped_slot or not iid or iid == "0" or iid not in items_by_id:
                 continue
-            item_data = items_by_id[iid]
-            equipped_items.append(
-                {
-                    "slot": mapped_slot,
-                    "slot_label": SLOT_LABELS.get(mapped_slot, pob_slot),
-                    "name": item_data["name"],
-                    "slug": item_data["name"].lower().replace(" ", "-"),
-                    "item_class": item_data.get("base_type") or "",
-                    "base_type": item_data.get("base_type") or "",
-                    "quality": item_data.get("quality") or 0,
-                    "is_unique": item_data["is_unique"],
-                    "rarity": item_data["rarity"],
-                    "icon_url": "",
-                    "stats": item_data.get("stats") or [],
-                    "modifiers": item_data.get("modifiers") or [],
-                    "runes": [],
-                }
-            )
+            equipped_items.append(_build_item(items_by_id[iid], mapped_slot, SLOT_LABELS.get(mapped_slot, pob_slot)))
+
+        # The second weapon set is kept apart from ``items``: the paperdoll and the overlay's
+        # slot matching only know the active set's slots.
+        for slot_el in slot_parent.findall("Slot"):
+            pob_slot = slot_el.attrib.get("name", "")
+            iid = slot_el.attrib.get("itemId", "")
+            swap_slot = POB_SWAP_SLOT_MAP.get(pob_slot)
+            if swap_slot and iid and iid != "0" and iid in items_by_id:
+                swap_items.append(_build_item(items_by_id[iid], swap_slot[0], swap_slot[1]))
 
     # 2. Parse Skills & Support Gems
     skills_out: list[dict[str, Any]] = []
@@ -450,6 +507,10 @@ def parse_pob_xml(xml_text: str, source_url: str = "") -> dict[str, Any]:
         for sk_el in skill_parent.findall("Skill"):
             if sk_el.attrib.get("enabled", "true").lower() == "false":
                 continue
+            source = (sk_el.attrib.get("source") or "").strip()
+            if source == "Thorns":
+                # PoB2's own pseudo-skill for calculating Thorns damage, not a skill the character has
+                continue
             gems = [
                 g
                 for g in sk_el.findall("Gem")
@@ -459,9 +520,16 @@ def parse_pob_xml(xml_text: str, source_url: str = "") -> dict[str, Any]:
                 continue
 
             active_name = ""
-            supports: list[dict[str, str]] = []
+            active_level: int | float | None = None
+            active_quality: int | float | None = None
+            supports: list[dict[str, Any]] = []
             for idx, g in enumerate(gems):
-                gname = (g.attrib.get("nameSpec") or g.attrib.get("skillId") or "").strip()
+                gname = (g.attrib.get("nameSpec") or "").strip()
+                if not gname:
+                    # No gem behind it: a skill granted by an item or passive, stored by internal id
+                    gname = (sk_el.attrib.get("label") or "").strip() or _skill_display_name(
+                        g.attrib.get("skillId") or ""
+                    )
                 if not gname:
                     continue
                 is_support = (
@@ -469,25 +537,34 @@ def parse_pob_xml(xml_text: str, source_url: str = "") -> dict[str, Any]:
                     or "support" in (g.attrib.get("skillId") or "").lower()
                     or (idx > 0 and bool(active_name))
                 )
+                glevel = _to_number(g.attrib.get("level"))
+                gquality = _to_number(g.attrib.get("quality"))
                 if not active_name and not is_support:
-                    active_name = gname
+                    active_name, active_level, active_quality = gname, glevel, gquality
                 else:
-                    supports.append({"name": gname, "icon_url": ""})
+                    supports.append({"name": gname, "icon_url": "", "level": glevel, "quality": gquality})
 
             if not active_name and supports:
-                active_name = supports.pop(0)["name"]
+                first = supports.pop(0)
+                active_name, active_level, active_quality = first["name"], first.get("level"), first.get("quality")
             if active_name:
                 skills_out.append(
                     {
                         "name": active_name,
                         "icon_url": "",
                         "gem_icon_url": "",
+                        "level": active_level,
+                        "quality": active_quality,
                         "supports": supports,
+                        # "Default Attack", "Item:6:Name", ...: where PoB2 says a gemless skill comes from
+                        "source": source,
                     }
                 )
 
     # 3. Parse Passive Tree Selected Nodes & Resolve Against Local tree.json
     selected_ids: list[str] = []
+    attribute_overrides: dict[str, list[str]] = {}
+    jewels: list[dict[str, Any]] = []
     tree_el = root.find("Tree")
     if tree_el is not None:
         active_spec = int(tree_el.attrib.get("activeSpec") or 1)
@@ -496,6 +573,17 @@ def parse_pob_xml(xml_text: str, source_url: str = "") -> dict[str, Any]:
         if spec is not None:
             raw_nodes = spec.attrib.get("nodes") or ""
             selected_ids = [n.strip() for n in raw_nodes.split(",") if n.strip().isdigit()]
+            override_el = spec.find("Overrides/AttributeOverride")
+            if override_el is not None:
+                for key, attr in (("str", "strNodes"), ("dex", "dexNodes"), ("int", "intNodes")):
+                    ids = [n.strip() for n in (override_el.attrib.get(attr) or "").split(",") if n.strip().isdigit()]
+                    if ids:
+                        attribute_overrides[key] = ids
+            for socket_el in spec.findall("Sockets/Socket"):
+                jewel = items_by_id.get(socket_el.attrib.get("itemId") or "")
+                if jewel:
+                    node_id = (socket_el.attrib.get("nodeId") or "").strip()
+                    jewels.append({**_build_item(jewel, "jewel", "Jewel"), "node_id": node_id})
 
     tree = get_passive_tree()
     keystones: list[dict[str, Any]] = []
@@ -543,7 +631,10 @@ def parse_pob_xml(xml_text: str, source_url: str = "") -> dict[str, Any]:
                     "selected_ids": selected_ids,
                     "keystones": keystones,
                     "notables": notables[:40],
+                    "attribute_overrides": attribute_overrides,
+                    "jewels": jewels,
                 },
+                "swap_items": swap_items,
             }
         ],
     }
@@ -915,6 +1006,56 @@ async def import_local_pob2_xml(file_path: str | None = None) -> dict[str, Any]:
     # Snapshot the XML so PoB2 calcs match this import even after the file is re-saved
     parsed["pob_xml_path"] = cache_build_xml(xml_text)
     await _enrich_pob_icons(parsed)
+    return parsed
+
+
+# Longest a local equip waits for the wiki icon of the new item before going on without it
+LOCAL_CHANGE_ICON_TIMEOUT_S = 4.0
+# Session-build keys that are not derived from the XML and survive a local change
+_CARRIED_BUILD_KEYS = ("url", "title", "author", "local_file")
+
+
+async def rebuild_build_from_xml(xml_text: str, previous: dict[str, Any]) -> dict[str, Any]:
+    """Re-derive a session build (items, pob_stats, skills, passives) from changed PoB2 XML.
+
+    Used when the app itself changes the build (an item equipped from the overlay, or that change
+    undone). Identity (``url``, ``title``, ``local_file``) is kept from ``previous``; the XML is
+    snapshotted like an import, and icons already known are reused so only a new item needs the wiki.
+    """
+    parsed = parse_pob_xml(xml_text, source_url=str(previous.get("url") or ""))
+    for key in _CARRIED_BUILD_KEYS:
+        if previous.get(key):
+            parsed[key] = previous[key]
+    parsed["pob_xml_path"] = cache_build_xml(xml_text)
+
+    old_v0 = (previous.get("variants") or [{}])[0] or {}
+    item_icons = {str(it.get("name")): it.get("icon_url") for it in old_v0.get("items") or [] if it.get("icon_url")}
+    skill_icons: dict[str, dict[str, Any]] = {}
+    for sk in old_v0.get("skills") or []:
+        skill_icons[str(sk.get("name"))] = sk
+        for sub in sk.get("supports") or []:
+            skill_icons.setdefault(str(sub.get("name")), sub)
+    v0 = parsed["variants"][0]
+    missing: list[dict[str, Any]] = []
+    for it in v0.get("items") or []:
+        if item_icons.get(it["name"]):
+            it["icon_url"] = item_icons[it["name"]]
+        else:
+            missing.append(it)
+    for sk in v0.get("skills") or []:
+        known = skill_icons.get(sk["name"]) or {}
+        sk["icon_url"] = known.get("icon_url") or ""
+        sk["gem_icon_url"] = known.get("gem_icon_url") or ""
+        for sub in sk.get("supports") or []:
+            sub["icon_url"] = (skill_icons.get(sub["name"]) or {}).get("icon_url") or ""
+    if missing:
+        try:
+            await asyncio.wait_for(
+                _enrich_pob_icons({"variants": [{"items": missing, "skills": []}]}),
+                timeout=LOCAL_CHANGE_ICON_TIMEOUT_S,
+            )
+        except Exception:  # noqa: BLE001 - an icon is cosmetic; the equip must not fail on it
+            pass
     return parsed
 
 

@@ -8,7 +8,7 @@
 - Path of Exile 2 MCP Server (12 Deterministic Tools): https://pathofassistant.ariftahab.dev/mcp/
 - 1-Minute Live Demo (YouTube): https://www.youtube.com/watch?v=Gkoc9WLpJpE
 - GitHub Repository: https://github.com/ariftahab/path-of-assistant
-- Latest Release (v1.4.1 — Turkish Trade Searches): https://github.com/ariftahab/path-of-assistant/releases/tag/v1.4.1
+- Latest Release (v1.7.1 — Fairer Item Ratings & Overlay New Chat): https://github.com/ariftahab/path-of-assistant/releases/tag/v1.7.1
 - In-Game Overlay (Windows): https://pathofassistant.ariftahab.dev/#overlay
 - In-Game Overlay Demo (YouTube, 36s): https://www.youtube.com/watch?v=wi0swacoKSk
 - Glama MCP Server Directory Listing: https://glama.ai/mcp/servers/ariftahab/path-of-assistant
@@ -27,9 +27,11 @@ Path of Assistant (also known as PoE 2 Assistant) is a free, open-source, single
 - **Mobalytics Build Guide Inspector:** Imports `mobalytics.gg/poe-2/builds/...` build guides directly over HTTP with zero API keys required.
 - **Deterministic Local PoE 2 Engines:** Exact BFS shortest-path passive tree routing, `Ctrl+C` in-game item DPS & resistance parser, and live `poe2wiki.net` MediaWiki/Cargo API queries.
 - **Zero Paid API Keys (10 Local CLIs):** Powered by the user's chosen local CLI runtime (`agy`, `gemini`, `codex`, `claude`, `opencode`, `cursor`, `copilot`, `qwen`, `amp`, or `goose`).
-- **In-Game Overlay (Windows, `backend/overlay_app.py`):** Always-on-top HUD over Path of Exile 2. `Ctrl+C` any item for an instant upgrade/sidegrade/downgrade verdict against equipped PoB2 gear, one-click "Should I equip this?" AI answer, and a rebindable show/hide key (default `"`) held only while the game or overlay is focused. Never reads game memory, injects code, or sends game input; reads only copied item text and Client.txt.
+- **In-Game Overlay (Windows, `backend/overlay_app.py`):** Always-on-top HUD over Path of Exile 2. `Ctrl+C` any item for an instant upgrade/sidegrade/downgrade verdict against equipped PoB2 gear, one-click "Should I equip this?" AI answer, and a rebindable show/hide key (default `"`) held only while the game or overlay is focused. Never reads game memory, injects code, or sends game input; reads only copied item text and Client.txt. After equipping an item in game the user can press "Equipped" on the card or tell the assistant so; the session's build is updated through PoB2's own calculation as a local change (PoB2's save file is not written; changes can be undone or replaced by a PoB2 refresh). When PoB2 character DPS is unavailable the card states the reason. The clipboard is read only while the PoE 2 window is in the foreground.
 - **Standalone MCP Server (`backend/mcp_server.py`):** Exposes all 12 deterministic PoE 2 tools over `stdio` for Antigravity, Claude Desktop, Claude Code, Cursor, Codex, and Gemini CLI (visual UI panels like Passive Tree Canvas, Paperdoll, and Drag-to-Chat are exclusive to the Full Hybrid Workspace).
 - **1-Prompt Agent Setup:** Ships with `SETUP.md`, `mcp-setup.md`, `AGENTS.md`, `CLAUDE.md`, and cross-agent skills so coding agents can install either the Full Hybrid Workspace, MCP Server mode, or both automatically.
 
 ## Safety & ToS Compliance
 Path of Assistant does **not** hook into the Path of Exile 2 game client, read game memory, or automate in-game actions. It operates exclusively on saved PoB2 XML files, user-copied `Ctrl+C` clipboard item text, and public `poe2wiki.net` / Mobalytics pages.
+
+Trade: search links to `pathofexile.com/trade2` are built locally and opened by the user. The live trade price check is **opt-in and off by default**: it uses the trade site's undocumented API (`api/trade2`), which is not approved by Grinding Gear Games and is used at the user's own risk. It runs only after the user switches on "Live price check" in the app's Settings dialog (saved between runs, with the risk stated next to the switch) or sets `TRADE_PRICE_CHECK_ENABLED=true` in `backend/.env` (or the MCP server's environment); until then it sends nothing and says so. When on, every result carries a disclosure, and the tool uses at most half of each rate-limit rule and 4 new checks per minute.

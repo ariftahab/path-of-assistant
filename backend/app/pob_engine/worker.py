@@ -7,6 +7,7 @@ stdin:
 
     {"op": "load", "xml": "<PathOfBuilding2>...</PathOfBuilding2>"}
     {"op": "compare", "item": "Item Class: Bows\\n..."}
+    {"op": "equip", "item": "Item Class: Bows\\n...", "slot": "Weapon 1"}
 
 Every request gets exactly one JSON line back on stdout.
 """
@@ -131,6 +132,14 @@ def main() -> int:
                 _reply(json.loads(lua.call("poa_load_build", str(req.get("xml") or ""))))
             elif op == "compare":
                 _reply(json.loads(lua.call("poa_compare", str(req.get("item") or ""))))
+            elif op == "equip":
+                arg = json.dumps({"item": str(req.get("item") or ""), "slot": str(req.get("slot") or "")})
+                _reply(json.loads(lua.call("poa_equip", arg)))
+            elif op == "audit":
+                _reply(json.loads(lua.call("poa_audit", "")))
+            elif op == "try_mods":
+                arg = json.dumps({"slot": str(req.get("slot") or ""), "variants": req.get("variants") or []})
+                _reply(json.loads(lua.call("poa_try_mods", arg)))
             else:
                 _reply({"ok": False, "error": f"unknown op: {op}"})
         except Exception as exc:  # noqa: BLE001 - one bad request must not kill the worker

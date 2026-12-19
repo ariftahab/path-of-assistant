@@ -1,43 +1,83 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Calculator, Check, ClipboardPaste, X } from "lucide-react";
-import { ParsedPoEItem, parsePoE2Items } from "@/lib/api";
+import {
+  OverlayComparisonResult,
+  OverlayLocalChangeResponse,
+  ParsedPoEItem,
+  compareOverlayItem,
+  parsePoE2Items,
+} from "@/lib/api";
+import ItemEquipPanel from "./ItemEquipPanel";
 
 interface ItemPasteModalProps {
   isOpen: boolean;
   onClose: () => void;
   onInsert: (rawItemText: string) => void;
+  /** Session whose loaded build a single item is compared against; null when there is no build. */
+  buildSessionId: string | null;
+  onEquipped: (result: OverlayLocalChangeResponse) => void;
+  onAskAI: (comparison: OverlayComparisonResult) => void;
+  askAIDisabled: boolean;
 }
 
 export default function ItemPasteModal({
   isOpen,
   onClose,
   onInsert,
+  buildSessionId,
+  onEquipped,
+  onAskAI,
+  askAIDisabled,
 }: ItemPasteModalProps) {
   const [rawText, setRawText] = useState("");
   const [parsed, setParsed] = useState<ParsedPoEItem[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [comparison, setComparison] = useState<OverlayComparisonResult | null>(null);
+  const [comparedText, setComparedText] = useState("");
+  // Bumped whenever a running request no longer belongs to what is on screen
+  const requestRef = useRef(0);
+
+  // The build can change while the dialog is closed or another session is opened
+  useEffect(() => {
+    requestRef.current += 1;
+    setComparison(null);
+    setLoading(false);
+  }, [isOpen, buildSessionId]);
 
   if (!isOpen) return null;
 
-  const handlePreview = async () => {
-    if (!rawText.trim()) return;
+  const handlePreview = async (slot?: string) => {
+    const text = rawText.trim();
+    if (!text) return;
+    const request = ++requestRef.current;
     setLoading(true);
     setError(null);
     try {
-      const items = await parsePoE2Items(rawText);
+      const items = await parsePoE2Items(text);
+      if (request !== requestRef.current) return;
       if (items.length === 0) {
         setError(
           "No valid PoE 2 Ctrl+C item text detected. Hover an item in-game, press Ctrl+C, and paste it below."
         );
       }
       setParsed(items);
+      if (items.length === 1 && buildSessionId) {
+        const res = await compareOverlayItem(text, {
+          sessionId: buildSessionId,
+          slotOverride: slot,
+        });
+        if (request !== requestRef.current) return;
+        setComparedText(text);
+        setComparison(res.comparison);
+      }
     } catch (err) {
+      if (request !== requestRef.current) return;
       setError(err instanceof Error ? err.message : "Could not parse item text.");
     } finally {
-      setLoading(false);
+      if (request === requestRef.current) setLoading(false);
     }
   };
 
@@ -52,7 +92,7 @@ export default function ItemPasteModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-2xl rounded-lg border border-[#4f2428] bg-[#0d0809] shadow-[0_24px_64px_rgba(0,0,0,0.88)]">
+      <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-lg border border-[#4f2428] bg-[#0d0809] shadow-[0_24px_64px_rgba(0,0,0,0.88)]">
         <div className="flex items-center justify-between border-b border-[#2a1618] px-5 py-4">
           <div className="flex items-center gap-2.5">
             <ClipboardPaste className="h-5 w-5 text-[#dfba78]" />
@@ -77,7 +117,14 @@ export default function ItemPasteModal({
         <div className="space-y-4 p-5">
           <textarea
             value={rawText}
-            onChange={(e) => setRawText(e.target.value)}
+            onChange={(e) => {
+              setRawText(e.target.value);
+              requestRef.current += 1;
+              setLoading(false);
+              setParsed(null);
+              setComparison(null);
+              setError(null);
+            }}
             rows={8}
             placeholder={`Item Class: Bows\nRarity: Rare\nStorm Song\nDualstring Bow\n--------\nPhysical Damage: 80-160 (augmented)\nAttacks per Second: 1.50\n...`}
             className="w-full rounded border border-[#3a1e20] bg-[#070506] p-3 font-mono text-xs text-[#e6ddd4] placeholder:text-[#695552] focus:border-[#9a2c2c] focus:outline-none"
@@ -89,7 +136,7 @@ export default function ItemPasteModal({
             </div>
           )}
 
-          {parsed && parsed.length > 0 && (
+          {parsed && parsed.length > 0 && !comparison && (
             <div className="space-y-2.5 rounded border border-[#4a2225] bg-[#090607] p-3.5">
               <div className="flex items-center gap-1.5 text-xs font-medium text-[#dfba78]">
                 <Check className="h-4 w-4" />
@@ -127,15 +174,43 @@ export default function ItemPasteModal({
             </div>
           )}
 
+          {comparison && (
+            <ItemEquipPanel
+              rawText={comparedText}
+              comparison={comparison}
+              busy={loading}
+              onComparisonChange={setComparison}
+              onSelectSlot={handlePreview}
+              onClear={() => {
+                requestRef.current += 1;
+                setLoading(false);
+                setComparison(null);
+                setParsed(null);
+                setRawText("");
+              }}
+              onEquipped={onEquipped}
+              onAskAI={(c) => {
+                onClose();
+                onAskAI(c);
+              }}
+              askAIDisabled={askAIDisabled}
+            />
+          )}
+          {buildSessionId && parsed && parsed.length > 1 && (
+            <div className="text-xs text-[#a69590]">
+              Paste one item at a time to compare it with your build and mark it as equipped.
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center justify-end gap-2.5">
             <button
               type="button"
-              onClick={handlePreview}
+              onClick={() => handlePreview()}
               disabled={loading || !rawText.trim()}
               className="inline-flex items-center gap-1.5 rounded border border-[#4a2225] bg-[#190e10] px-3.5 py-2 text-xs font-medium text-[#dfba78] transition hover:border-[#9a2c2c] disabled:opacity-50"
             >
               <Calculator className="h-3.5 w-3.5" />
-              {loading ? "Calculating..." : "Preview stats"}
+              {loading ? "Calculating..." : buildSessionId ? "Compare with my build" : "Preview stats"}
             </button>
             <button
               type="button"

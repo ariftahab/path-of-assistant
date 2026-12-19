@@ -1,12 +1,25 @@
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 from typing import Any
 
 SECTION_SEP = "--------"
 
 RANGE_RE = re.compile(r"(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)")
 NUMBER_RE = re.compile(r"([+-]?\d+(?:\.\d+)?)")
+# Advanced copy (Alt held) prints the roll range right after a rolled value: '+78(70-84)',
+# '10(8-12) to 20(15-22)', '-15(-20--10)'. It is not part of the value.
+ROLL_RANGE_RE = re.compile(r"(?<=\d)\(-?\d+(?:[.,]\d+)?--?\d+(?:[.,]\d+)?\)")
+# '{ Prefix Modifier "Hale" (Tier: 3) — Life }' header lines of the advanced copy
+ADVANCED_HEADER_RE = re.compile(r"^\s*\{.*\}\s*$")
+_UNSCALABLE_RE = re.compile(r"\s+[—-]\s+Unscalable Value\s*$")
+# In a property value a comma before one or two digits is a decimal comma ('1,29', Turkish and
+# other clients), before exactly three digits a thousands separator ('1,234').
+_DECIMAL_COMMA_RE = re.compile(r"(?<=\d),(?=\d{1,2}(?!\d))")
+_THOUSANDS_COMMA_RE = re.compile(r"(?<=\d),(?=\d{3}(?!\d))")
+# The first header line of an item copy in any client language: 'Item Class: Rings', 'Rarity: Rare'
+_HEADER_LABEL_RE = re.compile(r"^[^\s:：{}\[\]\"'<>=/\\][^:：{}\[\]\"<>=/\\]{0,40}[:：]\s*\S")
 
 RES_PATTERNS = {
     "fire": re.compile(
@@ -65,6 +78,9 @@ DEFENCE_PREFIX_MAP = {
     "Ruh:": "spirit",
 }
 
+# Mod lines that only apply under a condition the item text does not show
+CONDITIONAL_MOD_PREFIXES = ("Bonded:",)
+
 HIGHLIGHT_PATTERNS = {
     "max_life": re.compile(r"\+(\d+) to maximum Life", re.IGNORECASE),
     "max_mana": re.compile(r"\+(\d+) to maximum Mana", re.IGNORECASE),
@@ -81,9 +97,20 @@ def _avg_ranges(text: str) -> float:
     return total
 
 
+def normalise_property_number(text: str) -> str:
+    """'1,29' -> '1.29' and '1,234' -> '1234' in a property value (never used on mod lines)."""
+    return _DECIMAL_COMMA_RE.sub(".", _THOUSANDS_COMMA_RE.sub("", text))
+
+
 def _extract_first_float(text: str) -> float | None:
-    match = NUMBER_RE.search(text)
+    """First number of a property value such as 'Attacks per Second: 1,29 (augmented)'."""
+    match = NUMBER_RE.search(normalise_property_number(text))
     return float(match.group(1)) if match else None
+
+
+def strip_advanced_copy(line: str) -> str:
+    """A line of the advanced copy as the plain copy shows it: '+78(70-84) to maximum Life' -> '+78 to maximum Life'."""
+    return _UNSCALABLE_RE.sub("", ROLL_RANGE_RE.sub("", line)).strip()
 
 
 def is_poe_item_text(text: str) -> bool:
@@ -95,11 +122,96 @@ def is_poe_item_text(text: str) -> bool:
     )
 
 
+NOT_AN_ITEM_MESSAGE = (
+    "This is not Path of Exile 2 item text. Hover the item in game, press Ctrl+C and paste the copied text."
+)
+
+
+# A 'Label: value' line whose value has a number: 'Item Level: 79', 'Stack Size: 3/20'
+_NUMERIC_LABEL_RE = re.compile(r"^[^:：]{1,40}[:：].*\d")
+_COLONS = (":", "：")
+
+
+@lru_cache(maxsize=1)
+def _known_header_labels() -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Lower-cased (Item Class labels, Rarity labels) of every client language that is known.
+
+    The lists above plus the game's own text tables (``backend/data/item_text_<language>.json``).
+    """
+    item_class = {p.rstrip(":").lower() for p in ITEM_CLASS_PREFIXES}
+    rarity = {p.rstrip(":").lower() for p in RARITY_PREFIXES}
+    try:
+        from app.item_text_table import DATA_DIR, load_table
+
+        for path in sorted(DATA_DIR.glob("item_text_*.json")):
+            table = load_table(path.stem[len("item_text_"):])
+            for local, english in (table.labels if table else {}).items():
+                if english == "Item Class":
+                    item_class.add(local.lower())
+                elif english == "Rarity":
+                    rarity.add(local.lower())
+    except Exception:  # a missing or broken table leaves the built-in labels
+        pass
+    return tuple(sorted(item_class)), tuple(sorted(rarity))
+
+
+def _has_label(line: str, labels: tuple[str, ...]) -> bool:
+    """True when the line is '<one of the labels>: <value>'."""
+    low = line.lower()
+    for label in labels:
+        if low.startswith(label):
+            rest = low[len(label):].lstrip()
+            if rest[:1] in _COLONS and rest[1:].strip():
+                return True
+    return False
+
+
+def looks_like_item_copy(text: str) -> bool:
+    """True for a Ctrl+C item of any client language; False for free text, URLs, JSON and the like.
+
+    An item copy starts with 'Item Class: ...' and 'Rarity: ...' in the client's language, then one
+    or two name lines, then '--------'. Accepted is text whose header (the lines above the first
+    separator) has a name line and
+
+    * a known Item Class label on its first line, or a known Rarity label on its first or second
+      line (English, Turkish; Rarity only: German, French, Spanish, Portuguese, Russian), or
+    * for a client language without known labels (Korean, Japanese, Thai, Chinese): exactly the game's
+      shape, two 'Label: value' lines and one or two name lines, followed by at least two
+      separators and a 'Label: number' line such as the item level.
+    """
+    if not text or SECTION_SEP not in text:
+        return False
+    sections = text.replace("\r\n", "\n").split(SECTION_SEP)
+    header = [ln.strip() for ln in sections[0].split("\n") if ln.strip()]
+    if len(header) < 2 or any("://" in ln for ln in header[:2]):
+        return False
+    item_class_labels, rarity_labels = _known_header_labels()
+    if _has_label(header[0], item_class_labels):
+        labels = 2 if _has_label(header[1], rarity_labels) or _HEADER_LABEL_RE.match(header[1]) else 1
+        return len(header) > labels
+    if _has_label(header[0], rarity_labels):
+        return True
+    if _has_label(header[1], rarity_labels) and _HEADER_LABEL_RE.match(header[0]):
+        return len(header) > 2
+    # Unknown language: nothing but the exact shape of the game's copy
+    if not (3 <= len(header) <= 4 and len(sections) >= 3):
+        return False
+    if not all(_HEADER_LABEL_RE.match(ln) for ln in header[:2]):
+        return False
+    if any(colon in ln for ln in header[2:] for colon in _COLONS):
+        return False
+    return any(_NUMERIC_LABEL_RE.match(ln.strip()) for part in sections[1:] for ln in part.split("\n"))
+
+
 def parse_single_item(raw_text: str) -> dict[str, Any]:
     """Deterministically parse a single PoE 2 Ctrl+C item block and compute exact DPS & key stats."""
     cleaned = raw_text.strip().replace("\r\n", "\n")
     sections = [
-        [line.strip() for line in part.strip().split("\n") if line.strip()]
+        [
+            strip_advanced_copy(line)
+            for line in part.strip().split("\n")
+            if line.strip() and not ADVANCED_HEADER_RE.match(line)
+        ]
         for part in cleaned.split(SECTION_SEP)
         if part.strip()
     ]
@@ -244,9 +356,6 @@ def parse_single_item(raw_text: str) -> dict[str, Any]:
             }:
                 result["properties"][line.lower()] = True
                 is_meta_section = True
-            elif line.startswith("{") and line.endswith("}"):
-                # Skip Ctrl+Alt+C advanced mod tier headers (e.g. { Prefix Modifier ... })
-                continue
             else:
                 section_mods.append(line)
 
@@ -282,6 +391,10 @@ def parse_single_item(raw_text: str) -> dict[str, Any]:
     highlights: dict[str, int] = {}
 
     for mod in result["mods"]:
+        if mod.startswith(CONDITIONAL_MOD_PREFIXES):
+            # 'Bonded: +40 to maximum Life (rune)': a rune's Bonded stat only works with the passive
+            # that grants Bonded modifiers, so it is listed but not counted. PoB2 knows the character.
+            continue
         all_ele_match = RES_PATTERNS["all_elemental"].search(mod)
         if all_ele_match:
             val = int(all_ele_match.group(1) or all_ele_match.group(2))
@@ -317,26 +430,54 @@ def parse_single_item(raw_text: str) -> dict[str, Any]:
     return result
 
 
-def parse_poe2_items(raw_text: str) -> list[dict[str, Any]]:
-    """Parse one or more PoE 2 Ctrl+C item blocks pasted together."""
+# A question mark, or the Turkish question particle as a word of its own ("takayım mı", "iyi mi")
+_QUESTION_RE = re.compile(r"\?|\bm[ıiuü](?:y[ıiuü][mz]|s[ıiuü]n(?:[ıiuü]z)?)?\b", re.IGNORECASE)
+
+
+def split_typed_text(item_text: str) -> tuple[str, str]:
+    """``(item, words the user typed under it)``.
+
+    The game copies an item without blank lines, so a blank line after its last section ends it; so
+    does a question on the next line, which no mod looks like. An item that has blank lines all
+    through it (pasted from a web page) is kept whole.
+    """
+    lines = item_text.replace("\r\n", "\n").strip().split("\n")
+    last_sep = max((i for i, line in enumerate(lines) if line.strip() == SECTION_SEP), default=-1)
+    if last_sep < 0:
+        return "\n".join(lines), ""
+    end = len(lines)
+    if all(line.strip() for line in lines[: last_sep + 2]):
+        end = next((i for i in range(last_sep + 1, len(lines)) if not lines[i].strip()), end)
+    end = next((i for i in range(last_sep + 1, end) if _QUESTION_RE.search(lines[i])), end)
+    return "\n".join(lines[:end]).strip(), "\n".join(lines[end:]).strip()
+
+
+def parse_poe2_items_with_text(raw_text: str) -> list[tuple[str, dict[str, Any]]]:
+    """``(item text, parsed item)`` for each PoE 2 Ctrl+C item block pasted together."""
     normalized = raw_text.replace("\r\n", "\n").strip()
     if not normalized:
         return []
 
     # Split when multiple items are pasted sequentially (each starts with Item Class: or Eşya Sınıfı:)
     chunks = re.split(r"(?=(?:^|\n)(?:Item Class|Eşya Sınıfı):)", normalized)
-    items: list[dict[str, Any]] = []
+    items: list[tuple[str, dict[str, Any]]] = []
     for chunk in chunks:
-        chunk = chunk.strip()
+        chunk, _typed = split_typed_text(chunk)
         if not chunk or not is_poe_item_text(chunk):
             continue
         parsed = parse_single_item(chunk)
         if "error" not in parsed:
-            items.append(parsed)
+            items.append((chunk, parsed))
 
     if not items and is_poe_item_text(normalized):
-        parsed = parse_single_item(normalized)
+        text, _typed = split_typed_text(normalized)
+        parsed = parse_single_item(text)
         if "error" not in parsed:
-            items.append(parsed)
+            items.append((text, parsed))
 
     return items
+
+
+def parse_poe2_items(raw_text: str) -> list[dict[str, Any]]:
+    """Parse one or more PoE 2 Ctrl+C item blocks pasted together."""
+    return [parsed for _text, parsed in parse_poe2_items_with_text(raw_text)]

@@ -101,3 +101,127 @@ def test_mcp_list_local_pob_builds():
     assert "count" in res
     assert isinstance(res["builds"], list)
     assert res["count"] == len(res["builds"])
+
+
+def test_mcp_trade_price_is_off_by_default_and_sends_nothing(monkeypatch, tmp_path):
+    from app.tools import trade_price
+
+    async def no_network(*_a, **_k):
+        raise AssertionError("a request to the trade site was attempted")
+
+    monkeypatch.delenv(trade_price.ENABLE_ENV, raising=False)
+    monkeypatch.setattr(trade_price, "ENV_FILE", tmp_path / "no.env")
+    monkeypatch.setattr(trade_price, "SETTINGS_FILE", tmp_path / "no_settings.json")
+    monkeypatch.setattr(trade_price, "load_trade_data", no_network)
+    monkeypatch.setattr(trade_price, "_memory_trade_data", lambda: None)
+    monkeypatch.setattr(trade_price.httpx.AsyncClient, "send", no_network)
+    out = asyncio.run(mcp_server.poe2_trade_price(item_name="Greentusk"))
+    assert out["error"] == "price_check_disabled"
+    assert "TRADE_PRICE_CHECK_ENABLED=true" in out["message"]
+    assert "not approved by Grinding Gear Games" in out["message"]
+
+
+def test_mcp_trade_tools_describe_the_opt_in():
+    tools = {t.name: t for t in asyncio.run(mcp_server.mcp.list_tools())}
+    price = tools["poe2_trade_price"].description
+    assert "OFF by default" in price and "TRADE_PRICE_CHECK_ENABLED=true" in price
+    assert "undocumented API" in price and "not approved by Grinding Gear Games" in price
+    assert "price_check_disabled" in price and "disclosure" in price
+    link = tools["poe2_trade_search_link"].description
+    assert "`unresolved`" in link and "`translations`" in link
+
+
+# --- failures carry their reason ---------------------------------------------------------------
+def _tool_text(result) -> str:
+    """Everything an MCP client is shown for a tool call, whatever shape this SDK version returns."""
+    import json as _json
+
+    return _json.dumps(result, default=lambda o: getattr(o, "model_dump", lambda: str(o))(), ensure_ascii=False)
+
+
+def test_mcp_failed_import_returns_the_reason_not_a_bare_error():
+    out = asyncio.run(mcp_server.poe2_import_pob("https://evil.example/abc"))
+    assert out == {
+        "error": "invalid_input",
+        "message": "Only pobb.in and pastebin.com links are supported.",
+        "tool": "poe2_import_pob",
+    }
+    # Through the server itself, as a client calls it.
+    shown = _tool_text(asyncio.run(mcp_server.mcp.call_tool("poe2_import_pob", {"code_or_url": "https://evil.example/abc"})))
+    assert "Only pobb.in and pastebin.com links are supported." in shown and "invalid_input" in shown
+
+
+def test_mcp_every_tool_reports_errors_the_same_way(monkeypatch):
+    import httpx
+
+    from app.mobalytics_parser import MOBALYTICS_BLOCKED_MESSAGE, MobalyticsBlockedError
+
+    async def blocked(_url):
+        raise MobalyticsBlockedError(MOBALYTICS_BLOCKED_MESSAGE)
+
+    monkeypatch.setattr(mcp_server, "fetch_and_parse_mobalytics_build", blocked)
+    out = asyncio.run(mcp_server.poe2_parse_mobalytics("https://mobalytics.gg/poe-2/builds/x"))
+    assert out["error"] == "upstream_blocked" and "blocking automated requests" in out["message"]
+    assert "pobb.in" in out["message"]
+
+    async def http_500(*_a, **_k):
+        request = httpx.Request("GET", "https://www.poe2wiki.net/w/api.php")
+        raise httpx.HTTPStatusError("Server error '500'", request=request, response=httpx.Response(500, request=request))
+
+    monkeypatch.setattr(mcp_server, "search_poe2_wiki", http_500)
+    out = asyncio.run(mcp_server.poe2_wiki_search("freeze"))
+    assert out["error"] == "upstream_http_error" and out["status"] == 500 and out["tool"] == "poe2_wiki_search"
+
+    def broken(_text):
+        raise RuntimeError("")
+
+    monkeypatch.setattr(mcp_server, "parse_poe2_items", broken)
+    out = mcp_server.poe2_parse_items("x")
+    assert out == {"error": "tool_failed", "message": "RuntimeError", "tool": "poe2_parse_items"}
+    # Every registered tool goes through the same wrapper.
+    for tool in asyncio.run(mcp_server.mcp.list_tools()):
+        assert hasattr(getattr(mcp_server, tool.name), "__wrapped__"), tool.name
+
+
+def test_mcp_tree_search_rejects_an_unknown_class_origin():
+    out = mcp_server.poe2_tree_search(query="life", class_origin="Nobody")
+    assert "Unknown class origin 'Nobody'" in out["error"]
+    assert "error" not in mcp_server.poe2_tree_search(query="life", class_origin="Deadeye")
+
+
+def test_mcp_trade_tools_take_every_filter_the_spec_supports(monkeypatch):
+    from app.tools.trade import EQUIPMENT_FILTERS
+
+    tools = {t.name: t for t in asyncio.run(mcp_server.mcp.list_tools())}
+    for name in ("poe2_trade_search_link", "poe2_trade_price"):
+        schema = getattr(tools[name], "input_schema", None) or getattr(tools[name], "inputSchema", None)
+        props = schema["properties"]
+        for key in EQUIPMENT_FILTERS:
+            assert f"min_{key}" in props and f"max_{key}" in props, (name, key)
+        assert "stat_candidates" in tools[name].description
+    types = mcp_server.TradeStat.model_json_schema()["properties"]["type"]["anyOf"][0]["enum"]
+    assert {"explicit", "implicit", "pseudo", "rune", "augment", "sanctum", "desecrated", "skill"} <= set(types)
+
+    specs: list[dict] = []
+
+    async def fake(spec):
+        specs.append(spec)
+        return {"url": "x"}
+
+    monkeypatch.setattr(mcp_server, "build_trade_search_link", fake)
+    monkeypatch.setattr(mcp_server, "price_check", fake)
+    asyncio.run(mcp_server.poe2_trade_search_link(
+        category="bow", min_crit=7, max_pdps=600, min_block=20, min_rune_sockets=2,
+        stats=[mcp_server.TradeStat(text="+30 to maximum Life", type="implicit")],
+    ))
+    asyncio.run(mcp_server.poe2_trade_price(category="shield", max_block=40, max_rune_sockets=1))
+    assert specs[0] == {
+        "category": "bow", "min_crit": 7, "max_pdps": 600, "min_block": 20, "min_rune_sockets": 2,
+        "stats": [{"text": "+30 to maximum Life", "type": "implicit"}],
+    }
+    assert specs[1] == {"category": "shield", "max_block": 40, "max_rune_sockets": 1}
+    # As a client sends it: plain JSON arguments.
+    asyncio.run(mcp_server.mcp.call_tool(
+        "poe2_trade_search_link", {"category": "ring", "stats": [{"text": "+25 to maximum Life", "type": "rune"}], "max_spirit": 50}
+    ))
+    assert specs[2] == {"category": "ring", "max_spirit": 50, "stats": [{"text": "+25 to maximum Life", "type": "rune"}]}

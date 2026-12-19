@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import html
 import re
 from html.parser import HTMLParser
 from typing import Any
@@ -151,7 +152,7 @@ async def search_poe2_wiki(query: str, limit: int = 5) -> dict[str, Any]:
     results = []
     for item in raw_results:
         title = item.get("title", "")
-        snippet = (
+        snippet = html.unescape(
             item.get("snippet", "")
             .replace('<span class="searchmatch">', "")
             .replace("</span>", "")
@@ -226,12 +227,23 @@ def _escape_cargo(val: str) -> str:
     return val.replace("\\", "\\\\").replace("'", "\\'").strip()
 
 
+def _cargo_text(val: Any) -> str:
+    """A plain Cargo field (a name): entities decoded ('Atziri&#039;s Disdain' -> "Atziri's Disdain")."""
+    return html.unescape(val).strip() if isinstance(val, str) else ""
+
+
 def _clean_cargo_html(val: str | None) -> str:
+    """A Cargo text field as plain text: entities decoded, '<br>' as line breaks, other tags dropped.
+
+    Cargo returns markup escaped ('&lt;br&gt;'), so it is decoded before the tags are handled.
+    """
     if not val:
         return ""
-    text = re.sub(r"<br\s*/?>", "; ", val, flags=re.IGNORECASE)
+    text = html.unescape(val)
+    text = re.sub(r"<br\s*/?>", "\n", text, flags=re.IGNORECASE)
     text = re.sub(r"<[^>]+>", "", text)
-    return " ".join(text.split())
+    lines = (" ".join(line.split()) for line in text.split("\n"))
+    return "\n".join(line for line in lines if line)
 
 
 async def _run_cargo_query(
@@ -300,14 +312,14 @@ async def query_poe2_items(
 
     items = []
     for r in raw_rows:
-        item_name = r.get("name") or ""
+        item_name = _cargo_text(r.get("name"))
         items.append(
             {
                 "name": item_name,
                 "url": f"{WIKI_PAGE_BASE}{quote(item_name.replace(' ', '_'))}",
-                "class": r.get("class"),
+                "class": _cargo_text(r.get("class")) or None,
                 "rarity": r.get("rarity"),
-                "base_item": r.get("base_item"),
+                "base_item": _cargo_text(r.get("base_item")) or None,
                 "required_level": r.get("required level") or r.get("required_level"),
                 "implicit": _clean_cargo_html(r.get("implicit stat text") or r.get("implicit_stat_text")),
                 "explicit": _clean_cargo_html(r.get("explicit stat text") or r.get("explicit_stat_text")),
@@ -343,7 +355,7 @@ async def query_poe2_skills(
 
     skills = []
     for r in raw_rows:
-        sname = r.get("active skill name") or r.get("active_skill_name") or ""
+        sname = _cargo_text(r.get("active skill name") or r.get("active_skill_name"))
         skills.append(
             {
                 "name": sname,
@@ -389,7 +401,7 @@ async def query_poe2_passives(
 
     passives = []
     for r in raw_rows:
-        pname = r.get("name") or ""
+        pname = _cargo_text(r.get("name"))
         passives.append(
             {
                 "name": pname,

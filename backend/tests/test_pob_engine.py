@@ -12,6 +12,16 @@ from app.pob_parser import cache_build_xml, read_build_xml
 from tests.test_overlay import SAMPLE_BOW_NEW, SAMPLE_RING_NEW, _mock_loaded_build
 
 
+@pytest.fixture(autouse=True)
+def _fresh_translation_state():
+    """Background translations are de-duplicated and their failures cached: start every test clean."""
+    main_mod._translations_in_flight.clear()
+    main_mod._translation_failures.clear()
+    yield
+    main_mod._translations_in_flight.clear()
+    main_mod._translation_failures.clear()
+
+
 def _pob_result(before: float, after: float, slot: str = "Weapon 1", **extra_after) -> dict:
     base = {"CombinedDPS": before, "Life": 400, "TotalEHP": 450, "FireResist": 26, "LightningResist": 16}
     new = {"CombinedDPS": after, "Life": 400, "TotalEHP": 480, "FireResist": 26, "LightningResist": 44}
@@ -65,9 +75,9 @@ def test_pob2_zero_dps_warns_that_the_skill_cannot_use_the_item():
 
 def test_small_pob2_dps_change_ignores_weapon_dps_for_the_verdict():
     build = _mock_loaded_build()
-    res = compare_item_against_build(SAMPLE_BOW_NEW, loaded_build=build, pob_calc=_pob_result(100.0, 101.0))
+    res = compare_item_against_build(SAMPLE_BOW_NEW, loaded_build=build, pob_calc=_pob_result(100.0, 101.0, Life=510))
     # +1% character DPS is under the threshold, so the big weapon DPS jump must not call it an upgrade
-    # on its own; the defensive heuristic (+110 life on the sample bow) decides instead.
+    # on its own; the defensive heuristic (+110 life in PoB2's own result) decides instead.
     assert res["deltas"]["character"]["dps_pct"] == 1.0
     assert "+1.0% Character DPS (PoB2)" in res["summary"]
     assert res["verdict"] == "upgrade"
@@ -145,6 +155,114 @@ def test_real_pob2_install_equips_an_item():
         assert "Life" in result["base"]
     finally:
         engine.shutdown()
+
+
+@pytest.mark.skipif(find_pob2_install() is None, reason="Path of Building 2 is not installed")
+def test_real_pob2_install_equips_an_item_into_the_build():
+    """equip_item returns a build XML that re-loads with the item in that slot, and the stats
+    PoB2 calculates afterwards are the ones compare_item predicted for the same item and slot."""
+    import xml.etree.ElementTree as ET
+
+    first_ring = SAMPLE_RING_NEW.replace("Viper Loop", "Dusk Coil").replace("+78 to maximum Life", "+20 to maximum Life")
+    engine = PobEngine()
+    try:
+        empty = (
+            '<?xml version="1.0" encoding="UTF-8"?>\n<PathOfBuilding2>'
+            '<Build level="20" className="Ranger" ascendClassName="None" targetVersion="0_1" mainSocketGroup="1"/>'
+            "<Items/><Skills/><Tree/><Config/></PathOfBuilding2>"
+        )
+        # Put a ring on first, so the equip under test replaces something
+        start = engine.equip_item(empty, first_ring, "Ring 2")
+        assert start is not None and start["ok"] is True, engine.last_error
+        assert "replaced" not in start or start["replaced"] is None
+        xml = start["xml"]
+
+        predicted = engine.compare_item(xml, SAMPLE_RING_NEW)
+        assert predicted is not None
+        ring2 = next(s for s in predicted["slots"] if s["slot"] == "Ring 2")
+        assert ring2["equipped"].startswith("Dusk Coil")
+
+        result = engine.equip_item(xml, SAMPLE_RING_NEW, "Ring 2")
+        assert result is not None and result["ok"] is True, engine.last_error
+        assert result["item"].startswith("Viper Loop") and result["slot"] == "Ring 2"
+        assert result["replaced"].startswith("Dusk Coil")
+        assert result["stats"] == pytest.approx(ring2["stats"])
+        assert result["stats"]["Life"] >= predicted["base"]["Life"] + 58  # +78 Life instead of +20: the swap counts
+
+        # The returned XML is a PoB2 build with the item in exactly that slot of the active item set
+        root = ET.fromstring(result["xml"])
+        items_el = root.find("Items")
+        slot_ids = {s.attrib["name"]: s.attrib["itemId"] for s in items_el.find("ItemSet").findall("Slot")}
+        item_text = {i.attrib["id"]: i.text for i in items_el.findall("Item")}
+        assert "Viper Loop" in item_text[slot_ids["Ring 2"]]
+        assert slot_ids["Ring 1"] == "0"
+        assert any("Dusk Coil" in text for text in item_text.values())  # the old ring stays in the item list
+
+        # It re-loads: a compare on the new XML sees the item equipped and the same stats as its base
+        after = engine.compare_item(result["xml"], SAMPLE_RING_NEW)
+        assert after is not None and after["base"] == pytest.approx(result["stats"])
+        assert next(s for s in after["slots"] if s["slot"] == "Ring 2")["equipped"].startswith("Viper Loop")
+        # The build it started from is untouched (no leak between builds held by the one worker)
+        again = engine.compare_item(xml, SAMPLE_RING_NEW)
+        assert next(s for s in again["slots"] if s["slot"] == "Ring 2")["equipped"].startswith("Dusk Coil")
+        assert again["base"] == pytest.approx(predicted["base"])
+        untouched = engine.compare_item(empty, SAMPLE_RING_NEW)
+        assert all(s.get("equipped") is None for s in untouched["slots"])
+
+        # An item PoB2 does not allow in the slot is refused without pausing the engine
+        assert engine.equip_item(xml, SAMPLE_BOW_NEW, "Ring 1") is None
+        assert "cannot go in Ring 1" in engine.last_error and engine.last_error_kind == "item"
+        assert engine.available() is True
+        assert next(
+            s for s in engine.compare_item(xml, SAMPLE_RING_NEW)["slots"] if s["slot"] == "Ring 2"
+        )["equipped"].startswith("Dusk Coil")
+    finally:
+        engine.shutdown()
+
+
+def test_equip_uses_the_same_failure_policy_as_compare(monkeypatch, tmp_path: Path):
+    import app.pob_engine as engine_mod
+
+    engine = PobEngine()
+    monkeypatch.setattr(engine_mod, "find_pob2_install", lambda: tmp_path)
+    monkeypatch.setattr(engine, "_ensure_started", lambda: None)
+    sent: list[dict] = []
+    replies: list[dict] = []
+
+    def fake_request(payload, timeout):
+        sent.append(payload)
+        return replies.pop(0)
+
+    monkeypatch.setattr(engine, "_request", fake_request)
+    # A refused item is not an engine failure: no back-off, but the build is loaded again next time
+    replies[:] = [{"ok": True}, {"ok": False, "error": "PoB2 says this item cannot go in Ring 1 in this build."}]
+    assert engine.equip_item("<a/>", "item", "Ring 1") is None
+    assert engine.last_error_kind == "item" and engine.available() is True
+    assert engine._loaded_key is None
+
+    # After an equip the worker holds the NEW build: the old XML and another build are both re-loaded
+    replies[:] = [{"ok": True}, {"ok": True, "xml": "<a2/>", "stats": {}}]
+    sent.clear()
+    assert engine.equip_item("<a/>", "item", "Ring 1")["xml"] == "<a2/>"
+    assert [p["op"] for p in sent] == ["load", "equip"] and sent[1]["slot"] == "Ring 1"
+    replies[:] = [{"ok": True, "slots": []}]
+    sent.clear()
+    engine.compare_item("<a2/>", "item")
+    assert [p["op"] for p in sent] == ["compare"]  # the updated build is already loaded
+    for other in ("<a/>", "<b/>"):
+        replies[:] = [{"ok": True}, {"ok": True, "slots": []}]
+        sent.clear()
+        engine.compare_item(other, "item")
+        assert [p["op"] for p in sent] == ["load", "compare"] and sent[0]["xml"] == other
+
+    # A dead worker: one retry, then the same pause a compare gets
+    def broken(payload, timeout):
+        raise engine_mod.PobEngineError("PoB2 worker exited")
+
+    monkeypatch.setattr(engine, "_request", broken)
+    assert engine.equip_item("<a/>", "item", "Ring 1") is None
+    assert engine.available() is False and 0 < engine.paused_for_s() <= engine_mod.FAILURE_BACKOFF_S
+    assert engine.equip_item("<a/>", "item", "Ring 1") is None
 
 
 def test_local_import_snapshots_the_xml(monkeypatch, tmp_path: Path):
@@ -280,7 +398,8 @@ def test_background_translation_failure_adds_a_note_and_skips_stale_items(monkey
     monkeypatch.setattr(main_mod.overlay_hub, "latest_comparison_raw", raw)
     asyncio.run(main_mod._overlay_translated_character_dps(req, build, "<x/>", raw))
     assert "character" not in published[0]["deltas"]
-    assert any("numbers changed" in w for w in published[0]["warnings"])
+    reason = published[0]["character_unavailable"]
+    assert reason["code"] == "translation_failed" and "numbers changed" in reason["detail"]
 
     published.clear()
     monkeypatch.setattr(main_mod.overlay_hub, "latest_comparison_raw", "another item")
@@ -313,3 +432,105 @@ def test_item_the_game_table_knows_gets_character_dps_at_once(monkeypatch, tmp_p
     assert "character_pending" not in comparison
     assert comparison["deltas"]["character"]["translated"] is True
     assert comparison["deltas"]["character"]["dps_after"] == 372.0
+
+
+def test_character_result_is_never_taken_from_an_unrelated_slot():
+    # PoB2 only offers Ring slots for the item, but the card compares the main hand: no numbers.
+    calc = _pob_result(100.0, 250.0, slot="Ring 1")
+    assert character_impact_from_pob(calc, "mainHand") is None
+    assert character_impact_from_pob(calc, None) is None
+    res = compare_item_against_build(SAMPLE_BOW_NEW, loaded_build=_mock_loaded_build(), pob_calc=calc)
+    assert "character" not in res["deltas"]
+    reason = res["character_unavailable"]
+    assert reason["code"] == "pob2_slot_mismatch"
+    assert "Main Hand" in reason["message"] and "Ring 1" in reason["message"]
+    assert "Character DPS" not in res["summary"]
+    # A normal result carries no reason
+    ok = compare_item_against_build(SAMPLE_BOW_NEW, loaded_build=_mock_loaded_build(), pob_calc=_pob_result(1.0, 2.0))
+    assert "character_unavailable" not in ok
+
+
+def test_engine_keeps_the_workers_error_text(monkeypatch, tmp_path: Path, caplog):
+    import logging
+
+    import app.pob_engine as engine_mod
+
+    engine = PobEngine()
+    monkeypatch.setattr(engine_mod, "find_pob2_install", lambda: tmp_path)
+    monkeypatch.setattr(engine, "_ensure_started", lambda: None)
+    replies = [{"ok": True}, {"ok": False, "error": "PoB2 could not read this item."}]
+    monkeypatch.setattr(engine, "_request", lambda payload, timeout: replies.pop(0))
+    with caplog.at_level(logging.WARNING, logger="app.pob_engine"):
+        assert engine.compare_item("<xml/>", "item") is None
+    assert engine.last_error == "PoB2 could not read this item." and engine.last_error_kind == "item"
+    assert "PoB2 could not read this item." in caplog.text
+    assert engine.available() is True  # an unreadable item is not an engine failure: no back-off
+
+    replies[:] = [{"ok": True, "slots": []}]
+    assert engine.compare_item("<xml/>", "item") == {"ok": True, "slots": []}
+    assert engine.last_error == "" and engine.last_error_kind == ""
+
+    replies[:] = [{"ok": False, "error": "PoB2 could not calculate this build."}]
+    assert engine.compare_item("<other/>", "item") is None
+    assert engine.last_error_kind == "build" and "calculate this build" in engine.last_error
+
+
+def test_engine_says_why_it_is_unavailable(monkeypatch, tmp_path: Path):
+    import app.pob_engine as engine_mod
+
+    engine = PobEngine()
+    monkeypatch.setattr(engine_mod, "find_pob2_install", lambda: None)
+    assert engine.unavailable_reason() == {"code": "pob2_not_installed"}
+    monkeypatch.setattr(engine_mod, "find_pob2_install", lambda: tmp_path)
+    assert engine.unavailable_reason() is None
+
+    def broken_start():
+        raise engine_mod.PobEngineError("PoB2 worker exited: boom")
+
+    monkeypatch.setattr(engine, "_ensure_started", broken_start)
+    assert engine.compare_item("<xml/>", "item") is None
+    why = engine.unavailable_reason()
+    assert why["code"] == "engine_paused" and "boom" in why["error"]
+    assert 0 < why["retry_in_s"] <= engine_mod.FAILURE_BACKOFF_S
+    assert engine_mod.FAILURE_BACKOFF_S == 600.0  # back-off timing is unchanged
+
+
+def test_item_names_are_folded_to_ascii_for_pob2():
+    from app.pob_engine import ascii_item_name, pob_safe_item_text
+
+    assert ascii_item_name("Engerek Halkası") == "Engerek Halkasi"
+    assert ascii_item_name("Zebella Güneşlik") == "Zebella Guneslik"
+    assert ascii_item_name("Kükürt Esinti") == "Kukurt Esinti"
+    assert ascii_item_name("İĞÜŞÖÇ ığüşöç") == "IGUSOC igusoc"
+    assert pob_safe_item_text(SAMPLE_RING_NEW) is SAMPLE_RING_NEW
+    text = SAMPLE_RING_NEW.replace("Viper Loop", "Kükürt Esinti") + "--------\nNote: değişmez — ü\n"
+    safe = pob_safe_item_text(text)
+    assert safe.splitlines()[:4] == ["Item Class: Rings", "Rarity: Rare", "Kukurt Esinti", "Ruby Ring"]
+    assert safe.split("--------", 1)[1] == text.split("--------", 1)[1]  # only the header names change
+    # A name in a script without ASCII letters still leaves PoB2 a name line, so the base type stays the base
+    assert pob_safe_item_text(SAMPLE_RING_NEW.replace("Viper Loop", "독사 고리")).splitlines()[2:4] == ["Item", "Ruby Ring"]
+
+
+@pytest.mark.skipif(find_pob2_install() is None, reason="Path of Building 2 is not installed")
+def test_real_pob2_install_keeps_a_turkish_item_name_readable():
+    """PoB2 writes '?' for every non-ASCII byte ('Engerek Halkas??'); the engine sends an ASCII name instead."""
+    turkish_named = SAMPLE_RING_NEW.replace("Viper Loop", "Engerek Halkası")
+    engine = PobEngine()
+    try:
+        empty = (
+            '<?xml version="1.0" encoding="UTF-8"?>\n<PathOfBuilding2>'
+            '<Build level="20" className="Ranger" ascendClassName="None" targetVersion="0_1" mainSocketGroup="1"/>'
+            "<Items/><Skills/><Tree/><Config/></PathOfBuilding2>"
+        )
+        result = engine.equip_item(empty, turkish_named, "Ring 1")
+        assert result is not None and result["ok"] is True, engine.last_error
+        assert result["item"].startswith("Engerek Halkasi")
+        assert "?" not in result["item"] and "Halkas??" not in result["xml"]
+        assert "Engerek Halkasi" in result["xml"]
+        compared = engine.compare_item(result["xml"], turkish_named.replace("Engerek Halkası", "Zebella Güneşlik"))
+        ring1 = next(s for s in compared["slots"] if s["slot"] == "Ring 1")
+        assert compared["item"].startswith("Zebella Guneslik") and ring1["equipped"].startswith("Engerek Halkasi")
+        # Uncapped resistance totals come along, so the card can show what a swap adds above the cap
+        assert {"FireResistTotal", "ColdResistTotal", "LightningResistTotal"} <= set(result["stats"])
+    finally:
+        engine.shutdown()

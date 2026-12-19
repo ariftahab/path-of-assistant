@@ -1,4 +1,12 @@
-from app.item_parser import is_poe_item_text, parse_poe2_items
+import pytest
+
+from app.item_parser import (
+    is_poe_item_text,
+    looks_like_item_copy,
+    normalise_property_number,
+    parse_poe2_items,
+    parse_poe2_items_with_text,
+)
 
 SAMPLE_BOW = """Item Class: Bows
 Rarity: Rare
@@ -91,3 +99,254 @@ def test_parses_turkish_poe2_item():
     assert helm["defences"]["armour"] == 154.0
     assert helm["resistances"]["lightning"] == 7
     assert len(helm["mods"]) == 5
+
+
+# -- advanced copy (Alt held) parses exactly like the plain copy --------------------------------
+RING_PLAIN = """Item Class: Rings
+Rarity: Rare
+Viper Loop
+Ruby Ring
+--------
+Requires: Level 40
+--------
+Item Level: 79
+--------
++28% to Fire Resistance (implicit)
+--------
++78 to maximum Life
++12% to Cold Resistance
++34% to Lightning Resistance
++9% to all Elemental Resistances
+"""
+
+RING_ADVANCED = """Item Class: Rings
+Rarity: Rare
+Viper Loop
+Ruby Ring
+--------
+Requires: Level 40
+--------
+Item Level: 79
+--------
+{ Implicit Modifier — Elemental, Fire, Resistance }
++28(20-30)% to Fire Resistance (implicit)
+--------
+{ Prefix Modifier "Rotund" (Tier: 3) — Life }
++78(70-84) to maximum Life
+{ Suffix Modifier "of the Seal" (Tier: 6) — Elemental, Cold, Resistance }
++12(11-15)% to Cold Resistance
+{ Suffix Modifier "of Grounding" (Tier: 3) — Elemental, Lightning, Resistance }
++34(31-35)% to Lightning Resistance
+{ Suffix Modifier "of the Kaleidoscope" (Tier: 4) — Elemental, Resistance }
++9(9-11)% to all Elemental Resistances
+"""
+
+SPEAR_PLAIN = """Item Class: Spears
+Rarity: Rare
+Doom Spike
+Hunting Spear
+--------
+Quality: +20% (augmented)
+Physical Damage: 80-160 (augmented)
+Fire Damage: 10-20 (augmented)
+Critical Hit Chance: 5.00%
+Attacks per Second: 1.60 (augmented)
+--------
+Item Level: 70
+--------
+120% increased Physical Damage
+Adds 10 to 20 Fire Damage
+8% increased Attack Speed
++1.5% to Critical Hit Chance
+-15 to Spirit
+25% increased Movement Speed
+"""
+
+SPEAR_ADVANCED = """Item Class: Spears
+Rarity: Rare
+Doom Spike
+Hunting Spear
+--------
+Quality: +20% (augmented)
+Physical Damage: 80-160 (augmented)
+Fire Damage: 10-20 (augmented)
+Critical Hit Chance: 5.00%
+Attacks per Second: 1.60 (augmented)
+--------
+Item Level: 70
+--------
+{ Prefix Modifier "Merciless" (Tier: 2) — Damage, Physical, Attack }
+120(110-134)% increased Physical Damage
+{ Prefix Modifier "Flaming" (Tier: 6) — Damage, Elemental, Fire, Attack }
+Adds 10(8-12) to 20(15-22) Fire Damage
+{ Suffix Modifier "of Skill" (Tier: 7) — Attack, Speed }
+8(8-10)% increased Attack Speed
+{ Suffix Modifier "of Ire" (Tier: 5) — Attack, Critical }
++1.5(1.01-1.5)% to Critical Hit Chance
+{ Suffix Modifier "of Draining" (Tier: 1) }
+-15(-20--10) to Spirit
+{ Suffix Modifier "of Haste" (Tier: 2) — Speed }
+25(24-26)% increased Movement Speed — Unscalable Value
+"""
+
+ARMOUR_PLAIN = """Item Class: Body Armours
+Rarity: Rare
+Grim Shell
+Soldier Cuirass
+--------
+Quality: +12% (augmented)
+Armour: 1,254 (augmented)
+Energy Shield: 96 (augmented)
+--------
+Requires: Level 45, 60 Str
+--------
+Item Level: 52
+--------
++85 to Armour
+40% increased Armour and Energy Shield
++64 to maximum Life
++23% to Chaos Resistance
++31 to maximum Mana
+"""
+
+ARMOUR_ADVANCED = """Item Class: Body Armours
+Rarity: Rare
+Grim Shell
+Soldier Cuirass
+--------
+Quality: +12% (augmented)
+Armour: 1,254 (augmented)
+Energy Shield: 96 (augmented)
+--------
+Requires: Level 45, 60 Str
+--------
+Item Level: 52
+--------
+{ Prefix Modifier "Reinforced" (Tier: 5) — Defences }
++85(71-102) to Armour
+{ Prefix Modifier "Pilgrim's" (Tier: 4) — Defences }
+40(39-44)% increased Armour and Energy Shield
+{ Prefix Modifier "Stout" (Tier: 6) — Life }
++64(55-69) to maximum Life
+{ Suffix Modifier "of Banishment" (Tier: 2) — Chaos, Resistance }
++23(20-23)% to Chaos Resistance
+{ Suffix Modifier "of Savvy" (Tier: 7) — Mana }
++31(25-34) to maximum Mana
+"""
+
+
+def test_advanced_copy_parses_exactly_like_the_plain_copy():
+    for plain, advanced in ((RING_PLAIN, RING_ADVANCED), (SPEAR_PLAIN, SPEAR_ADVANCED), (ARMOUR_PLAIN, ARMOUR_ADVANCED)):
+        (a,), (b,) = parse_poe2_items(plain), parse_poe2_items(advanced)
+        assert a == b
+
+    (ring,) = parse_poe2_items(RING_ADVANCED)
+    assert ring["highlights"] == {"max_life": 78}
+    assert ring["resistances"] == {"fire": 37, "cold": 21, "lightning": 43, "total_elemental_res": 101}
+    assert "+78 to maximum Life" in ring["mods"] and not any("{" in m or "(70-84)" in m for m in ring["mods"])
+    (spear,) = parse_poe2_items(SPEAR_ADVANCED)
+    assert spear["dps"]["total_dps"] == 216.0 and spear["dps"]["fire_dps"] == 24.0
+    assert spear["highlights"] == {"movement_speed": 25}
+    assert "Adds 10 to 20 Fire Damage" in spear["mods"] and "-15 to Spirit" in spear["mods"]
+    assert "25% increased Movement Speed" in spear["mods"]
+    (armour,) = parse_poe2_items(ARMOUR_ADVANCED)
+    assert armour["defences"] == {"armour": 1254.0, "energy_shield": 96.0}  # '1,254' is a thousands separator
+    assert armour["highlights"] == {"max_life": 64, "max_mana": 31}
+    assert armour["resistances"]["chaos"] == 23
+
+
+def test_turkish_decimal_comma_in_property_values():
+    turkish_bow = """Eşya Sınıfı: Yaylar
+Nadirlik: Nadir
+Fırtına Şarkısı
+Kısa Yay
+--------
+Fiziksel Hasar: 31-63 (augmented)
+Kritik Vuruş Şansı: %5,00
+Saniye Başına Saldırı: 1,29 (augmented)
+--------
+Eşya Seviyesi: 20
+--------
+Saniyede 1,5 Can Yenilenir
+Zırha +1,234
+"""
+    (bow,) = parse_poe2_items(turkish_bow)
+    assert bow["properties"]["attacks_per_second"] == 1.29
+    assert bow["properties"]["critical_hit_chance_pct"] == 5.0
+    assert bow["dps"]["total_dps"] == 60.63  # not 47.0 (1 attack per second)
+    # Mod lines are left exactly as copied: no decimal point invented, no separator removed
+    assert bow["mods"] == ["Saniyede 1,5 Can Yenilenir", "Zırha +1,234"]
+
+    english = "Item Class: Bows\nRarity: Normal\nShortbow\n--------\nPhysical Damage: 10-20\nAttacks per Second: 1.25\n--------\nItem Level: 3\n"
+    assert parse_poe2_items(english)[0]["dps"]["total_dps"] == 18.75
+    assert normalise_property_number("1,29 (augmented)") == "1.29 (augmented)"
+    assert normalise_property_number("1,254") == "1254" and normalise_property_number("12,5%") == "12.5%"
+
+
+def test_only_item_copies_look_like_items():
+    for junk in ("asdf qwer 1234 !!!", "https://example.com/a--------b", '{"a":1}', "", "--------",
+                 "What is better?\n--------\nthis or that", '{"a": 1,\n"b": 2}\n--------\nx',
+                 "https://poe.ninja/x: y\nline\n--------\nmore"):
+        assert looks_like_item_copy(junk) is False, junk
+    assert looks_like_item_copy(RING_ADVANCED) and looks_like_item_copy(SAMPLE_TURKISH_HELM)
+    # Unidentified and corrupted items are still items
+    assert looks_like_item_copy("Item Class: Rings\nRarity: Rare\nRuby Ring\n--------\nItem Level: 80\n--------\nUnidentified\n")
+    assert looks_like_item_copy("Eşya Sınıfı: Yüzük\nNadirlik: Nadir\nYakut Yüzük\n--------\nEşya Seviyesi: 80\n--------\nBozulmuş\n")
+    # A client language without known header labels keeps the item shape
+    korean = "아이템 종류: 반지\n아이템 희귀도: 희귀\n독사 고리\n루비 반지\n--------\n아이템 레벨: 79\n--------\n화염 저항 +25%\n"
+    assert looks_like_item_copy(korean)
+    assert looks_like_item_copy(korean.replace(": ", "："))  # full-width colon of the CJK clients
+    # A language whose Rarity label is known needs no known Item Class label
+    assert looks_like_item_copy("Gegenstandsklasse: Ringe\nSeltenheit: Selten\nRubinring\n--------\nGegenstandsstufe: 80\n")
+
+
+def test_item_shaped_free_text_is_not_an_item():
+    look_alikes = (
+        "Hello: world\nfoo\n--------\nbar",  # the live probe: one label line, a second line, a separator
+        "name: demo\nversion: 2\ndeps:\n  - a\n--------\nport: 80\n--------\nx",  # YAML-ish
+        "name: demo\nversion: 2\n--------\nport: 80\n--------\nx",  # two labels, no name line
+        "Ali: selam\nVeli: naber\n--------\nAli: 5 dk sonra gelirim\n--------\nok",  # chat log
+        "Ali: selam\nVeli: naber\niyi\n--------\nsonra konusuruz\n--------\nok",  # no 'Label: number' below
+        "Title: notes\nAuthor: me\nintro\n--------\nLevel: 5",  # one separator only
+        "# Heading\nNote: text\n--------\n| a | b |\n--------\ndone",  # markdown
+        "Note: the Rarity: Rare line is missing\nfoo\n--------\nbar",  # a label inside prose
+        "some talk\nmore talk\nRarity: Rare\n--------\nbar",  # label below the first two lines
+        "Rarity: Rare\n--------\nbar",  # no name line
+    )
+    for text in look_alikes:
+        assert looks_like_item_copy(text) is False, text
+    for sample in (SAMPLE_BOW, SAMPLE_TURKISH_HELM, RING_PLAIN, RING_ADVANCED, SPEAR_PLAIN, SPEAR_ADVANCED,
+                   ARMOUR_PLAIN, ARMOUR_ADVANCED):
+        assert looks_like_item_copy(sample) is True, sample
+        assert looks_like_item_copy("\r\n" + sample.replace("\n", "\r\n")) is True, sample
+
+
+def test_bonded_rune_lines_are_listed_but_not_counted():
+    text = ARMOUR_PLAIN.replace("+31 to maximum Mana\n", "+31 to maximum Mana\n--------\nBonded: +40 to maximum Life (rune)\nBonded: +10% to Fire Resistance (rune)\n")
+    (armour,) = parse_poe2_items(text)
+    assert "Bonded: +40 to maximum Life (rune)" in armour["mods"]
+    assert armour["highlights"]["max_life"] == 64
+    assert "fire" not in armour["resistances"]
+
+
+RING = "Item Class: Rings\nRarity: Rare\nCorpse Turn\nTopaz Ring\n--------\nItem Level: 30\n--------\n+46 to maximum Life"
+
+
+@pytest.mark.parametrize(
+    "typed", ["\n\nShould I wear this?", "\nShould I wear this?", "\nShould I wear this? Keep it short.", "\nbunu takayım mı", "\n\nbunu takayım mı\nyoksa kalsın mı", "\r\n\r\nworth it at level 28"]
+)
+def test_words_typed_under_an_item_are_not_part_of_it(typed):
+    [(text, item)] = parse_poe2_items_with_text(RING + typed)
+    assert text == RING
+    assert item["mods"] == ["+46 to maximum Life"]
+
+
+def test_words_between_two_items_belong_to_neither():
+    items = parse_poe2_items_with_text(f"{RING}\n\nor this one?\n\n{RING}\n\nwhich is better")
+    assert [text for text, _ in items] == [RING, RING]
+
+
+def test_an_item_pasted_with_blank_lines_between_its_lines_keeps_every_mod():
+    spaced = (RING + "\n+18% to Fire Resistance").replace("\n", "\n\n")
+    [(_, item)] = parse_poe2_items_with_text(spaced)
+    assert item["mods"] == ["+46 to maximum Life", "+18% to Fire Resistance"]

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -23,6 +24,39 @@ _VALUE = r"[+-]?\d+(?:\.\d+)?(?:\(\d+(?:\.\d+)?-\d+(?:\.\d+)?\))?"
 _PLACEHOLDER_RE = re.compile(r"\{(\d*)(?::([^}]*))?\}")
 _LABEL_LINE_RE = re.compile(r"^([^:]+):\s*(.*)$")
 _WORD_RE = re.compile(r"[^\W\d_]+", re.UNICODE)
+# Tags the client appends to a mod line. They are printed in English on the Turkish client too
+# (like '(augmented)' on the property lines), so only these English spellings are recognised.
+MOD_TAGS = ("implicit", "rune", "enchant", "fractured", "desecrated", "crafted", "augmented")
+_TRAILING_TAGS_RE = re.compile(r"((?:\s*\((?:%s)\))+)\s*$" % "|".join(MOD_TAGS), re.IGNORECASE)
+# The advanced copy ends a fixed mod with '— Unscalable Value', in the client's language
+_UNSCALABLE_RE = re.compile(r"\s+[—-]\s+(?:Unscalable Value|Ölçeklenemeyen Değer)\s*$", re.IGNORECASE)
+_UNSCALABLE_ENGLISH = " — Unscalable Value"
+# 'Attacks per Second: 1,29': a decimal comma has one or two digits after it, a thousands separator three
+_DECIMAL_COMMA_RE = re.compile(r"(?<=\d),(?=\d{1,2}(?!\d))")
+
+
+def split_trailing_tags(line: str) -> tuple[str, str]:
+    """'12% increased Attack Speed (rune)' -> ('12% increased Attack Speed', ' (rune)')."""
+    m = _TRAILING_TAGS_RE.search(line)
+    if not m or not line[:m.start()].strip():
+        return line, ""
+    return line[:m.start()], m.group(1).rstrip()
+
+
+def normalise_decimal_commas(text: str) -> str:
+    """Turn the decimal comma of a property value into a point ('1,29' -> '1.29').
+
+    Only ``Label: value`` lines are touched, so numbers inside mod lines stay exactly as copied,
+    and a comma followed by three digits ('1,234') is left alone as a thousands separator.
+    """
+    out: list[str] = []
+    for line in text.split("\n"):
+        m = _LABEL_LINE_RE.match(line.strip())
+        if m and "," in m.group(2):
+            head, sep, value = line.partition(":")
+            line = head + sep + _DECIMAL_COMMA_RE.sub(".", value)
+        out.append(line)
+    return "\n".join(out)
 
 
 class _Template:
@@ -87,6 +121,16 @@ class _Template:
             return None
 
 
+@dataclass
+class TranslatedLine:
+    source: str
+    text: str
+    known: bool  # ``text`` is the game's own English text
+    is_name: bool = False  # a name or base type line of the header
+    is_base: bool = False
+    is_flavour: bool = False
+
+
 class ItemTextTable:
     def __init__(self, data: dict[str, Any]):
         self.language = data.get("language", "")
@@ -102,13 +146,19 @@ class ItemTextTable:
 
     # -- pieces ---------------------------------------------------------------------------
     def mod_line(self, line: str) -> str | None:
+        # Templates match a whole line, so a trailing '(implicit)' / '(rune)' tag is set aside
+        # for the lookup and put back on the translated line.
+        # The '— Unscalable Value' ending is handled the same way; PoB2 reads the English one.
+        bare = _UNSCALABLE_RE.sub("", line)
+        ending = _UNSCALABLE_ENGLISH if bare != line else ""
+        body, tags = split_trailing_tags(bare)
         for tpl in self.english:
-            if tpl.apply(line) is not None:
-                return line  # the client already shows this stat in English
+            if tpl.apply(body) is not None:
+                return bare + ending  # the client already shows this stat in English
         for tpl in self.templates:
-            out = tpl.apply(line)
+            out = tpl.apply(body)
             if out is not None:
-                return out
+                return out + tags + ending
         return None
 
     def words_in(self, value: str) -> str | None:
@@ -140,14 +190,13 @@ class ItemTextTable:
         return line, False
 
     # -- whole item -----------------------------------------------------------------------
-    def translate(self, text: str) -> tuple[str, list[str]]:
-        """Return the English item and the lines the table could not translate."""
-        sections = [s.strip("\n") for s in text.replace("\r\n", "\n").split(SECTION_SEP)]
-        out_sections: list[str] = []
-        unknown: list[str] = []
-        for idx, section in enumerate(sections):
-            out_lines: list[str] = []
-            found_base = False
+    def translate_lines(self, text: str) -> list[list[TranslatedLine]]:
+        """Every non-empty line of every section, translated where the table knows it."""
+        sections: list[list[TranslatedLine]] = []
+        rarity = ""
+        mods_seen = False
+        for idx, section in enumerate(text.replace("\r\n", "\n").split(SECTION_SEP)):
+            lines: list[TranslatedLine] = []
             for raw in section.split("\n"):
                 line = raw.strip()
                 if not line:
@@ -160,34 +209,72 @@ class ItemTextTable:
                         mapped = self.item_classes.get(value.lower())
                     else:
                         mapped = self.labels.get(value.lower()) or (value if value in _RARITIES else None)
-                    if mapped is None:
-                        unknown.append(line)
-                    out_lines.append(f"{label}: {mapped or value}")
+                        rarity = mapped or value
+                    lines.append(TranslatedLine(line, f"{label}: {mapped or value}", mapped is not None))
                     continue
                 if idx == 0 and not m:
                     name, is_base = self.header_name(line)
-                    found_base = found_base or is_base
-                    out_lines.append(name)
+                    lines.append(TranslatedLine(line, name, is_base or name != line, is_base=is_base, is_name=True))
                     continue
                 if m and label:
-                    value = self.words_in(m.group(2))
-                    if value is None:
-                        unknown.append(line)
-                        value = m.group(2)
-                    out_lines.append(f"{label}: {value}".rstrip())
+                    # 'Sockets: S S' has the same letters in every language
+                    value = m.group(2) if label == "Sockets" else self.words_in(m.group(2))
+                    known = value is not None
+                    value = _DECIMAL_COMMA_RE.sub(".", m.group(2) if value is None else value)
+                    lines.append(TranslatedLine(line, f"{label}: {value}".rstrip(), known))
                     continue
                 translated = self.mod_line(line)
+                mods_seen = mods_seen or translated is not None
                 if translated is None:
-                    single = self.labels.get(line.lower())  # e.g. 'Bozulmuş' -> 'Corrupted'
-                    translated = single
-                if translated is None:
-                    unknown.append(line)
-                    translated = line
-                out_lines.append(translated)
-            if idx == 0 and not found_base:
-                unknown.append("(no known base type in the item header)")
-            out_sections.append("\n".join(out_lines))
-        return f"\n{SECTION_SEP}\n".join(out_sections).strip(), unknown
+                    translated = self.labels.get(line.lower())  # e.g. 'Bozulmuş' -> 'Corrupted'
+                lines.append(TranslatedLine(line, translated or line, translated is not None))
+            sections.append(lines)
+        if rarity == "Unique" and mods_seen:
+            self._mark_flavour_text(sections)
+        return sections
+
+    @staticmethod
+    def _mark_flavour_text(sections: list[list[TranslatedLine]]) -> None:
+        """The last section of a unique with no known line and no number is its flavour text.
+
+        PoB2 ignores it, so it needs no translation. Only that one section is taken: an unknown
+        line anywhere else may be a mod and is still reported.
+        """
+        for lines in reversed(sections[1:]):
+            if lines and not any(ln.known or re.search(r"\d", ln.source) for ln in lines):
+                for ln in lines:
+                    ln.is_flavour = True
+                return
+
+    def translate(self, text: str) -> tuple[str, list[str]]:
+        """Return the English item and the lines the table could not translate."""
+        sections = self.translate_lines(text)
+        # An unknown name line is fine (rare names are free text), a missing base type is not
+        unknown = [ln.source for lines in sections for ln in lines if not (ln.known or ln.is_name or ln.is_flavour)]
+        if not any(ln.is_base for ln in sections[0]):
+            unknown.append("(no known base type in the item header)")
+        joined = f"\n{SECTION_SEP}\n".join("\n".join(ln.text for ln in lines) for lines in sections)
+        return joined.strip(), unknown
+
+    def correct(self, source: str, translated: str) -> str:
+        """Put the lines this table knows into another translator's answer for the same item.
+
+        The table's lines are the game's own text, so they win over a guess. Lines are matched by
+        position; in a section where the answer has another number of lines only the base type
+        line, always the last one of the header, can still be matched.
+        """
+        ours = self.translate_lines(source)
+        theirs = [[ln.strip() for ln in sec.split("\n") if ln.strip()] for sec in translated.split(SECTION_SEP)]
+        if len(ours) != len(theirs):
+            return translated
+        out: list[str] = []
+        for idx, (known_lines, lines) in enumerate(zip(ours, theirs)):
+            if len(known_lines) == len(lines):
+                lines = [ln.text if ln.known else other for ln, other in zip(known_lines, lines)]
+            elif idx == 0 and lines and known_lines and known_lines[-1].is_base:
+                lines = [*lines[:-1], known_lines[-1].text]
+            out.append("\n".join(lines))
+        return f"\n{SECTION_SEP}\n".join(out).strip()
 
 
 # English words that can stay in a translated value ('(augmented)', 'Level 28', currencies...)

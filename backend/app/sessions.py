@@ -22,6 +22,22 @@ def default_character_memory() -> dict[str, Any]:
     }
 
 
+TITLE_MAX_CHARS = 46
+
+
+def _title_from_text(text: str, limit: int = TITLE_MAX_CHARS) -> str:
+    """Session title from the user's first message: its first line, cut at a word boundary."""
+    lines = (text or "").split("Item Class:")[0].strip().splitlines()
+    clean = " ".join(lines[0].split()) if lines else ""
+    if len(clean) <= limit:
+        return clean
+    head = clean[:limit]
+    # Cut at the last space unless that would throw away most of the title (one very long word).
+    if not clean[limit].isspace() and " " in head[limit // 2 :]:
+        head = head[: head.rindex(" ")]
+    return head.rstrip(" ,;:.-") + "…"
+
+
 class SessionStore:
     """SQLite store for persistent personal PoE 2 build environments, sessions, and character memory."""
 
@@ -83,8 +99,19 @@ class SessionStore:
                 )
                 """
             )
+            # Item comparison cards shown with an answer
+            message_cols = {row["name"] for row in conn.execute("PRAGMA table_info(messages)").fetchall()}
+            if "comparisons_json" not in message_cols:
+                conn.execute("ALTER TABLE messages ADD COLUMN comparisons_json TEXT NOT NULL DEFAULT '[]'")
+            # The thinking steps shown above an answer
+            if "statuses_json" not in message_cols:
+                conn.execute("ALTER TABLE messages ADD COLUMN statuses_json TEXT NOT NULL DEFAULT '[]'")
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_messages_session ON messages(session_id, created_at)"
+            )
+            # The build guide file added to an environment (or to one General session)
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS build_guides (owner TEXT PRIMARY KEY, guide_json TEXT NOT NULL)"
             )
 
     def _row_to_session(
@@ -254,7 +281,36 @@ class SessionStore:
     def delete_session(self, session_id: str) -> bool:
         with self._connect() as conn:
             cur = conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
+            conn.execute(
+                "DELETE FROM build_guides WHERE owner = ? OR owner LIKE 'env:%' "
+                "AND substr(owner, 5) NOT IN (SELECT env_key FROM sessions)",
+                (f"session:{session_id}",),
+            )
         return cur.rowcount > 0
+
+    @staticmethod
+    def _guide_owner(session: dict[str, Any]) -> str:
+        """Every chat of a build environment shares its guide; General chats have nothing in common."""
+        env = session.get("env_key") or "general"
+        return f"session:{session['id']}" if env == "general" else f"env:{env}"
+
+    def get_guide(self, session: dict[str, Any]) -> dict[str, Any] | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT guide_json FROM build_guides WHERE owner = ?", (self._guide_owner(session),)
+            ).fetchone()
+        return json.loads(row["guide_json"]) if row else None
+
+    def set_guide(self, session: dict[str, Any], guide: dict[str, Any] | None) -> None:
+        owner = self._guide_owner(session)
+        with self._connect() as conn:
+            if guide is None:
+                conn.execute("DELETE FROM build_guides WHERE owner = ?", (owner,))
+            else:
+                conn.execute(
+                    "INSERT OR REPLACE INTO build_guides (owner, guide_json) VALUES (?, ?)",
+                    (owner, json.dumps(guide, ensure_ascii=False)),
+                )
 
     def set_agy_state(
         self,
@@ -274,7 +330,7 @@ class SessionStore:
     def get_messages(self, session_id: str) -> list[dict[str, Any]]:
         with self._connect() as conn:
             rows = conn.execute(
-                "SELECT id, role, content, sources_json, created_at FROM messages WHERE session_id = ? ORDER BY created_at ASC",
+                "SELECT id, role, content, sources_json, comparisons_json, statuses_json, created_at FROM messages WHERE session_id = ? ORDER BY created_at ASC",
                 (session_id,),
             ).fetchall()
         msgs = []
@@ -283,12 +339,22 @@ class SessionStore:
                 sources = json.loads(r["sources_json"])
             except Exception:
                 sources = []
+            try:
+                comparisons = json.loads(r["comparisons_json"])
+            except Exception:
+                comparisons = []
+            try:
+                statuses = json.loads(r["statuses_json"])
+            except Exception:
+                statuses = []
             msgs.append(
                 {
                     "id": r["id"],
                     "role": r["role"],
                     "content": r["content"],
                     "sources": sources,
+                    "comparisons": comparisons,
+                    "statuses": statuses,
                     "created_at": r["created_at"],
                 }
             )
@@ -300,13 +366,21 @@ class SessionStore:
         role: str,
         content: str,
         sources: list[dict[str, str]] | None = None,
+        comparisons: list[dict[str, Any]] | None = None,
+        statuses: list[str] | None = None,
     ) -> dict[str, Any]:
         now = time.time()
         mid = str(uuid.uuid4())
         with self._connect() as conn:
             conn.execute(
-                "INSERT INTO messages (id, session_id, role, content, sources_json, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-                (mid, session_id, role, content, json.dumps(sources or [], ensure_ascii=False), now),
+                "INSERT INTO messages (id, session_id, role, content, sources_json, comparisons_json, statuses_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    mid, session_id, role, content,
+                    json.dumps(sources or [], ensure_ascii=False),
+                    json.dumps(comparisons or [], ensure_ascii=False),
+                    json.dumps(statuses or [], ensure_ascii=False),
+                    now,
+                ),
             )
             conn.execute("UPDATE sessions SET updated_at = ? WHERE id = ?", (now, session_id))
         return {
@@ -381,8 +455,7 @@ class SessionStore:
 
         new_title = None
         if session["title"] in {"New Build Session", "Yeni Build Oturumu"} and user_text_for_title:
-            first_line = user_text_for_title.split("Item Class:")[0].strip().splitlines()[0]
-            clean_title = " ".join(first_line.split())[:46]
+            clean_title = _title_from_text(user_text_for_title)
             if clean_title:
                 new_title = clean_title
                 changed = True
