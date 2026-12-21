@@ -62,7 +62,7 @@ from app.pob_parser import (
 )
 from app.sessions import session_store
 from app.tools.trade import build_trade_search_link
-from app.updater import apply_update, check_update_status, clear_restart_flag
+from app.updater import apply_update, check_update_status, clear_restart_flag, trigger_restart
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -1847,6 +1847,16 @@ async def apply_update_endpoint():
     if result["status"] == "busy":
         raise HTTPException(status_code=409, detail=result["message"])
     return result
+
+
+@app.post("/api/update/restart", dependencies=[Depends(_same_site_request)])
+async def restart_after_update_endpoint():
+    result = trigger_restart()
+    status = result["status"]
+    if status != "restarting":
+        code = 409 if status in ("busy", "not_pending") else (400 if status == "unsupported" else 500)
+        raise HTTPException(status_code=code, detail=result["message"])
+    return {"restarting": True, "target_version": result["target_version"]}
 
 
 # Serve static exported Next.js frontend when running as a single-server desktop app

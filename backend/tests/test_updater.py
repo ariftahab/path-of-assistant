@@ -198,6 +198,54 @@ def test_update_route_blocks_cross_origin():
     client = TestClient(main_mod.app)
     res = client.post("/api/update", headers={"Origin": "https://evil.example"})
     assert res.status_code == 403
+    res_restart = client.post("/api/update/restart", headers={"Origin": "https://evil.example"})
+    assert res_restart.status_code == 403
+
+
+def test_trigger_restart_checks_flag_platform_and_spawns_launcher(tmp_path, monkeypatch):
+    monkeypatch.setattr(updater.sys, "platform", "win32")
+    spawned = []
+    monkeypatch.setattr(updater.subprocess, "Popen", lambda cmd, **kw: spawned.append((cmd, kw)))
+
+    assert updater.trigger_restart(tmp_path)["status"] == "not_pending"
+
+    flag = tmp_path / updater.RESTART_FLAG
+    flag.parent.mkdir(parents=True)
+    flag.write_text("restart", encoding="utf-8")
+    assert updater.trigger_restart(tmp_path)["status"] == "unsupported"
+
+    launcher = tmp_path / "launch_app.ps1"
+    launcher.write_text("# launcher\n", encoding="utf-8")
+    main_py = tmp_path / "backend" / "app" / "main.py"
+    main_py.parent.mkdir(parents=True)
+    main_py.write_text('version="1.8.2"\n', encoding="utf-8")
+
+    monkeypatch.setattr(updater.sys, "platform", "linux")
+    assert updater.can_restart(tmp_path) is False
+    assert updater.trigger_restart(tmp_path)["status"] == "unsupported"
+
+    monkeypatch.setattr(updater.sys, "platform", "win32")
+    assert updater.can_restart(tmp_path) is True
+    res = updater.trigger_restart(tmp_path)
+    assert res["status"] == "restarting" and res["target_version"] == "1.8.2"
+    assert len(spawned) == 1
+    cmd, kw = spawned[0]
+    assert str(launcher) in cmd and "-NoBrowser" in cmd
+    assert kw["cwd"] == str(tmp_path) and kw["close_fds"] is True
+
+
+def test_restart_route_maps_status_codes(monkeypatch):
+    client = TestClient(main_mod.app)
+    monkeypatch.setattr(
+        main_mod, "trigger_restart", lambda: {"status": "not_pending", "message": "No restart is pending.", "target_version": None}
+    )
+    assert client.post("/api/update/restart").status_code == 409
+
+    monkeypatch.setattr(
+        main_mod, "trigger_restart", lambda: {"status": "restarting", "message": "Restarting…", "target_version": "1.8.2"}
+    )
+    res = client.post("/api/update/restart")
+    assert res.status_code == 200 and res.json() == {"restarting": True, "target_version": "1.8.2"}
 
 
 @pytest.mark.anyio

@@ -10,6 +10,7 @@ import {
   Heart,
   Loader2,
   RefreshCw,
+  RotateCw,
   Settings,
   X,
 } from "lucide-react";
@@ -23,12 +24,14 @@ import {
   UpdateStatus,
   checkForUpdates,
   getAppSettings,
+  restartApp,
   runAppUpdate,
   setCliFallback,
   setCliModel,
   setCliProvider,
   setOpenInAppWindow,
   setPriceCheckEnabled,
+  waitForServerRestart,
 } from "@/lib/settings";
 
 const IDLE_UPDATE: UpdateStatus = {
@@ -50,6 +53,7 @@ export default function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
   const [error, setError] = useState<string | null>(null);
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus>(IDLE_UPDATE);
   const [updating, setUpdating] = useState(false);
+  const [restarting, setRestarting] = useState(false);
   const [updateResult, setUpdateResult] = useState<UpdateResult | null>(null);
 
   useEffect(() => {
@@ -80,14 +84,52 @@ export default function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
   const currentVersion = updateStatus.current;
 
   const handleRecheck = async () => {
-    if (updateStatus.state === "checking" || updating) return;
+    if (updateStatus.state === "checking" || updating || restarting) return;
     setUpdateResult(null);
     setUpdateStatus((prev) => ({ ...prev, state: "checking", message: null }));
     setUpdateStatus(await checkForUpdates(true));
   };
 
+  const handleRestart = async () => {
+    if (restarting || updating) return;
+    setRestarting(true);
+    setUpdateResult({
+      status: "updated",
+      method: updateStatus.mode ?? "zip",
+      previous_version: currentVersion ?? "",
+      version: updateStatus.latest ?? currentVersion ?? "",
+      restart_required: true,
+      can_restart: true,
+      warnings: [],
+      release_url: updateStatus.release_url,
+      message: "Restarting Path of Assistant… This window will reload automatically.",
+    });
+    try {
+      const { target_version } = await restartApp();
+      const ready = await waitForServerRestart(currentVersion, target_version);
+      if (ready) {
+        window.location.reload();
+        return;
+      }
+      throw new Error("Restart timed out. Close this window and open Path of Assistant again.");
+    } catch (err) {
+      setRestarting(false);
+      setUpdateResult({
+        status: "failed",
+        method: updateStatus.mode ?? "zip",
+        previous_version: currentVersion ?? "",
+        version: updateStatus.latest ?? currentVersion ?? "",
+        restart_required: true,
+        can_restart: updateStatus.can_restart,
+        warnings: [],
+        release_url: updateStatus.release_url,
+        message: err instanceof Error ? err.message : "Could not restart Path of Assistant.",
+      });
+    }
+  };
+
   const handleUpdate = async () => {
-    if (updating) return;
+    if (updating || restarting) return;
     setUpdating(true);
     setUpdateResult(null);
     try {
@@ -99,6 +141,7 @@ export default function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
           state: result.restart_required ? "restart_pending" : "up_to_date",
           latest: result.version,
           release_url: result.release_url,
+          can_restart: result.can_restart,
           message: null,
         }));
       }
@@ -390,10 +433,25 @@ export default function SettingsModal({ isOpen, onClose }: SettingsModalProps) {
                   {updating ? "Updating…" : "Update"}
                 </button>
               )}
+              {updateStatus.state === "restart_pending" && updateStatus.can_restart && (
+                <button
+                  type="button"
+                  onClick={handleRestart}
+                  disabled={restarting || updating}
+                  className="inline-flex items-center gap-1 rounded border border-[#dfba78]/80 bg-[#6e4a1f] px-2 py-1 text-[11px] font-semibold text-[#f3e9dc] transition hover:bg-[#845a25] disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {restarting ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <RotateCw className="h-3 w-3" />
+                  )}
+                  {restarting ? "Restarting…" : "Restart"}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handleRecheck}
-                disabled={updateStatus.state === "checking" || updating}
+                disabled={updateStatus.state === "checking" || updating || restarting}
                 title="Check for updates"
                 aria-label="Check for updates"
                 className="inline-flex items-center gap-1 text-xs text-[#9c8985] transition hover:text-[#dfba78] disabled:opacity-50"

@@ -51,6 +51,7 @@ export interface UpdateStatus {
   latest: string | null;
   release_url: string;
   mode?: "git" | "zip";
+  can_restart?: boolean;
   message: string | null;
 }
 
@@ -60,6 +61,7 @@ export interface UpdateResult {
   previous_version: string;
   version: string;
   restart_required: boolean;
+  can_restart?: boolean;
   warnings: string[];
   release_url: string;
   message: string;
@@ -85,6 +87,41 @@ export async function runAppUpdate(): Promise<UpdateResult> {
   const res = await fetch(`${API_BASE}/api/update`, { method: "POST" });
   if (!res.ok) throw new Error(await readError(res, "Update failed."));
   return res.json();
+}
+
+export async function restartApp(): Promise<{ restarting: boolean; target_version: string | null }> {
+  const res = await fetch(`${API_BASE}/api/update/restart`, { method: "POST" });
+  if (!res.ok) throw new Error(await readError(res, "Could not restart Path of Assistant."));
+  return res.json();
+}
+
+export async function waitForServerRestart(
+  previousVersion: string | null,
+  targetVersion: string | null,
+  timeoutMs = 90_000,
+): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  let sawDown = false;
+  await new Promise((resolve) => setTimeout(resolve, 1500));
+  while (Date.now() < deadline) {
+    try {
+      const res = await fetch(`${API_BASE}/api/health`, { cache: "no-store" });
+      if (res.ok) {
+        const body = (await res.json()) as { version?: string };
+        const switchedVersion =
+          Boolean(targetVersion) &&
+          body.version === targetVersion &&
+          targetVersion !== previousVersion;
+        if (sawDown || switchedVersion) return true;
+      } else {
+        sawDown = true;
+      }
+    } catch {
+      sawDown = true;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 750));
+  }
+  return false;
 }
 
 async function saveSettings(patch: Record<string, unknown>): Promise<AppSettings> {

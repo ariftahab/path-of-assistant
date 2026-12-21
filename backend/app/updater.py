@@ -72,7 +72,7 @@ PROTECTED_DATA_PREFIXES = (
 
 _SEMVER_RE = re.compile(r"^(\d+)\.(\d+)(?:\.(\d+))?$")
 _APP_VERSION_RE = re.compile(r'^\s*version="([^"]+)"', re.MULTILINE)
-RESTART_MESSAGE = "Close this window and open Path of Assistant again to finish the update."
+RESTART_MESSAGE = "Restart Path of Assistant to finish the update."
 # Left behind by an update until the server restarts; launch_app.ps1 reads it. Contains "pip" when
 # the Python packages must be installed while the server (which locks them on Windows) is stopped.
 RESTART_FLAG = "backend/data/update_pending.txt"
@@ -126,6 +126,52 @@ def version_on_disk(root: Path = PROJECT_ROOT) -> str | None:
 
 def restart_pending(root: Path = PROJECT_ROOT) -> bool:
     return (root / RESTART_FLAG).is_file()
+
+
+def can_restart(root: Path = PROJECT_ROOT) -> bool:
+    return sys.platform == "win32" and (root / "launch_app.ps1").is_file()
+
+
+def trigger_restart(root: Path = PROJECT_ROOT) -> dict[str, Any]:
+    """Spawn launch_app.ps1 detached without opening a new browser window."""
+    if _update_lock.locked():
+        return {"status": "busy", "message": "An update is still running.", "target_version": None}
+    if not restart_pending(root):
+        return {"status": "not_pending", "message": "No restart is pending.", "target_version": None}
+    if not can_restart(root):
+        return {
+            "status": "unsupported",
+            "message": "In-app restart is only supported on Windows.",
+            "target_version": None,
+        }
+
+    powershell = shutil.which("powershell.exe") or shutil.which("powershell") or "powershell.exe"
+    launcher = root / "launch_app.ps1"
+    creationflags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        subprocess.Popen(
+            [
+                powershell,
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-WindowStyle",
+                "Hidden",
+                "-File",
+                str(launcher),
+                "-NoBrowser",
+            ],
+            cwd=str(root),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=creationflags,
+            close_fds=True,
+        )
+    except OSError as exc:
+        return {"status": "failed", "message": f"Could not start the launcher: {exc}", "target_version": None}
+
+    return {"status": "restarting", "message": "Restarting…", "target_version": version_on_disk(root)}
 
 
 def clear_restart_flag(root: Path = PROJECT_ROOT) -> None:
@@ -208,6 +254,7 @@ async def check_update_status(
             "latest": version_on_disk(root),
             "release_url": f"{GITHUB_REPO_URL}/releases",
             "mode": _install_mode(root),
+            "can_restart": can_restart(root),
             "message": RESTART_MESSAGE,
         }
 
@@ -515,7 +562,12 @@ async def apply_update(current_version: str, root: Path = PROJECT_ROOT) -> dict[
 
     async with _update_lock:
         if restart_pending(root):
-            return result("failed", f"An update is already installed. {RESTART_MESSAGE}", restart_required=True)
+            return result(
+                "failed",
+                f"An update is already installed. {RESTART_MESSAGE}",
+                restart_required=True,
+                can_restart=can_restart(root),
+            )
         release, err = await _fetch_latest_release(current_version)
         if err or not release:
             return result("failed", err or "Could not check GitHub for updates.")
@@ -555,6 +607,7 @@ async def apply_update(current_version: str, root: Path = PROJECT_ROOT) -> dict[
             f"Updated to v{version}. {RESTART_MESSAGE}",
             version=version,
             restart_required=True,
+            can_restart=can_restart(root),
             warnings=warnings,
             release_url=release_url,
         )
