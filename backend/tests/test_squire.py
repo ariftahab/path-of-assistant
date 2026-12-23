@@ -578,3 +578,59 @@ Item Level: 75
     dps_2h_only = calculate_squire_dps({"mainHand": two_h}, {"ascendancy": "Knight"})
     assert dps_both["estimated_dps"] == dps_2h_only["estimated_dps"]
     assert "Dual-wield (+10% AS)" not in dps_both["breakdown"]["contributors"]
+
+
+def test_squire_socketed_skills_import_api_and_context(tmp_path, monkeypatch):
+    from app.squire import format_squire_context, squire_skills_from_build
+
+    loaded_build = {
+        "ascendancy": "Knight",
+        "skills": [
+            {
+                "name": "Summon Squire",
+                "supports": [
+                    {"name": "Tempest Bell", "level": 19, "quality": 20},
+                    {"name": "Whirling Assault", "level": 19, "quality": 20},
+                    {"name": "Rapid Attacks II", "level": 1, "quality": 0},
+                ],
+            }
+        ],
+    }
+    imported = squire_skills_from_build(loaded_build)
+    assert [(s["name"], s["kind"]) for s in imported] == [
+        ("Tempest Bell", "skill"),
+        ("Whirling Assault", "skill"),
+        ("Rapid Attacks II", "support"),
+    ]
+
+    store = SessionStore(tmp_path / "sessions.db")
+    monkeypatch.setattr(main_mod, "session_store", store)
+    session = store.create_session(title="Knight Skills", env_key="knight-skills", env_title="Knight")
+    client = TestClient(main_mod.app)
+
+    skills_payload = [
+        {"name": "Tempest Bell", "kind": "skill", "level": 19, "quality": 20},
+        {"name": "Whirling Assault", "kind": "skill", "level": 19, "quality": 20},
+        {"name": "Whispers of the Damned", "kind": "skill", "level": 18, "quality": 20},
+        {"name": "Rapid Attacks II", "kind": "support", "level": 1, "quality": 0},
+        {"name": "Ancestral Call II", "kind": "support", "level": 1, "quality": 0},
+    ]
+    res = client.post("/api/squire/skills", json={"session_id": session["id"], "skills": skills_payload})
+    assert res.status_code == 200
+    body = res.json()
+    assert len(body["skills"]) == 5
+    assert body["config"]["recent_skills"] == 3
+    assert body["dps"]["breakdown"]["more_damage_pct"] == 60.0
+
+    ctx = format_squire_context({}, None, None, body["skills"])
+    assert "Active: Tempest Bell (Lv 19/20%), Whirling Assault (Lv 19/20%), Whispers of the Damned (Lv 18/20%)" in ctx
+    assert "Supports: Rapid Attacks II (Lv 1), Ancestral Call II (Lv 1)" in ctx
+
+    h1 = _compute_context_hash({}, {"ascendancy": "Knight"}, "wiki_only", squire_skills=skills_payload[:1])
+    h2 = _compute_context_hash({}, {"ascendancy": "Knight"}, "wiki_only", squire_skills=skills_payload)
+    assert h1 != h2
+
+    # Clearing Squire items preserves saved socketed skills.
+    cleared = client.delete("/api/squire/item", params={"session_id": session["id"]})
+    assert cleared.status_code == 200
+    assert len(cleared.json()["skills"]) == 5

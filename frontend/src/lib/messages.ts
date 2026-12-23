@@ -314,6 +314,10 @@ export const MESSAGES = table({
   "equip.squire_skill_dmg": ["Skill Dmg %", "Yetenek Hasar %", "Skill-Schaden %", "Dégâts comp. %", "Daño hab. %", "Dano hab. %", "Урон умения %", "スキル倍率 %", "스킬 피해 %", "技能傷害 %"],
   "equip.squire_skill_spd": ["Speed %", "Hız %", "Tempo %", "Vitesse %", "Velocidad %", "Velocidade %", "Скорость %", "速度 %", "속도 %", "速度 %"],
   "equip.squire_recent_skills": ["Skills (8s)", "Yetenek (8sn)", "Skills (8s)", "Comp. (8s)", "Hab. (8s)", "Hab. (8s)", "Умения (8с)", "スキル(8秒)", "스킬 (8초)", "技能 (8秒)"],
+  "equip.squire_skills": ["Summon Squire Sockets", "Summon Squire Yuvaları", "Summon-Squire-Sockel", "Châsses Summon Squire", "Engarces de Summon Squire", "Encaixes de Summon Squire", "Гнёзда Summon Squire", "Summon Squireソケット", "Summon Squire 홈", "Summon Squire 插槽"],
+  "equip.squire_skill_placeholder": ["Gem name (e.g. Whirling Assault, Rapid Attacks II)", "Taş adı (ör. Whirling Assault, Rapid Attacks II)", "Gemmenname (z. B. Whirling Assault, Rapid Attacks II)", "Nom de gemme (ex. Whirling Assault, Rapid Attacks II)", "Nombre de gema (ej. Whirling Assault, Rapid Attacks II)", "Nome da gema (ex. Whirling Assault, Rapid Attacks II)", "Название камня (напр. Whirling Assault, Rapid Attacks II)", "ジェム名 (例: Whirling Assault, Rapid Attacks II)", "젬 이름 (예: Whirling Assault, Rapid Attacks II)", "寶石名稱（例如 Whirling Assault, Rapid Attacks II）"],
+  "equip.squire_kind_skill": ["Skill", "Yetenek", "Skill", "Compétence", "Habilidad", "Habilidade", "Умение", "スキル", "스킬", "技能"],
+  "equip.squire_kind_support": ["Support", "Destek", "Support", "Soutien", "Apoyo", "Suporte", "Поддержка", "サポート", "보조", "輔助"],
 
   // Item card
   "item.rune": ["Socketed rune: {name}", "Takılı rün: {name}", "Eingesetzte Rune: {name}", "Rune enchâssée : {name}", "Runa engarzada: {name}", "Runa encaixada: {name}", "Вставленная руна: {name}", "装着ルーン: {name}", "장착된 룬: {name}", "已鑲嵌符文：{name}"],

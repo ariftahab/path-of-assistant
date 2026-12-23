@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { BookOpen, ChevronDown, ChevronUp, ClipboardPaste, GripVertical, Loader2, Shield, Sparkles, X } from "lucide-react";
+import { BookOpen, ChevronDown, ChevronUp, ClipboardPaste, GripVertical, Loader2, Plus, Shield, Sparkles, X } from "lucide-react";
 import { useI18n, useLocalizedGameTexts } from "@/lib/i18n";
 import { errorText } from "@/lib/translate";
 import {
@@ -11,6 +11,7 @@ import {
   MobalyticsItem,
   SquireConfig,
   SquireDps,
+  SquireSkill,
   deleteBuildGuide,
   deleteSquireItem,
   getBuildGuide,
@@ -19,6 +20,7 @@ import {
   setBuildGuideStage,
   setSquireConfig,
   setSquireItem,
+  setSquireSkills,
   uploadBuildGuide,
 } from "@/lib/api";
 import ItemAdvicePopover from "./ItemAdvicePopover";
@@ -218,6 +220,11 @@ export default function EquipmentPaperdoll({
   const [pickedSet, setPickedSet] = useState<number | null>(null);
   const [view, setView] = useState<"character" | "squire">("character");
   const [squireItems, setSquireItems] = useState<MobalyticsItem[]>([]);
+  const [squireSkills, setSquireSkillsState] = useState<SquireSkill[]>([]);
+  const [newSkillName, setNewSkillName] = useState("");
+  const [newSkillKind, setNewSkillKind] = useState<"skill" | "support">("skill");
+  const [newSkillLevel, setNewSkillLevel] = useState(20);
+  const [newSkillQuality, setNewSkillQuality] = useState(0);
   const [squireConfig, setSquireConfigState] = useState<SquireConfig>(DEFAULT_SQUIRE_CONFIG);
   const [squireDps, setSquireDps] = useState<SquireDps | null>(null);
   const [squireDetailsOpen, setSquireDetailsOpen] = useState(false);
@@ -241,6 +248,7 @@ export default function EquipmentPaperdoll({
     setSelectedSquire(null);
     setSquirePasteSlot(null);
     setSquireRawText("");
+    setNewSkillName("");
     setSquireConfigState(DEFAULT_SQUIRE_CONFIG);
     setSquireError(null);
     if (sessionId) {
@@ -251,17 +259,20 @@ export default function EquipmentPaperdoll({
         .then((state) => {
           if (!current) return;
           setSquireItems(state.items ?? []);
+          setSquireSkillsState(state.skills ?? []);
           if (state.config) setSquireConfigState(state.config);
           setSquireDps(state.dps ?? null);
         })
         .catch(() => {
           if (!current) return;
           setSquireItems([]);
+          setSquireSkillsState([]);
           setSquireConfigState(DEFAULT_SQUIRE_CONFIG);
           setSquireDps(null);
         });
     } else {
       setSquireItems([]);
+      setSquireSkillsState([]);
       setSquireDps(null);
     }
     return () => {
@@ -310,11 +321,39 @@ export default function EquipmentPaperdoll({
     if (!sessionId) return;
     try {
       const state = await setSquireConfig(sessionId, next);
+      setSquireSkillsState(state.skills ?? []);
       setSquireConfigState(state.config);
       setSquireDps(state.dps ?? null);
     } catch (err) {
       setSquireError(err instanceof Error ? err.message : String(err));
     }
+  };
+
+  const handleSaveSquireSkills = async (next: SquireSkill[]) => {
+    if (!sessionId || squireBusy) return;
+    setSquireBusy(true);
+    setSquireError(null);
+    try {
+      const state = await setSquireSkills(sessionId, next);
+      setSquireSkillsState(state.skills ?? []);
+      if (state.config) setSquireConfigState(state.config);
+      setSquireDps(state.dps ?? null);
+    } catch (err) {
+      setSquireError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSquireBusy(false);
+    }
+  };
+
+  const handleAddSquireSkill = () => {
+    const trimmed = newSkillName.trim();
+    if (!trimmed || squireSkills.length >= 5) return;
+    const next: SquireSkill[] = [
+      ...squireSkills,
+      { name: trimmed, kind: newSkillKind, level: newSkillLevel, quality: newSkillQuality },
+    ];
+    setNewSkillName("");
+    void handleSaveSquireSkills(next);
   };
 
   const changeGuide = async (change: (sid: string) => Promise<BuildGuide | null>) => {
@@ -702,6 +741,98 @@ export default function EquipmentPaperdoll({
                   className="rounded border border-[#6e2424] bg-[#1c0c0d] px-2 py-0.5 text-[#f2a7a7] transition hover:border-[#c94a4a] disabled:opacity-50"
                 >
                   {t("equip.squire_remove")}
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="mx-auto mt-2.5 w-full max-w-[396px] rounded-lg border border-[#3a2618] bg-[#0e090a]/95 px-3 py-2 text-[11px]">
+            <div className="mb-1.5 flex items-center justify-between text-[10px] font-medium uppercase tracking-wide text-[#9c8985]">
+              <span>{t("equip.squire_skills")}</span>
+              <span className="font-mono text-[#dfba78]">{squireSkills.length}/5</span>
+            </div>
+            {squireSkills.length > 0 && (
+              <div className="mb-1.5 space-y-1">
+                {squireSkills.map((gem, idx) => (
+                  <div
+                    key={`${gem.name}-${idx}`}
+                    className="flex items-center justify-between gap-2 rounded border border-[#2c1d18] bg-[#140d0c] px-2 py-1 text-[11px]"
+                  >
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <span
+                        className={`shrink-0 rounded px-1 py-px text-[9px] font-semibold uppercase ${
+                          gem.kind === "support"
+                            ? "bg-[#1a2433] text-[#8ab4f8]"
+                            : "bg-[#2a1f10] text-[#f3dca4]"
+                        }`}
+                      >
+                        {t(gem.kind === "support" ? "equip.squire_kind_support" : "equip.squire_kind_skill")}
+                      </span>
+                      <span className="truncate text-[#f3e9dc]">{gem.name}</span>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1.5 font-mono text-[10px] text-[#9c8985]">
+                      <span>
+                        {gem.level}
+                        {gem.quality > 0 ? ` / ${gem.quality}%` : ""}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={squireBusy}
+                        onClick={() => void handleSaveSquireSkills(squireSkills.filter((_, i) => i !== idx))}
+                        className="text-[#9c8985] hover:text-[#f2a7a7] disabled:opacity-50"
+                        aria-label={t("equip.squire_remove")}
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+            {squireSkills.length < 5 && (
+              <div className="flex items-center gap-1">
+                <select
+                  value={newSkillKind}
+                  onChange={(e) => setNewSkillKind(e.target.value === "support" ? "support" : "skill")}
+                  className="rounded border border-[#3a2618] bg-[#070506] px-1 py-1 text-[10px] text-[#f3e9dc] focus:border-[#dfba78] focus:outline-none"
+                >
+                  <option value="skill">{t("equip.squire_kind_skill")}</option>
+                  <option value="support">{t("equip.squire_kind_support")}</option>
+                </select>
+                <input
+                  type="text"
+                  value={newSkillName}
+                  onChange={(e) => setNewSkillName(e.target.value)}
+                  onKeyDown={(e) => e.key === "Enter" && handleAddSquireSkill()}
+                  placeholder={t("equip.squire_skill_placeholder")}
+                  className="min-w-0 flex-1 rounded border border-[#3a2618] bg-[#070506] px-1.5 py-1 text-[10px] text-[#f3e9dc] placeholder:text-[#695552] focus:border-[#dfba78] focus:outline-none"
+                />
+                <input
+                  type="number"
+                  min={1}
+                  max={40}
+                  value={newSkillLevel}
+                  onChange={(e) => setNewSkillLevel(Math.max(1, Math.min(40, Number(e.target.value) || 20)))}
+                  title="Level"
+                  className="w-10 rounded border border-[#3a2618] bg-[#070506] px-1 py-1 font-mono text-[10px] text-[#f3e9dc] focus:border-[#dfba78] focus:outline-none"
+                />
+                <input
+                  type="number"
+                  min={0}
+                  max={30}
+                  value={newSkillQuality}
+                  onChange={(e) => setNewSkillQuality(Math.max(0, Math.min(30, Number(e.target.value) || 0)))}
+                  title="Quality %"
+                  className="w-10 rounded border border-[#3a2618] bg-[#070506] px-1 py-1 font-mono text-[10px] text-[#f3e9dc] focus:border-[#dfba78] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  disabled={squireBusy || !newSkillName.trim() || !sessionId}
+                  onClick={handleAddSquireSkill}
+                  className="rounded border border-[#5c4527] bg-[#18110a] p-1 text-[#dfba78] transition hover:border-[#dfba78] disabled:opacity-50"
+                  aria-label="Add gem"
+                >
+                  <Plus className="h-3.5 w-3.5" />
                 </button>
               </div>
             )}

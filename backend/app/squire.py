@@ -359,6 +359,100 @@ def extract_squire_config(stored: dict[str, Any] | None) -> dict[str, Any]:
     return default_squire_config()
 
 
+MAX_SQUIRE_SKILLS = 5
+_ROMAN_TIER_RE = re.compile(r"\s+(?:I|II|III|IV|V)$")
+_SUPPORT_MORE_DMG_RE = re.compile(
+    r"(\d+(?:\.\d+)?)%\s+(more|less)\s+(?:Attack\s+|Melee\s+|Physical\s+|Elemental\s+)?Damage\b",
+    re.IGNORECASE,
+)
+_SUPPORT_MORE_AS_RE = re.compile(
+    r"(\d+(?:\.\d+)?)%\s+(more|less)\s+Attack\s+Speed\b",
+    re.IGNORECASE,
+)
+
+
+def normalize_squire_skills(raw: list[Any] | None) -> list[dict[str, Any]]:
+    if not isinstance(raw, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for entry in raw:
+        if not isinstance(entry, dict):
+            continue
+        name = str(entry.get("name") or "").strip()[:60]
+        if not name:
+            continue
+        kind = "support" if str(entry.get("kind") or "").strip().lower() == "support" else "skill"
+        try:
+            level = max(1, min(40, int(round(float(entry.get("level", 20))))))
+        except (TypeError, ValueError):
+            level = 20
+        try:
+            quality = max(0, min(30, int(round(float(entry.get("quality", 0))))))
+        except (TypeError, ValueError):
+            quality = 0
+        out.append({"name": name, "kind": kind, "level": level, "quality": quality})
+        if len(out) >= MAX_SQUIRE_SKILLS:
+            break
+    return out
+
+
+def _support_gem_index() -> dict[str, dict[str, Any]]:
+    try:
+        from app.pob_gems import load_gems
+
+        gems = load_gems() or []
+    except Exception:
+        return {}
+    return {
+        str(g.get("name") or "").strip().lower(): g
+        for g in gems
+        if isinstance(g, dict) and g.get("support") and g.get("name")
+    }
+
+
+def squire_skills_from_build(loaded_build: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """Extract skills/supports socketed inside the Summon Squire group of a PoB2 build."""
+    active = _active_build_source(loaded_build)
+    support_idx = _support_gem_index()
+    for skill in active.get("skills") or []:
+        if not isinstance(skill, dict):
+            continue
+        if "summon squire" not in str(skill.get("name") or "").lower():
+            continue
+        raw_entries: list[dict[str, Any]] = []
+        for sub in skill.get("supports") or []:
+            if not isinstance(sub, dict):
+                continue
+            name = str(sub.get("name") or "").strip()
+            if not name:
+                continue
+            low = name.lower()
+            is_support = (
+                low in support_idx
+                or bool(_ROMAN_TIER_RE.search(name))
+                or "support" in low
+            )
+            raw_entries.append(
+                {
+                    "name": name,
+                    "kind": "support" if is_support else "skill",
+                    "level": sub.get("level") or 20,
+                    "quality": sub.get("quality") or 0,
+                }
+            )
+        return normalize_squire_skills(raw_entries)
+    return []
+
+
+def merge_squire_skills(
+    loaded_build: dict[str, Any] | None,
+    stored: dict[str, Any] | None,
+) -> list[dict[str, Any]]:
+    if isinstance(stored, dict) and "_skills" in stored:
+        return normalize_squire_skills(stored.get("_skills"))
+    return squire_skills_from_build(loaded_build)
+
+
 _ALLY_MH_SHARE_RE = re.compile(
     r"Allies in your Presence gain added Attack Damage equal\s+to\s+(\d+(?:\.\d+)?)%\s+of your main hand Weapon'?s damage",
     re.IGNORECASE,
@@ -473,9 +567,15 @@ def calculate_squire_dps(
     gear: dict[str, dict[str, Any]] | None,
     loaded_build: dict[str, Any] | None = None,
     config: dict[str, Any] | None = None,
+    skills: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Calculate Squire DPS (using PoB2 MinionDPS when > 0, else a deterministic estimate)."""
+    norm_skills = normalize_squire_skills(skills)
+    active_skills = [s for s in norm_skills if s["kind"] == "skill"]
+    support_gems = [s for s in norm_skills if s["kind"] == "support"]
     cfg = normalize_squire_config(config)
+    if config is None and active_skills:
+        cfg["recent_skills"] = min(5, len(active_skills))
     squire_gear = gear if isinstance(gear, dict) else {}
     notes: list[str] = []
     contributors: list[str] = []
@@ -616,6 +716,28 @@ def calculate_squire_dps(
     inc_mult = 1.0 + increased_damage_pct / 100.0
     more_damage_pct = 20.0 * cfg["recent_skills"]
     more_mult = 1.0 + more_damage_pct / 100.0
+    support_as_mult = 1.0
+    if support_gems:
+        support_idx = _support_gem_index()
+        for sg in support_gems:
+            meta = support_idx.get(sg["name"].lower())
+            if not meta:
+                continue
+            applied = False
+            for eff in meta.get("effects") or []:
+                text = " ".join(str(eff).split())
+                for m in _SUPPORT_MORE_DMG_RE.finditer(text):
+                    pct = float(m.group(1))
+                    factor = 1.0 + pct / 100.0 if m.group(2).lower() == "more" else max(0.1, 1.0 - pct / 100.0)
+                    more_mult *= factor
+                    applied = True
+                for m in _SUPPORT_MORE_AS_RE.finditer(text):
+                    pct = float(m.group(1))
+                    factor = 1.0 + pct / 100.0 if m.group(2).lower() == "more" else max(0.1, 1.0 - pct / 100.0)
+                    support_as_mult *= factor
+                    applied = True
+            if applied:
+                contributors.append(f"Support: {sg['name']}")
 
     crit_chance_pct = min(100.0, base_crit * (1.0 + inc_crit_chance_pct / 100.0))
     crit_bonus = 1.0 * (1.0 + inc_crit_bonus_pct / 100.0)
@@ -623,7 +745,7 @@ def calculate_squire_dps(
     effective_crit_mult = 1.0 + (crit_chance_pct / 100.0) * crit_bonus
 
     average_hit = base_hit * skill_mult * inc_mult * more_mult * effective_crit_mult
-    aps = base_aps * (cfg["skill_speed_pct"] / 100.0) * (1.0 + attack_speed_pct / 100.0)
+    aps = base_aps * (cfg["skill_speed_pct"] / 100.0) * (1.0 + attack_speed_pct / 100.0) * support_as_mult
     estimated_dps = average_hit * aps
 
     if increased_damage_pct > 0:
@@ -672,14 +794,23 @@ def calculate_squire_dps(
     }
 
 
+def _format_squire_gem(entry: dict[str, Any]) -> str:
+    bits = [f"Lv {entry['level']}"]
+    if entry.get("quality"):
+        bits.append(f"{entry['quality']}%")
+    return f"{entry['name']} ({'/'.join(bits)})"
+
+
 def format_squire_context(
     gear: dict[str, dict[str, Any]] | None,
     loaded_build: dict[str, Any] | None = None,
     config: dict[str, Any] | None = None,
+    skills: list[dict[str, Any]] | None = None,
 ) -> str:
-    """Format Squire gear, DPS estimate, and Summon Squire rules for the AI prompt."""
+    """Format Squire gear, socketed gems, DPS estimate, and Summon Squire rules for the AI prompt."""
     items = ordered_squire_items(gear)
-    if not items and not has_squire_build(loaded_build):
+    norm_skills = normalize_squire_skills(skills)
+    if not items and not norm_skills and not has_squire_build(loaded_build):
         return ""
 
     lines = [
@@ -691,7 +822,7 @@ def format_squire_context(
         "PoB2's exported stats may omit this Squire gear, so treat this inventory as authoritative for what the Squire wears.",
     ]
 
-    dps = calculate_squire_dps(gear, loaded_build, config)
+    dps = calculate_squire_dps(gear, loaded_build, config, norm_skills)
     dps_val = dps["pob2_minion_dps"] if dps["source"] == "pob2" else dps["estimated_dps"]
     dps_label = "PoB2 Minion DPS" if dps["source"] == "pob2" else "Estimated Squire DPS"
     dps_bits = [
@@ -708,6 +839,16 @@ def format_squire_context(
     contribs = dps["breakdown"]["contributors"]
     if contribs:
         lines.append("- **Squire DPS scaling:** " + "; ".join(contribs))
+
+    if norm_skills:
+        active_list = [_format_squire_gem(s) for s in norm_skills if s["kind"] == "skill"]
+        support_list = [_format_squire_gem(s) for s in norm_skills if s["kind"] == "support"]
+        gem_parts: list[str] = []
+        if active_list:
+            gem_parts.append("Active: " + ", ".join(active_list))
+        if support_list:
+            gem_parts.append("Supports: " + ", ".join(support_list))
+        lines.append("- **Socketed in Summon Squire:** " + " | ".join(gem_parts))
 
     if items:
         for item in items:

@@ -1167,13 +1167,14 @@ def _compute_context_hash(
     sources_mode: str,
     squire_gear: dict[str, Any] | None = None,
     squire_config: dict[str, Any] | None = None,
+    squire_skills: list[dict[str, Any]] | None = None,
 ) -> str:
     payload = {
         "sources_mode": sources_mode,
         "memory": _format_character_memory(character_memory),
         "build": _format_compact_build(loaded_build),
     }
-    squire_block = format_squire_context(squire_gear, loaded_build, squire_config)
+    squire_block = format_squire_context(squire_gear, loaded_build, squire_config, squire_skills)
     if squire_block:
         payload["squire"] = squire_block
     raw = json.dumps(payload, sort_keys=True, ensure_ascii=False)
@@ -1386,6 +1387,7 @@ def _build_fresh_prompt(
     provider: str = "agy",
     squire_gear: dict[str, Any] | None = None,
     squire_config: dict[str, Any] | None = None,
+    squire_skills: list[dict[str, Any]] | None = None,
 ) -> str:
     """Build a full initial/fallback prompt with priority budgeting. Never truncates system prompt or latest user message."""
     latest_user_text = str(history[-1].get("content") or "")
@@ -1399,7 +1401,7 @@ def _build_fresh_prompt(
     if build_block:
         parts.append(build_block)
 
-    squire_block = format_squire_context(squire_gear, loaded_build, squire_config)
+    squire_block = format_squire_context(squire_gear, loaded_build, squire_config, squire_skills)
     if squire_block:
         parts.append(squire_block)
 
@@ -1429,6 +1431,7 @@ def _build_resumed_prompt(
     precomputed_blocks: list[str] | None = None,
     squire_gear: dict[str, Any] | None = None,
     squire_config: dict[str, Any] | None = None,
+    squire_skills: list[dict[str, Any]] | None = None,
 ) -> str:
     """Build a lightweight follow-up prompt for a resumed CLI conversation.
 
@@ -1447,7 +1450,7 @@ def _build_resumed_prompt(
         build_block = _format_compact_build(loaded_build)
         if build_block:
             delta_sections.append(build_block)
-        squire_block = format_squire_context(squire_gear, loaded_build, squire_config)
+        squire_block = format_squire_context(squire_gear, loaded_build, squire_config, squire_skills)
         if squire_block:
             delta_sections.append(squire_block)
         if delta_sections:
@@ -3319,6 +3322,7 @@ async def stream_poe2_chat(
     game_state: dict[str, Any] | None = None,
     squire_gear: dict[str, Any] | None = None,
     squire_config: dict[str, Any] | None = None,
+    squire_skills: list[dict[str, Any]] | None = None,
 ) -> AsyncGenerator[dict[str, Any], None]:
     """Answer one chat turn, saving the reply with the thinking steps shown above it."""
     # Filled as the events pass, so the reply saved at the end carries every step shown so far
@@ -3328,7 +3332,7 @@ async def stream_poe2_chat(
         _answer_chat_turn(
             history, mode, sources_mode, session_id, attached_elements, loaded_build,
             images, api_base_url, compare_items, game_state,
-            squire_gear=squire_gear, squire_config=squire_config, statuses=statuses,
+            squire_gear=squire_gear, squire_config=squire_config, squire_skills=squire_skills, statuses=statuses,
         )
     ) as events:
         async for event in events:
@@ -3352,6 +3356,7 @@ async def _answer_chat_turn(
     *,
     squire_gear: dict[str, Any] | None = None,
     squire_config: dict[str, Any] | None = None,
+    squire_skills: list[dict[str, Any]] | None = None,
     statuses: list[str],
 ) -> AsyncGenerator[dict[str, Any], None]:
     """Run the configured local CLI (`agy`, `codex`, `claude`, `opencode`, `cursor`, `copilot`, `qwen`, `amp`, or `goose`) with deterministic PoE 2 context & Build Memory."""
@@ -3600,7 +3605,12 @@ async def _answer_chat_turn(
         }
 
         current_ctx_hash = _compute_context_hash(
-            char_mem, loaded_build, sources_mode, squire_gear=squire_gear, squire_config=squire_config
+            char_mem,
+            loaded_build,
+            sources_mode,
+            squire_gear=squire_gear,
+            squire_config=squire_config,
+            squire_skills=squire_skills,
         )
         usage_out = {
             "input_tokens": 0,
@@ -3624,6 +3634,7 @@ async def _answer_chat_turn(
                 provider=for_provider,
                 squire_gear=squire_gear,
                 squire_config=squire_config,
+                squire_skills=squire_skills,
             )
 
         for idx, attempt in enumerate(attempts):
@@ -3649,6 +3660,7 @@ async def _answer_chat_turn(
                     precomputed_blocks=precomputed_blocks,
                     squire_gear=squire_gear,
                     squire_config=squire_config,
+                    squire_skills=squire_skills,
                 )
             else:
                 prompt = _fresh_prompt(att_provider)

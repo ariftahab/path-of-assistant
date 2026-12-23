@@ -1133,8 +1133,16 @@ export interface SquireDps {
   notes: string[];
 }
 
+export interface SquireSkill {
+  name: string;
+  kind: "skill" | "support";
+  level: number;
+  quality: number;
+}
+
 export interface SquireState {
   items: MobalyticsItem[];
+  skills: SquireSkill[];
   config: SquireConfig;
   dps: SquireDps;
 }
@@ -1174,6 +1182,19 @@ export async function setSquireConfig(sessionId: string, config: SquireConfig): 
   const body = await res.json().catch(() => null);
   if (!res.ok) {
     throw new Error(typeof body?.detail === "string" ? body.detail : `Could not update Squire DPS config (${res.status})`);
+  }
+  return body;
+}
+
+export async function setSquireSkills(sessionId: string, skills: SquireSkill[]): Promise<SquireState> {
+  const res = await fetch(`${API_BASE}/api/squire/skills`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ session_id: sessionId, skills }),
+  });
+  const body = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw new Error(typeof body?.detail === "string" ? body.detail : `Could not update Squire skills (${res.status})`);
   }
   return body;
 }

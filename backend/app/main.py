@@ -72,7 +72,9 @@ from app.squire import (
     extract_squire_config,
     is_two_handed_weapon,
     merge_squire_gear,
+    merge_squire_skills,
     normalize_squire_config,
+    normalize_squire_skills,
     ordered_squire_items,
     parse_squire_item,
     squire_gear_from_build,
@@ -230,6 +232,18 @@ class SquireConfigRequest(BaseModel):
     skill_damage_pct: float = Field(100.0, ge=10.0, le=2000.0)
     skill_speed_pct: float = Field(100.0, ge=10.0, le=500.0)
     recent_skills: int = Field(1, ge=0, le=5)
+
+
+class SquireSkillEntry(BaseModel):
+    name: str = Field(..., min_length=1, max_length=60)
+    kind: Literal["skill", "support"] = "skill"
+    level: int = Field(20, ge=1, le=40)
+    quality: int = Field(0, ge=0, le=30)
+
+
+class SquireSkillsRequest(BaseModel):
+    session_id: str = Field(..., min_length=1, max_length=100)
+    skills: list[SquireSkillEntry] = Field(default_factory=list, max_length=5)
 
 
 class TradeLinkRequest(BaseModel):
@@ -660,15 +674,26 @@ async def delete_build_guide_endpoint(session_id: str = Query(..., max_length=10
     return {"guide": None}
 
 
+def _squire_effective_config(raw_stored: dict[str, Any] | None, skills: list[dict[str, Any]]) -> dict[str, Any]:
+    cfg = extract_squire_config(raw_stored)
+    if not (isinstance(raw_stored, dict) and isinstance(raw_stored.get("_config"), dict)):
+        active_count = sum(1 for s in skills if s.get("kind") == "skill")
+        if active_count > 0:
+            cfg["recent_skills"] = min(5, active_count)
+    return cfg
+
+
 def _squire_payload(session: dict[str, Any], stored: dict[str, Any] | None = None) -> dict[str, Any]:
     raw_stored = stored if stored is not None else session_store.get_squire_gear(session)
     loaded_build = session.get("loaded_build")
     merged = merge_squire_gear(loaded_build, raw_stored)
-    cfg = extract_squire_config(raw_stored)
+    skills = merge_squire_skills(loaded_build, raw_stored)
+    cfg = _squire_effective_config(raw_stored, skills)
     return {
         "items": ordered_squire_items(merged),
+        "skills": skills,
         "config": cfg,
-        "dps": calculate_squire_dps(merged, loaded_build, cfg),
+        "dps": calculate_squire_dps(merged, loaded_build, cfg, skills),
     }
 
 
@@ -713,6 +738,15 @@ async def set_squire_config_endpoint(req: SquireConfigRequest):
     return _squire_payload(session, gear)
 
 
+@app.post("/api/squire/skills")
+async def set_squire_skills_endpoint(req: SquireSkillsRequest):
+    session = _guide_session(req.session_id)
+    gear = session_store.get_squire_gear(session)
+    gear["_skills"] = normalize_squire_skills([s.model_dump() for s in req.skills])
+    session_store.set_squire_gear(session, gear)
+    return _squire_payload(session, gear)
+
+
 @app.delete("/api/squire/item")
 async def delete_squire_item_endpoint(
     session_id: str = Query(..., max_length=100),
@@ -729,9 +763,13 @@ async def delete_squire_item_endpoint(
             gear.pop(target, None)
     else:
         saved_cfg = gear.get("_config")
+        saved_skills = gear.get("_skills") if "_skills" in gear else None
+        has_saved_skills = "_skills" in gear
         gear = {s: None for s in build_gear}
         if isinstance(saved_cfg, dict):
             gear["_config"] = saved_cfg
+        if has_saved_skills:
+            gear["_skills"] = saved_skills
     session_store.set_squire_gear(session, gear)
     return _squire_payload(session, gear)
 
@@ -1078,7 +1116,8 @@ async def chat_endpoint(req: ChatRequest, request: Request):
 
     raw_squire = session_store.get_squire_gear(session) if session else None
     squire_gear = merge_squire_gear(chat_build, raw_squire)
-    squire_config = extract_squire_config(raw_squire)
+    squire_skills = merge_squire_skills(chat_build, raw_squire)
+    squire_config = _squire_effective_config(raw_squire, squire_skills)
 
     async def events():
         async for event in stream_poe2_chat(
@@ -1094,6 +1133,7 @@ async def chat_endpoint(req: ChatRequest, request: Request):
             game_state=overlay_hub.poll_client_log(),
             squire_gear=squire_gear,
             squire_config=squire_config,
+            squire_skills=squire_skills,
         ):
             yield event
 
