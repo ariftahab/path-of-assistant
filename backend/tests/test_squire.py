@@ -454,7 +454,6 @@ def test_squire_config_endpoint_and_hash_invalidation(tmp_path, monkeypatch):
         "/api/squire/config",
         json={
             "session_id": session["id"],
-            "skill_name": "Whirling Assault",
             "skill_damage_pct": 250,
             "skill_speed_pct": 120,
             "recent_skills": 3,
@@ -479,3 +478,103 @@ def test_squire_config_endpoint_and_hash_invalidation(tmp_path, monkeypatch):
         squire_config={"recent_skills": 3},
     )
     assert "Estimated Squire DPS:" in fresh
+
+
+def test_pasted_rune_not_double_counted_and_bonded_ignored():
+    from app.squire import calculate_squire_dps
+
+    helm_with_rune = """Item Class: Helmets
+Rarity: Rare
+Rune Helm
+Festival Mask
+--------
+Armour: 120
+--------
+Item Level: 70
+--------
+25% increased Attack Damage (rune)
+Bonded: 100% increased Attack Damage (rune)
+"""
+    _, helm = parse_squire_item(helm_with_rune)
+    assert all("(rune)" not in m.lower() for m in helm["modifiers"])
+    dps = calculate_squire_dps({"helmet": helm}, {"ascendancy": "Knight"})
+    assert dps["breakdown"]["increased_damage_pct"] == 25.0
+
+
+def test_squire_dps_filters_inactive_weapon_set_passives_and_uses_swap_mh(monkeypatch):
+    import app.squire as squire_mod
+
+    class _FakeTree:
+        nodes = {
+            "1": {"stats": ["Minions deal 20% increased Damage"]},
+            "2": {"stats": ["Minions deal 99% increased Damage"]},
+        }
+
+    monkeypatch.setattr(squire_mod, "get_passive_tree", lambda: _FakeTree())
+    loaded_build = {
+        "ascendancy": "Knight",
+        "items": [
+            {
+                "slot": "mainHand",
+                "base_type": "Giant Maul",
+                "modifiers": [],
+                "quality": 0,
+            },
+            {
+                "slot": "body",
+                "modifiers": [
+                    "Allies in your Presence gain added Attack Damage equal to 10% of your main hand Weapon's damage"
+                ],
+            },
+        ],
+        "swap_items": [
+            {
+                "slot": "mainHandSwap",
+                "base_type": "Giant Maul",
+                "modifiers": ["100% increased Physical Damage"],
+                "quality": 20,
+            }
+        ],
+        "passives": {
+            "selected_ids": [1, 2],
+            "weapon_set_nodes": {"1": ["2"], "2": ["1"]},
+            "active_weapon_set": 2,
+        },
+    }
+    dps = squire_mod.calculate_squire_dps({}, loaded_build)
+    assert dps["breakdown"]["increased_damage_pct"] == 20.0
+    assert dps["breakdown"]["player_main_hand_avg_hit"] > 200
+
+
+def test_squire_two_hand_and_offhand_mutually_exclusive(tmp_path, monkeypatch):
+    from app.squire import calculate_squire_dps
+
+    store = SessionStore(tmp_path / "sessions.db")
+    monkeypatch.setattr(main_mod, "session_store", store)
+    session = store.create_session(title="Knight 2H", env_key="knight-2h", env_title="Knight")
+    client = TestClient(main_mod.app)
+
+    two_hand_text = """Item Class: Two Hand Maces
+Rarity: Rare
+Doom Maul
+Giant Maul
+--------
+Physical Damage: 120-180
+Attacks per Second: 1.00
+--------
+Item Level: 75
+"""
+    assert client.post("/api/squire/item", json={"session_id": session["id"], "raw_text": SHIELD_TEXT}).status_code == 200
+    after_2h = client.post("/api/squire/item", json={"session_id": session["id"], "raw_text": two_hand_text}).json()
+    assert {it["slot"] for it in after_2h["items"]} == {"mainHand"}
+
+    after_shield = client.post("/api/squire/item", json={"session_id": session["id"], "raw_text": SHIELD_TEXT}).json()
+    assert {it["slot"] for it in after_shield["items"]} == {"offHand"}
+
+    # Guard direct calculator calls too: 2H mainHand must never dual-wield with offHand.
+    _, two_h = parse_squire_item(two_hand_text)
+    _, one_h = parse_squire_item(MACE_TEXT, "offHand")
+    dps_both = calculate_squire_dps({"mainHand": two_h, "offHand": one_h}, {"ascendancy": "Knight"})
+    dps_2h_only = calculate_squire_dps({"mainHand": two_h}, {"ascendancy": "Knight"})
+    assert dps_both["estimated_dps"] == dps_2h_only["estimated_dps"]
+    assert "Dual-wield (+10% AS)" not in dps_both["breakdown"]["contributors"]

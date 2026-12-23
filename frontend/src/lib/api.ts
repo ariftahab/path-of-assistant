@@ -1100,7 +1100,6 @@ export function deleteBuildGuide(sessionId: string) {
 }
 
 export interface SquireConfig {
-  skill_name: string;
   skill_damage_pct: number;
   skill_speed_pct: number;
   recent_skills: number;

@@ -188,6 +188,12 @@ function SlotBox({
   );
 }
 
+const DEFAULT_SQUIRE_CONFIG: SquireConfig = {
+  skill_damage_pct: 100,
+  skill_speed_pct: 100,
+  recent_skills: 1,
+};
+
 export default function EquipmentPaperdoll({
   items,
   swapItems,
@@ -212,12 +218,7 @@ export default function EquipmentPaperdoll({
   const [pickedSet, setPickedSet] = useState<number | null>(null);
   const [view, setView] = useState<"character" | "squire">("character");
   const [squireItems, setSquireItems] = useState<MobalyticsItem[]>([]);
-  const [squireConfig, setSquireConfigState] = useState<SquireConfig>({
-    skill_name: "",
-    skill_damage_pct: 100,
-    skill_speed_pct: 100,
-    recent_skills: 1,
-  });
+  const [squireConfig, setSquireConfigState] = useState<SquireConfig>(DEFAULT_SQUIRE_CONFIG);
   const [squireDps, setSquireDps] = useState<SquireDps | null>(null);
   const [squireDetailsOpen, setSquireDetailsOpen] = useState(false);
   const [squirePasteSlot, setSquirePasteSlot] = useState<string | null>(null);
@@ -226,6 +227,11 @@ export default function EquipmentPaperdoll({
   const [squireError, setSquireError] = useState<string | null>(null);
   const [selectedSquire, setSelectedSquire] = useState<MobalyticsItem | null>(null);
   const closeAdvice = useCallback(() => setAdvised(null), []);
+  const openSquirePaste = useCallback((slot: string) => {
+    setSquireError(null);
+    setSquireRawText("");
+    setSquirePasteSlot(slot);
+  }, []);
 
   useEffect(() => {
     let current = true;
@@ -233,6 +239,9 @@ export default function EquipmentPaperdoll({
     setPickedSet(null);
     setGuide(null);
     setSelectedSquire(null);
+    setSquirePasteSlot(null);
+    setSquireRawText("");
+    setSquireConfigState(DEFAULT_SQUIRE_CONFIG);
     setSquireError(null);
     if (sessionId) {
       getBuildGuide(sessionId, variantIdx)
@@ -248,6 +257,7 @@ export default function EquipmentPaperdoll({
         .catch(() => {
           if (!current) return;
           setSquireItems([]);
+          setSquireConfigState(DEFAULT_SQUIRE_CONFIG);
           setSquireDps(null);
         });
     } else {
@@ -486,11 +496,7 @@ export default function EquipmentPaperdoll({
           <span>{t("equip.squire_hint")}</span>
           <button
             type="button"
-            onClick={() => {
-              setSquireError(null);
-              setSquireRawText("");
-              setSquirePasteSlot("");
-            }}
+            onClick={() => openSquirePaste("")}
             disabled={!sessionId}
             className="inline-flex items-center gap-1 rounded border border-[#5c4527] bg-[#18110a] px-2 py-0.5 text-[11px] font-medium text-[#dfba78] transition hover:border-[#dfba78] disabled:opacity-50"
           >
@@ -500,7 +506,7 @@ export default function EquipmentPaperdoll({
         </>
         )}
       </div>
-      {(view === "character" ? ratingError : squireError) && (
+      {(view === "character" ? ratingError : squirePasteSlot === null ? squireError : null) && (
         <div className="mb-2 max-w-xl rounded border border-[#8f2929]/60 bg-[#240d0f] px-3 py-1 text-xs text-[#f2a7a7]">
           {view === "character" ? ratingError : squireError}
         </div>
@@ -617,11 +623,7 @@ export default function EquipmentPaperdoll({
                 dragPrefix="Squire"
                 className="col-start-1 row-start-1 row-span-2"
                 onSelect={({ item }) => setSelectedSquire((prev) => (prev?.slot === item.slot ? null : item))}
-                onClickEmpty={() => {
-                  setSquireError(null);
-                  setSquireRawText("");
-                  setSquirePasteSlot("mainHand");
-                }}
+                onClickEmpty={() => openSquirePaste("mainHand")}
                 onHover={setHovered}
               />
               <SlotBox
@@ -630,11 +632,7 @@ export default function EquipmentPaperdoll({
                 dragPrefix="Squire"
                 className="col-start-2 row-start-1"
                 onSelect={({ item }) => setSelectedSquire((prev) => (prev?.slot === item.slot ? null : item))}
-                onClickEmpty={() => {
-                  setSquireError(null);
-                  setSquireRawText("");
-                  setSquirePasteSlot("helmet");
-                }}
+                onClickEmpty={() => openSquirePaste("helmet")}
                 onHover={setHovered}
               />
               <SlotBox
@@ -643,11 +641,7 @@ export default function EquipmentPaperdoll({
                 dragPrefix="Squire"
                 className="col-start-3 row-start-1 row-span-2"
                 onSelect={({ item }) => setSelectedSquire((prev) => (prev?.slot === item.slot ? null : item))}
-                onClickEmpty={() => {
-                  setSquireError(null);
-                  setSquireRawText("");
-                  setSquirePasteSlot("offHand");
-                }}
+                onClickEmpty={() => openSquirePaste("offHand")}
                 onHover={setHovered}
               />
               <SlotBox
@@ -656,11 +650,7 @@ export default function EquipmentPaperdoll({
                 dragPrefix="Squire"
                 className="col-start-2 row-start-2 row-span-2"
                 onSelect={({ item }) => setSelectedSquire((prev) => (prev?.slot === item.slot ? null : item))}
-                onClickEmpty={() => {
-                  setSquireError(null);
-                  setSquireRawText("");
-                  setSquirePasteSlot("body");
-                }}
+                onClickEmpty={() => openSquirePaste("body")}
                 onHover={setHovered}
               />
               <SlotBox
@@ -669,11 +659,7 @@ export default function EquipmentPaperdoll({
                 dragPrefix="Squire"
                 className="col-start-1 row-start-3"
                 onSelect={({ item }) => setSelectedSquire((prev) => (prev?.slot === item.slot ? null : item))}
-                onClickEmpty={() => {
-                  setSquireError(null);
-                  setSquireRawText("");
-                  setSquirePasteSlot("gloves");
-                }}
+                onClickEmpty={() => openSquirePaste("gloves")}
                 onHover={setHovered}
               />
               <SlotBox
@@ -682,11 +668,7 @@ export default function EquipmentPaperdoll({
                 dragPrefix="Squire"
                 className="col-start-3 row-start-3"
                 onSelect={({ item }) => setSelectedSquire((prev) => (prev?.slot === item.slot ? null : item))}
-                onClickEmpty={() => {
-                  setSquireError(null);
-                  setSquireRawText("");
-                  setSquirePasteSlot("boots");
-                }}
+                onClickEmpty={() => openSquirePaste("boots")}
                 onHover={setHovered}
               />
             </div>
@@ -708,11 +690,7 @@ export default function EquipmentPaperdoll({
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    setSquireError(null);
-                    setSquireRawText("");
-                    setSquirePasteSlot(selectedSquire.slot);
-                  }}
+                  onClick={() => openSquirePaste(selectedSquire.slot)}
                   className="rounded border border-[#3a2618] bg-[#120d0e] px-2 py-0.5 text-[#d9cdbf] transition hover:border-[#dfba78]"
                 >
                   {t("equip.squire_replace")}

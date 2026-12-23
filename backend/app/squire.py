@@ -10,7 +10,11 @@ from typing import Any
 from app.item_parser import NOT_AN_ITEM_MESSAGE, looks_like_item_copy, parse_single_item
 from app.item_translate import english_text_for_metrics
 from app.passive_tree import get_passive_tree
-from app.weapon_dps import weapon_dps_from_base
+from app.weapon_dps import load_weapon_bases, weapon_dps_from_base
+
+_RUNE_TAG_RE = re.compile(r"\s*\((?:rune|r[uü]n)\)\s*$", re.IGNORECASE)
+_TWO_HAND_BASE_TYPES = {"Two Hand Sword", "Two Hand Axe", "Two Hand Mace", "Warstaff Staff"}
+_BONDED_PREFIX = "Bonded:"
 
 SQUIRE_SLOTS: tuple[tuple[str, str], ...] = (
     ("mainHand", "Main Hand"),
@@ -63,6 +67,16 @@ _DISALLOWED_CLASSES = {
     "jewels",
     "traps",
 }
+
+
+def is_two_handed_weapon(item: dict[str, Any] | None) -> bool:
+    if not isinstance(item, dict):
+        return False
+    item_class = str(item.get("item_class") or "").strip().lower()
+    if item_class in _TWO_HAND_MELEE:
+        return True
+    base = load_weapon_bases().get(str(item.get("base_type") or item.get("item_class") or "").strip())
+    return bool(isinstance(base, dict) and base.get("type") in _TWO_HAND_BASE_TYPES)
 
 
 def _compatible_slots(item_class: str) -> set[str]:
@@ -155,7 +169,11 @@ def parse_squire_item(raw_text: str, slot: str | None = None) -> tuple[str, dict
         "rarity": rarity,
         "icon_url": "",
         "stats": _format_summary_stats(parsed),
-        "modifiers": list(parsed.get("mods") or []),
+        "modifiers": [
+            str(m)
+            for m in (parsed.get("mods") or [])
+            if not _RUNE_TAG_RE.search(str(m))
+        ],
         "runes": [],
         "rune_mods": list(parsed.get("rune_mods") or []),
         "sockets": int(parsed.get("sockets") or 0),
@@ -221,18 +239,8 @@ def squire_gear_from_build(loaded_build: dict[str, Any] | None) -> dict[str, dic
     """Extract Squire items imported from PoB2 on the loaded build or its active variant."""
     if not isinstance(loaded_build, dict):
         return {}
-    sources: list[dict[str, Any]] = []
-    variants = loaded_build.get("variants")
-    if isinstance(variants, list):
-        active_idx = loaded_build.get("active_variant_idx")
-        if isinstance(active_idx, int) and 0 <= active_idx < len(variants) and isinstance(variants[active_idx], dict):
-            sources.append(variants[active_idx])
-        elif variants and isinstance(variants[0], dict):
-            sources.append(variants[0])
-    sources.append(loaded_build)
-
     gear: dict[str, dict[str, Any]] = {}
-    for src in sources:
+    for src in (_active_build_source(loaded_build), loaded_build):
         for item in src.get("squire_items") or []:
             if not isinstance(item, dict):
                 continue
@@ -266,20 +274,7 @@ def has_squire_build(loaded_build: dict[str, Any] | None) -> bool:
     if not isinstance(loaded_build, dict):
         return False
 
-    ascendancy = str(loaded_build.get("ascendancy") or "").strip().lower()
-    if ascendancy == "knight":
-        return True
-
-    sources: list[dict[str, Any]] = [loaded_build]
-    variants = loaded_build.get("variants")
-    if isinstance(variants, list):
-        active_idx = loaded_build.get("active_variant_idx")
-        if isinstance(active_idx, int) and 0 <= active_idx < len(variants) and isinstance(variants[active_idx], dict):
-            sources.append(variants[active_idx])
-        elif variants and isinstance(variants[0], dict):
-            sources.append(variants[0])
-
-    for src in sources:
+    for src in (loaded_build, _active_build_source(loaded_build)):
         if str(src.get("ascendancy") or "").strip().lower() == "knight":
             return True
         for skill in src.get("skills") or []:
@@ -328,7 +323,6 @@ def _format_squire_item_line(item: dict[str, Any]) -> str:
 
 def default_squire_config() -> dict[str, Any]:
     return {
-        "skill_name": "",
         "skill_damage_pct": 100.0,
         "skill_speed_pct": 100.0,
         "recent_skills": 1,
@@ -349,7 +343,6 @@ def normalize_squire_config(raw: dict[str, Any] | None) -> dict[str, Any]:
     cfg = default_squire_config()
     if not isinstance(raw, dict):
         return cfg
-    cfg["skill_name"] = str(raw.get("skill_name") or "").strip()[:60]
     cfg["skill_damage_pct"] = round(_clamp_float(raw.get("skill_damage_pct"), 100.0, 10.0, 2000.0), 1)
     cfg["skill_speed_pct"] = round(_clamp_float(raw.get("skill_speed_pct"), 100.0, 10.0, 500.0), 1)
     try:
@@ -431,9 +424,24 @@ def _active_build_source(loaded_build: dict[str, Any] | None) -> dict[str, Any]:
 def _item_mod_lines(item: dict[str, Any] | None) -> list[str]:
     if not isinstance(item, dict):
         return []
-    lines = [str(m) for m in (item.get("modifiers") or [])]
-    lines += [str(m) for m in (item.get("rune_mods") or [])]
-    return [" ".join(ln.split()) for ln in lines if str(ln).strip()]
+    out: list[str] = []
+    seen_runes: set[str] = set()
+    for raw in item.get("rune_mods") or []:
+        line = " ".join(_RUNE_TAG_RE.sub("", str(raw)).split())
+        if not line or line.startswith(_BONDED_PREFIX):
+            continue
+        out.append(line)
+        seen_runes.add(line.lower())
+    for raw in item.get("modifiers") or []:
+        text = str(raw)
+        is_rune = bool(_RUNE_TAG_RE.search(text))
+        line = " ".join(_RUNE_TAG_RE.sub("", text).split())
+        if not line or line.startswith(_BONDED_PREFIX):
+            continue
+        if is_rune and line.lower() in seen_runes:
+            continue
+        out.append(line)
+    return out
 
 
 def _item_weapon_metrics(item: dict[str, Any] | None) -> tuple[float, float, float] | None:
@@ -473,7 +481,11 @@ def calculate_squire_dps(
     contributors: list[str] = []
 
     mh_metrics = _item_weapon_metrics(squire_gear.get("mainHand"))
-    oh_metrics = _item_weapon_metrics(squire_gear.get("offHand"))
+    oh_metrics = (
+        None
+        if is_two_handed_weapon(squire_gear.get("mainHand"))
+        else _item_weapon_metrics(squire_gear.get("offHand"))
+    )
     if mh_metrics and oh_metrics:
         weapon_avg_hit = (mh_metrics[0] + oh_metrics[0]) / 2.0
         base_aps = ((mh_metrics[1] + oh_metrics[1]) / 2.0) * 1.10
@@ -495,19 +507,41 @@ def calculate_squire_dps(
     inc_crit_bonus_pct = 0.0
 
     active = _active_build_source(loaded_build)
-    player_items = [it for it in (active.get("items") or []) if isinstance(it, dict)]
-    player_mh = next((it for it in player_items if it.get("slot") == "mainHand"), None)
+    passives = active.get("passives") if isinstance(active.get("passives"), dict) else {}
+    from app.pob_parser import weapon_set_node_ids
+
+    ws_nodes, active_ws = weapon_set_node_ids(passives)
+    inactive_node_ids = {nid for key, ids in ws_nodes.items() if key != active_ws for nid in ids}
+    ws_suffix = "Swap" if active_ws == "2" else "Set3" if active_ws == "3" else ""
+    mh_slot = f"mainHand{ws_suffix}"
+    oh_slot = f"offHand{ws_suffix}"
+
+    base_items = [it for it in (active.get("items") or []) if isinstance(it, dict)]
+    swap_items = [it for it in (active.get("swap_items") or []) if isinstance(it, dict)]
+    player_items = [
+        it for it in base_items if ws_suffix == "" or it.get("slot") not in ("mainHand", "offHand")
+    ]
+    active_swap = [it for it in swap_items if it.get("slot") in (mh_slot, oh_slot)]
+    if active_swap:
+        player_items.extend(active_swap)
+    elif ws_suffix:
+        player_items.extend(it for it in base_items if it.get("slot") in ("mainHand", "offHand"))
+
+    player_mh = next((it for it in player_items if it.get("slot") == mh_slot), None)
+    if player_mh is None and ws_suffix:
+        player_mh = next((it for it in player_items if it.get("slot") == "mainHand"), None)
     player_mh_metrics = _item_weapon_metrics(player_mh)
     player_mh_hit = player_mh_metrics[0] if player_mh_metrics else 0.0
 
     stat_lines: list[str] = []
     for it in player_items:
         stat_lines.extend(_item_mod_lines(it))
-    passives = active.get("passives") if isinstance(active.get("passives"), dict) else {}
     if passives.get("selected_ids"):
         try:
             tree_nodes = get_passive_tree().nodes
             for nid in passives["selected_ids"]:
+                if str(nid) in inactive_node_ids:
+                    continue
                 node = tree_nodes.get(str(nid))
                 if isinstance(node, dict):
                     stat_lines.extend(" ".join(str(s).split()) for s in (node.get("stats") or []) if s)

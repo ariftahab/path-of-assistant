@@ -70,6 +70,7 @@ from app.sessions import session_store
 from app.squire import (
     calculate_squire_dps,
     extract_squire_config,
+    is_two_handed_weapon,
     merge_squire_gear,
     normalize_squire_config,
     ordered_squire_items,
@@ -226,7 +227,6 @@ class SquireItemRequest(BaseModel):
 
 class SquireConfigRequest(BaseModel):
     session_id: str = Field(..., min_length=1, max_length=100)
-    skill_name: str = Field("", max_length=60)
     skill_damage_pct: float = Field(100.0, ge=10.0, le=2000.0)
     skill_speed_pct: float = Field(100.0, ge=10.0, le=500.0)
     recent_skills: int = Field(1, ge=0, le=5)
@@ -684,8 +684,22 @@ async def set_squire_item_endpoint(req: SquireItemRequest):
         resolved_slot, item = parse_squire_item(req.raw_text, req.slot)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    build_gear = squire_gear_from_build(session.get("loaded_build"))
     gear = session_store.get_squire_gear(session)
     gear[resolved_slot] = item
+    # Keep 2H weapon and off-hand mutually exclusive on Squire.
+    if resolved_slot == "mainHand" and is_two_handed_weapon(item):
+        if "offHand" in build_gear:
+            gear["offHand"] = None
+        else:
+            gear.pop("offHand", None)
+    elif resolved_slot == "offHand":
+        current_main = merge_squire_gear(session.get("loaded_build"), gear).get("mainHand")
+        if is_two_handed_weapon(current_main):
+            if "mainHand" in build_gear:
+                gear["mainHand"] = None
+            else:
+                gear.pop("mainHand", None)
     session_store.set_squire_gear(session, gear)
     return {**_squire_payload(session, gear), "slot": resolved_slot, "item": item}
 
