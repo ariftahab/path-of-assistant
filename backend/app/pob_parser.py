@@ -20,6 +20,7 @@ import httpx
 from app.item_parser import parse_single_item
 from app.mobalytics_parser import SLOT_LABELS
 from app.passive_tree import get_passive_tree
+from app.squire import SQUIRE_SLOT_LABELS, find_squire_item_set
 from app.weapon_dps import resolve_pob_range
 
 logger = logging.getLogger(__name__)
@@ -365,12 +366,16 @@ def _parse_pob_player_stats(build_el: ET.Element | None) -> dict[str, Any]:
         (k for k in ("FullDPS", "CombinedDPS", "TotalDPS", "AverageDamage") if raw_stats.get(k, 0) > 0),
         "",
     )
+    minion_stats: dict[str, int | float] = {}
+    for ms in build_el.findall("MinionStat"):
+        key = ms.attrib.get("stat")
+        val = _to_number(ms.attrib.get("value"))
+        if key and val is not None:
+            minion_stats[key] = val
+
     if not dps_source:
         # What minions deal is saved apart, in <MinionStat>: the character's own DPS is 0 then
-        minion_dps = next(
-            (_to_number(ms.attrib.get("value")) for ms in build_el.findall("MinionStat") if ms.attrib.get("stat") == "CombinedDPS"),
-            None,
-        )
+        minion_dps = minion_stats.get("CombinedDPS")
         if minion_dps and minion_dps > 0:
             dps, dps_source = minion_dps, "MinionDPS"
 
@@ -423,6 +428,13 @@ def _parse_pob_player_stats(build_el: ET.Element | None) -> dict[str, Any]:
         "movement_speed_mod": pick("EffectiveMovementSpeedMod"),
         "raw": raw_stats,
     }
+    if minion_stats:
+        structured["minion"] = {
+            "dps": minion_stats.get("CombinedDPS"),
+            "life": minion_stats.get("Life"),
+            "ehp": minion_stats.get("TotalEHP"),
+            "energy_shield": minion_stats.get("EnergyShield"),
+        }
     return structured
 
 
@@ -524,6 +536,7 @@ def parse_pob_xml(xml_text: str, source_url: str = "") -> dict[str, Any]:
 
     equipped_items: list[dict[str, Any]] = []
     swap_items: list[dict[str, Any]] = []
+    squire_items: list[dict[str, Any]] = []
     weapon_set = 1
     if items_el is not None:
         active_set_id = items_el.attrib.get("activeItemSet")
@@ -554,6 +567,20 @@ def parse_pob_xml(xml_text: str, source_url: str = "") -> dict[str, Any]:
             swap_slot = POB_SWAP_SLOT_MAP.get(pob_slot)
             if swap_slot and iid and iid != "0" and iid in items_by_id:
                 swap_items.append(_build_item(items_by_id[iid], swap_slot[0], swap_slot[1]))
+
+        squire_set = find_squire_item_set(root)
+        if squire_set is not None:
+            for slot_el in squire_set.findall("Slot"):
+                pob_slot = slot_el.attrib.get("name", "")
+                iid = slot_el.attrib.get("itemId", "")
+                mapped_slot = POB_SLOT_MAP.get(pob_slot)
+                if not mapped_slot or mapped_slot not in SQUIRE_SLOT_LABELS:
+                    continue
+                if not iid or iid == "0" or iid not in items_by_id:
+                    continue
+                squire_items.append(
+                    _build_item(items_by_id[iid], mapped_slot, SQUIRE_SLOT_LABELS[mapped_slot])
+                )
 
     # 2. Parse Skills & Support Gems
     skills_out: list[dict[str, Any]] = []
@@ -732,6 +759,7 @@ def parse_pob_xml(xml_text: str, source_url: str = "") -> dict[str, Any]:
                     "active_weapon_set": weapon_set,
                 },
                 "swap_items": swap_items,
+                "squire_items": squire_items,
                 "weapon_set": weapon_set,
             }
         ],
@@ -804,7 +832,7 @@ async def _enrich_pob_icons(build: dict[str, Any]) -> None:
     if not build.get("variants"):
         return
     v0 = build["variants"][0]
-    items = [*(v0.get("items") or []), *(v0.get("swap_items") or [])]
+    items = [*(v0.get("items") or []), *(v0.get("swap_items") or []), *(v0.get("squire_items") or [])]
     skills = v0.get("skills") or []
 
     item_lookup_names: set[str] = set()
@@ -1216,7 +1244,11 @@ _CARRIED_BUILD_KEYS = ("url", "title", "author", "local_file", "pob_character", 
 def reuse_icons(build: dict[str, Any], previous: dict[str, Any] | None) -> list[dict[str, Any]]:
     """Fill empty pictures from another build that has them, matched by name. Returns the items still without one."""
     old_v0 = ((previous or {}).get("variants") or [{}])[0] or {}
-    old_items = [*(old_v0.get("items") or []), *(old_v0.get("swap_items") or [])]
+    old_items = [
+        *(old_v0.get("items") or []),
+        *(old_v0.get("swap_items") or []),
+        *(old_v0.get("squire_items") or []),
+    ]
     item_icons = {str(it.get("name")): it["icon_url"] for it in old_items if it.get("icon_url")}
     skill_icons: dict[str, dict[str, Any]] = {}
     for sk in old_v0.get("skills") or []:
@@ -1225,7 +1257,7 @@ def reuse_icons(build: dict[str, Any], previous: dict[str, Any] | None) -> list[
             skill_icons.setdefault(str(sub.get("name")), sub)
     v0 = (build.get("variants") or [{}])[0] or {}
     missing: list[dict[str, Any]] = []
-    for it in [*(v0.get("items") or []), *(v0.get("swap_items") or [])]:
+    for it in [*(v0.get("items") or []), *(v0.get("swap_items") or []), *(v0.get("squire_items") or [])]:
         if not it.get("icon_url"):
             it["icon_url"] = item_icons.get(str(it.get("name"))) or ""
         if not it["icon_url"]:

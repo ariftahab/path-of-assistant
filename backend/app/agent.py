@@ -37,6 +37,7 @@ from app.passive_respec import MAX_POINTS, take_chat_result
 from app.passive_tree import get_passive_tree
 from app.pob_parser import passives_in_use, weapon_set_node_ids
 from app.sessions import session_store
+from app.squire import format_squire_context
 from app.tools.trade import cached_league
 
 logger = logging.getLogger(__name__)
@@ -1164,12 +1165,17 @@ def _compute_context_hash(
     character_memory: dict[str, Any] | None,
     loaded_build: dict[str, Any] | None,
     sources_mode: str,
+    squire_gear: dict[str, Any] | None = None,
+    squire_config: dict[str, Any] | None = None,
 ) -> str:
     payload = {
         "sources_mode": sources_mode,
         "memory": _format_character_memory(character_memory),
         "build": _format_compact_build(loaded_build),
     }
+    squire_block = format_squire_context(squire_gear, loaded_build, squire_config)
+    if squire_block:
+        payload["squire"] = squire_block
     raw = json.dumps(payload, sort_keys=True, ensure_ascii=False)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
 
@@ -1378,6 +1384,8 @@ def _build_fresh_prompt(
     loaded_build: dict[str, Any] | None = None,
     precomputed_blocks: list[str] | None = None,
     provider: str = "agy",
+    squire_gear: dict[str, Any] | None = None,
+    squire_config: dict[str, Any] | None = None,
 ) -> str:
     """Build a full initial/fallback prompt with priority budgeting. Never truncates system prompt or latest user message."""
     latest_user_text = str(history[-1].get("content") or "")
@@ -1390,6 +1398,10 @@ def _build_fresh_prompt(
     build_block = _format_compact_build(loaded_build)
     if build_block:
         parts.append(build_block)
+
+    squire_block = format_squire_context(squire_gear, loaded_build, squire_config)
+    if squire_block:
+        parts.append(squire_block)
 
     prior_history = _format_recent_history(history)
     if prior_history:
@@ -1415,6 +1427,8 @@ def _build_resumed_prompt(
     character_memory: dict[str, Any] | None = None,
     loaded_build: dict[str, Any] | None = None,
     precomputed_blocks: list[str] | None = None,
+    squire_gear: dict[str, Any] | None = None,
+    squire_config: dict[str, Any] | None = None,
 ) -> str:
     """Build a lightweight follow-up prompt for a resumed CLI conversation.
 
@@ -1433,6 +1447,9 @@ def _build_resumed_prompt(
         build_block = _format_compact_build(loaded_build)
         if build_block:
             delta_sections.append(build_block)
+        squire_block = format_squire_context(squire_gear, loaded_build, squire_config)
+        if squire_block:
+            delta_sections.append(squire_block)
         if delta_sections:
             parts.append(
                 "## UPDATED BUILD / CHARACTER CONTEXT (Supersedes earlier build data)\n\n"
@@ -3300,6 +3317,8 @@ async def stream_poe2_chat(
     api_base_url: str | None = None,
     compare_items: Callable[[list[str]], Awaitable[list[dict[str, Any]]]] | None = None,
     game_state: dict[str, Any] | None = None,
+    squire_gear: dict[str, Any] | None = None,
+    squire_config: dict[str, Any] | None = None,
 ) -> AsyncGenerator[dict[str, Any], None]:
     """Answer one chat turn, saving the reply with the thinking steps shown above it."""
     # Filled as the events pass, so the reply saved at the end carries every step shown so far
@@ -3308,7 +3327,8 @@ async def stream_poe2_chat(
     async with contextlib.aclosing(
         _answer_chat_turn(
             history, mode, sources_mode, session_id, attached_elements, loaded_build,
-            images, api_base_url, compare_items, game_state, statuses=statuses,
+            images, api_base_url, compare_items, game_state,
+            squire_gear=squire_gear, squire_config=squire_config, statuses=statuses,
         )
     ) as events:
         async for event in events:
@@ -3330,6 +3350,8 @@ async def _answer_chat_turn(
     compare_items: Callable[[list[str]], Awaitable[list[dict[str, Any]]]] | None = None,
     game_state: dict[str, Any] | None = None,
     *,
+    squire_gear: dict[str, Any] | None = None,
+    squire_config: dict[str, Any] | None = None,
     statuses: list[str],
 ) -> AsyncGenerator[dict[str, Any], None]:
     """Run the configured local CLI (`agy`, `codex`, `claude`, `opencode`, `cursor`, `copilot`, `qwen`, `amp`, or `goose`) with deterministic PoE 2 context & Build Memory."""
@@ -3577,7 +3599,9 @@ async def _answer_chat_turn(
             ),
         }
 
-        current_ctx_hash = _compute_context_hash(char_mem, loaded_build, sources_mode)
+        current_ctx_hash = _compute_context_hash(
+            char_mem, loaded_build, sources_mode, squire_gear=squire_gear, squire_config=squire_config
+        )
         usage_out = {
             "input_tokens": 0,
             "output_tokens": 0,
@@ -3598,6 +3622,8 @@ async def _answer_chat_turn(
                 loaded_build=loaded_build,
                 precomputed_blocks=precomputed_blocks,
                 provider=for_provider,
+                squire_gear=squire_gear,
+                squire_config=squire_config,
             )
 
         for idx, attempt in enumerate(attempts):
@@ -3621,6 +3647,8 @@ async def _answer_chat_turn(
                     character_memory=char_mem,
                     loaded_build=loaded_build,
                     precomputed_blocks=precomputed_blocks,
+                    squire_gear=squire_gear,
+                    squire_config=squire_config,
                 )
             else:
                 prompt = _fresh_prompt(att_provider)

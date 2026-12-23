@@ -67,6 +67,15 @@ from app.pob_parser import (
     reuse_icons,
 )
 from app.sessions import session_store
+from app.squire import (
+    calculate_squire_dps,
+    extract_squire_config,
+    merge_squire_gear,
+    normalize_squire_config,
+    ordered_squire_items,
+    parse_squire_item,
+    squire_gear_from_build,
+)
 from app.tools.trade import build_trade_search_link
 from app.updater import (
     apply_update,
@@ -207,6 +216,20 @@ class ParseItemRequest(BaseModel):
 
 class ItemRatingsRequest(BaseModel):
     session_id: str = Field(..., min_length=1)
+
+
+class SquireItemRequest(BaseModel):
+    session_id: str = Field(..., min_length=1, max_length=100)
+    raw_text: str = Field(..., min_length=1, max_length=20000)
+    slot: str | None = Field(None, max_length=32)
+
+
+class SquireConfigRequest(BaseModel):
+    session_id: str = Field(..., min_length=1, max_length=100)
+    skill_name: str = Field("", max_length=60)
+    skill_damage_pct: float = Field(100.0, ge=10.0, le=2000.0)
+    skill_speed_pct: float = Field(100.0, ge=10.0, le=500.0)
+    recent_skills: int = Field(1, ge=0, le=5)
 
 
 class TradeLinkRequest(BaseModel):
@@ -637,6 +660,68 @@ async def delete_build_guide_endpoint(session_id: str = Query(..., max_length=10
     return {"guide": None}
 
 
+def _squire_payload(session: dict[str, Any], stored: dict[str, Any] | None = None) -> dict[str, Any]:
+    raw_stored = stored if stored is not None else session_store.get_squire_gear(session)
+    loaded_build = session.get("loaded_build")
+    merged = merge_squire_gear(loaded_build, raw_stored)
+    cfg = extract_squire_config(raw_stored)
+    return {
+        "items": ordered_squire_items(merged),
+        "config": cfg,
+        "dps": calculate_squire_dps(merged, loaded_build, cfg),
+    }
+
+
+@app.get("/api/squire")
+async def get_squire_endpoint(session_id: str = Query(..., max_length=100)):
+    return _squire_payload(_guide_session(session_id))
+
+
+@app.post("/api/squire/item")
+async def set_squire_item_endpoint(req: SquireItemRequest):
+    session = _guide_session(req.session_id)
+    try:
+        resolved_slot, item = parse_squire_item(req.raw_text, req.slot)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    gear = session_store.get_squire_gear(session)
+    gear[resolved_slot] = item
+    session_store.set_squire_gear(session, gear)
+    return {**_squire_payload(session, gear), "slot": resolved_slot, "item": item}
+
+
+@app.post("/api/squire/config")
+async def set_squire_config_endpoint(req: SquireConfigRequest):
+    session = _guide_session(req.session_id)
+    gear = session_store.get_squire_gear(session)
+    gear["_config"] = normalize_squire_config(req.model_dump())
+    session_store.set_squire_gear(session, gear)
+    return _squire_payload(session, gear)
+
+
+@app.delete("/api/squire/item")
+async def delete_squire_item_endpoint(
+    session_id: str = Query(..., max_length=100),
+    slot: str | None = Query(None, max_length=32),
+):
+    session = _guide_session(session_id)
+    build_gear = squire_gear_from_build(session.get("loaded_build"))
+    gear = session_store.get_squire_gear(session)
+    if slot:
+        target = slot.strip()
+        if target in build_gear:
+            gear[target] = None
+        else:
+            gear.pop(target, None)
+    else:
+        saved_cfg = gear.get("_config")
+        gear = {s: None for s in build_gear}
+        if isinstance(saved_cfg, dict):
+            gear["_config"] = saved_cfg
+    session_store.set_squire_gear(session, gear)
+    return _squire_payload(session, gear)
+
+
 @app.get("/api/sessions")
 async def list_sessions_endpoint():
     cancel_update_on_close()
@@ -977,6 +1062,10 @@ async def chat_endpoint(req: ChatRequest, request: Request):
         else None
     )
 
+    raw_squire = session_store.get_squire_gear(session) if session else None
+    squire_gear = merge_squire_gear(chat_build, raw_squire)
+    squire_config = extract_squire_config(raw_squire)
+
     async def events():
         async for event in stream_poe2_chat(
             history=history,
@@ -989,6 +1078,8 @@ async def chat_endpoint(req: ChatRequest, request: Request):
             api_base_url=api_base_url,
             compare_items=compare_items,
             game_state=overlay_hub.poll_client_log(),
+            squire_gear=squire_gear,
+            squire_config=squire_config,
         ):
             yield event
 

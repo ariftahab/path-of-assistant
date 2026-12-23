@@ -123,6 +123,10 @@ class SessionStore:
             conn.execute(
                 "CREATE TABLE IF NOT EXISTS build_guides (owner TEXT PRIMARY KEY, guide_json TEXT NOT NULL)"
             )
+            # Squire companion gear saved per environment (or per General session)
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS squire_inventories (owner TEXT PRIMARY KEY, gear_json TEXT NOT NULL)"
+            )
             # One row per answered AI request. No token counts: the CLIs report them in ways that
             # cannot be added up (agy per conversation, some without cached input, some not at all).
             conn.execute(
@@ -324,6 +328,11 @@ class SessionStore:
                 "AND substr(owner, 5) NOT IN (SELECT env_key FROM sessions)",
                 (f"session:{session_id}",),
             )
+            conn.execute(
+                "DELETE FROM squire_inventories WHERE owner = ? OR owner LIKE 'env:%' "
+                "AND substr(owner, 5) NOT IN (SELECT env_key FROM sessions)",
+                (f"session:{session_id}",),
+            )
         return cur.rowcount > 0
 
     @staticmethod
@@ -348,6 +357,30 @@ class SessionStore:
                 conn.execute(
                     "INSERT OR REPLACE INTO build_guides (owner, guide_json) VALUES (?, ?)",
                     (owner, json.dumps(guide, ensure_ascii=False)),
+                )
+
+    def get_squire_gear(self, session: dict[str, Any]) -> dict[str, dict[str, Any]]:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT gear_json FROM squire_inventories WHERE owner = ?", (self._guide_owner(session),)
+            ).fetchone()
+        if not row:
+            return {}
+        try:
+            data = json.loads(row["gear_json"])
+            return data if isinstance(data, dict) else {}
+        except Exception:
+            return {}
+
+    def set_squire_gear(self, session: dict[str, Any], gear: dict[str, dict[str, Any]] | None) -> None:
+        owner = self._guide_owner(session)
+        with self._connect() as conn:
+            if not gear:
+                conn.execute("DELETE FROM squire_inventories WHERE owner = ?", (owner,))
+            else:
+                conn.execute(
+                    "INSERT OR REPLACE INTO squire_inventories (owner, gear_json) VALUES (?, ?)",
+                    (owner, json.dumps(gear, ensure_ascii=False)),
                 )
 
     def set_agy_state(

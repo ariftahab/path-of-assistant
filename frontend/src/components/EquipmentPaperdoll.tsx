@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { BookOpen, GripVertical, Loader2, Shield, Sparkles, X } from "lucide-react";
+import { BookOpen, ChevronDown, ChevronUp, ClipboardPaste, GripVertical, Loader2, Shield, Sparkles, X } from "lucide-react";
 import { useI18n, useLocalizedGameTexts } from "@/lib/i18n";
 import { errorText } from "@/lib/translate";
 import {
@@ -9,10 +9,16 @@ import {
   BuildGuide,
   ItemRating,
   MobalyticsItem,
+  SquireConfig,
+  SquireDps,
   deleteBuildGuide,
+  deleteSquireItem,
   getBuildGuide,
+  getSquireGear,
   rateEquippedItems,
   setBuildGuideStage,
+  setSquireConfig,
+  setSquireItem,
   uploadBuildGuide,
 } from "@/lib/api";
 import ItemAdvicePopover from "./ItemAdvicePopover";
@@ -37,11 +43,12 @@ const WEAPON_SETS = [
   { set: 3, suffix: "Set3", label: "III" },
 ];
 
-function makeItemElement(item: MobalyticsItem): AttachedBuildElement {
+function makeItemElement(item: MobalyticsItem, prefix?: string): AttachedBuildElement {
+  const slotLabel = prefix ? `${prefix} • ${item.slot_label}` : item.slot_label;
   return {
     kind: "item",
     name: item.name,
-    subtitle: `${item.slot_label}${item.is_unique ? " • Unique" : ""}`,
+    subtitle: `${slotLabel}${item.is_unique ? " • Unique" : ""}`,
     icon_url: item.icon_url,
     data: item as unknown as Record<string, unknown>,
   };
@@ -75,7 +82,9 @@ interface SlotBoxProps {
   label: string;
   className?: string;
   imgClass?: string;
+  dragPrefix?: string;
   onSelect: (clicked: { item: MobalyticsItem; box: DOMRect }) => void;
+  onClickEmpty?: () => void;
   onHover: (item: MobalyticsItem | null, box?: DOMRect) => void;
 }
 
@@ -84,18 +93,20 @@ function SlotBox({
   label,
   className = "",
   imgClass = "max-h-[82%] max-w-[82%]",
+  dragPrefix,
   onSelect,
+  onClickEmpty,
   onHover,
 }: SlotBoxProps) {
   const ratings = useContext(RatingsContext);
   const locName = useContext(LocNameContext);
   const { ts } = useI18n();
-  const rating = item ? ratings[item.slot]?.rating : null;
+  const rating = item && !dragPrefix ? ratings[item.slot]?.rating : null;
   const selected = useContext(SelectedContext) === item?.slot;
   const socketInfo = item ? splitMods(item) : null;
   const handleDragStart = (e: React.DragEvent) => {
     if (!item) return;
-    e.dataTransfer.setData(DRAG_MIME, JSON.stringify(makeItemElement(item)));
+    e.dataTransfer.setData(DRAG_MIME, JSON.stringify(makeItemElement(item, dragPrefix)));
     e.dataTransfer.effectAllowed = "copy";
     onHover(null); // the card would cover the chat it is dragged to
   };
@@ -104,14 +115,24 @@ function SlotBox({
     <div
       draggable={Boolean(item)}
       onDragStart={handleDragStart}
-      onClick={(e) => item && onSelect({ item, box: e.currentTarget.getBoundingClientRect() })}
+      onClick={(e) => {
+        if (item) {
+          onSelect({ item, box: e.currentTarget.getBoundingClientRect() });
+        } else if (onClickEmpty) {
+          onClickEmpty();
+        }
+      }}
       onMouseEnter={(e) => onHover(item || null, e.currentTarget.getBoundingClientRect())}
       onMouseLeave={() => onHover(null)}
       className={`group relative flex flex-col items-center justify-center rounded-sm border transition ${rarityBorder(
         item
-      )} ${item ? "cursor-pointer active:cursor-grabbing" : "opacity-55"} ${
-        item && selected ? "ring-2 ring-[#f3d46d]" : ""
-      } ${className}`}
+      )} ${
+        item
+          ? "cursor-pointer active:cursor-grabbing"
+          : onClickEmpty
+            ? "cursor-pointer opacity-75 hover:border-[#dfba78]/70 hover:opacity-100"
+            : "opacity-55"
+      } ${item && selected ? "ring-2 ring-[#f3d46d]" : ""} ${className}`}
     >
       {rating && (
         <span
@@ -189,6 +210,21 @@ export default function EquipmentPaperdoll({
   const fileRef = useRef<HTMLInputElement | null>(null);
   // The weapon set the player picked; until then the one PoB2 uses, or the first with weapons
   const [pickedSet, setPickedSet] = useState<number | null>(null);
+  const [view, setView] = useState<"character" | "squire">("character");
+  const [squireItems, setSquireItems] = useState<MobalyticsItem[]>([]);
+  const [squireConfig, setSquireConfigState] = useState<SquireConfig>({
+    skill_name: "",
+    skill_damage_pct: 100,
+    skill_speed_pct: 100,
+    recent_skills: 1,
+  });
+  const [squireDps, setSquireDps] = useState<SquireDps | null>(null);
+  const [squireDetailsOpen, setSquireDetailsOpen] = useState(false);
+  const [squirePasteSlot, setSquirePasteSlot] = useState<string | null>(null);
+  const [squireRawText, setSquireRawText] = useState("");
+  const [squireBusy, setSquireBusy] = useState(false);
+  const [squireError, setSquireError] = useState<string | null>(null);
+  const [selectedSquire, setSelectedSquire] = useState<MobalyticsItem | null>(null);
   const closeAdvice = useCallback(() => setAdvised(null), []);
 
   useEffect(() => {
@@ -196,15 +232,80 @@ export default function EquipmentPaperdoll({
     setAdvised(null);
     setPickedSet(null);
     setGuide(null);
+    setSelectedSquire(null);
+    setSquireError(null);
     if (sessionId) {
       getBuildGuide(sessionId, variantIdx)
         .then((found) => current && setGuide(found))
         .catch(() => {});
+      getSquireGear(sessionId)
+        .then((state) => {
+          if (!current) return;
+          setSquireItems(state.items ?? []);
+          if (state.config) setSquireConfigState(state.config);
+          setSquireDps(state.dps ?? null);
+        })
+        .catch(() => {
+          if (!current) return;
+          setSquireItems([]);
+          setSquireDps(null);
+        });
+    } else {
+      setSquireItems([]);
+      setSquireDps(null);
     }
     return () => {
       current = false;
     };
   }, [items, sessionId, variantIdx]);
+
+  const handleEquipSquire = async () => {
+    if (!sessionId || !squireRawText.trim() || squireBusy) return;
+    setSquireBusy(true);
+    setSquireError(null);
+    try {
+      const res = await setSquireItem(sessionId, squireRawText.trim(), squirePasteSlot || undefined);
+      setSquireItems(res.items);
+      if (res.config) setSquireConfigState(res.config);
+      setSquireDps(res.dps ?? null);
+      setSelectedSquire(res.item);
+      setSquireRawText("");
+      setSquirePasteSlot(null);
+    } catch (err) {
+      setSquireError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSquireBusy(false);
+    }
+  };
+
+  const handleRemoveSquire = async (slot: string) => {
+    if (!sessionId || squireBusy) return;
+    setSquireBusy(true);
+    setSquireError(null);
+    try {
+      const state = await deleteSquireItem(sessionId, slot);
+      setSquireItems(state.items);
+      if (state.config) setSquireConfigState(state.config);
+      setSquireDps(state.dps ?? null);
+      if (selectedSquire?.slot === slot) setSelectedSquire(null);
+    } catch (err) {
+      setSquireError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSquireBusy(false);
+    }
+  };
+
+  const handleSaveSquireConfig = async (next: SquireConfig) => {
+    setSquireConfigState(next);
+    if (!sessionId) return;
+    try {
+      const state = await setSquireConfig(sessionId, next);
+      setSquireConfigState(state.config);
+      setSquireDps(state.dps ?? null);
+    } catch (err) {
+      setSquireError(err instanceof Error ? err.message : String(err));
+    }
+  };
 
   const changeGuide = async (change: (sid: string) => Promise<BuildGuide | null>) => {
     if (!sessionId || guideBusy) return;
@@ -254,6 +355,10 @@ export default function EquipmentPaperdoll({
   for (const it of [...items, ...(swapItems ?? [])]) {
     bySlot[it.slot] = it;
   }
+  const squireBySlot: Record<string, MobalyticsItem> = {};
+  for (const it of squireItems) {
+    squireBySlot[it.slot] = it;
+  }
   const filledSets = WEAPON_SETS.filter(({ suffix }) => bySlot[`mainHand${suffix}`] || bySlot[`offHand${suffix}`]);
   const shownSet =
     WEAPON_SETS.find(({ set }) => set === pickedSet) ??
@@ -264,17 +369,46 @@ export default function EquipmentPaperdoll({
   const advisedSet = advised ? weaponSetOf(advised.item.slot) : undefined;
 
   const allItemNames = useMemo(
-    () => [...items, ...(swapItems ?? [])].flatMap((it) => [it.name, ...splitMods(it).runes]).filter(Boolean),
-    [items, swapItems]
+    () => [...items, ...(swapItems ?? []), ...squireItems].flatMap((it) => [it.name, ...splitMods(it).runes]).filter(Boolean),
+    [items, swapItems, squireItems]
   );
   const { locName } = useLocalizedGameTexts(allItemNames, []);
 
   return (
     <RatingsContext.Provider value={ratings}>
-    <SelectedContext.Provider value={advised?.item.slot ?? null}>
+    <SelectedContext.Provider value={view === "squire" ? selectedSquire?.slot ?? null : advised?.item.slot ?? null}>
     <LocNameContext.Provider value={locName}>
     <div className="flex flex-col items-center py-1.5 [overflow-anchor:none]">
-      <div className="mb-2 flex flex-wrap items-center justify-center gap-2 text-[11px] text-[#9c8985]">
+      <div className="mb-2 flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1.5 text-[11px] text-[#9c8985]">
+        <div className="inline-flex rounded border border-[#3a2618] bg-[#0e090a] p-0.5 text-[11px]">
+          <button
+            type="button"
+            onClick={() => {
+              setView("character");
+              setSelectedSquire(null);
+            }}
+            className={`rounded-sm px-2 py-0.5 font-medium transition ${
+              view === "character" ? "bg-[#2a1b10] text-[#f3dca4]" : "text-[#9c8985] hover:text-[#f3e9dc]"
+            }`}
+          >
+            {t("equip.character")}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setView("squire");
+              setAdvised(null);
+            }}
+            className={`rounded-sm px-2 py-0.5 font-medium transition ${
+              view === "squire" ? "bg-[#2a1b10] text-[#f3dca4]" : "text-[#9c8985] hover:text-[#f3e9dc]"
+            }`}
+          >
+            {t("equip.squire")}
+            {squireItems.length > 0 ? ` (${squireItems.length}/6)` : ""}
+          </button>
+        </div>
+        {view === "character" ? (
+        <>
         <span>{t("equip.hint")}</span>
         <button
           type="button"
@@ -346,14 +480,257 @@ export default function EquipmentPaperdoll({
             {t("equip.add_guide")}
           </button>
         )}
+        </>
+        ) : (
+        <>
+          <span>{t("equip.squire_hint")}</span>
+          <button
+            type="button"
+            onClick={() => {
+              setSquireError(null);
+              setSquireRawText("");
+              setSquirePasteSlot("");
+            }}
+            disabled={!sessionId}
+            className="inline-flex items-center gap-1 rounded border border-[#5c4527] bg-[#18110a] px-2 py-0.5 text-[11px] font-medium text-[#dfba78] transition hover:border-[#dfba78] disabled:opacity-50"
+          >
+            <ClipboardPaste className="h-3 w-3" />
+            {t("equip.squire_paste")}
+          </button>
+        </>
+        )}
       </div>
-      {ratingError && (
+      {(view === "character" ? ratingError : squireError) && (
         <div className="mb-2 max-w-xl rounded border border-[#8f2929]/60 bg-[#240d0f] px-3 py-1 text-xs text-[#f2a7a7]">
-          {ratingError}
+          {view === "character" ? ratingError : squireError}
         </div>
       )}
 
-      {/* Authentic PoE 2 Character Equipment Paperdoll */}
+      {view === "squire" ? (
+        <div className="w-full overflow-x-auto pb-0.5">
+          {squireDps && (
+            <div className="mx-auto mb-2.5 w-full max-w-[396px] rounded-lg border border-[#3a2618] bg-[#0e090a]/95 px-3 py-2 text-[11px]">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                    <span className="text-[#9c8985]">
+                      {t(squireDps.source === "pob2" ? "equip.squire_pob_dps" : "equip.squire_dps")}
+                    </span>
+                    <span className="font-mono text-sm font-semibold text-[#f3dca4]">
+                      {(squireDps.source === "pob2" ? squireDps.pob2_minion_dps : squireDps.estimated_dps).toLocaleString(
+                        undefined,
+                        { maximumFractionDigits: 1 }
+                      )}
+                    </span>
+                  </div>
+                  <div className="mt-0.5 flex flex-wrap gap-x-2.5 gap-y-0.5 font-mono text-[10px] text-[#b9aa9e]">
+                    <span>
+                      {t("equip.squire_avg_hit")} {squireDps.average_hit.toLocaleString(undefined, { maximumFractionDigits: 1 })}
+                    </span>
+                    <span>APS {squireDps.aps.toFixed(2)}</span>
+                    <span>Crit {squireDps.crit_chance_pct.toFixed(1)}% ({squireDps.crit_multiplier.toFixed(2)}x)</span>
+                    {squireDps.pob2_minion_life > 0 && (
+                      <span>Life {Math.round(squireDps.pob2_minion_life).toLocaleString()}</span>
+                    )}
+                    {squireDps.pob2_minion_ehp > 0 && (
+                      <span>EHP {Math.round(squireDps.pob2_minion_ehp).toLocaleString()}</span>
+                    )}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSquireDetailsOpen((open) => !open)}
+                  aria-expanded={squireDetailsOpen}
+                  className="shrink-0 rounded border border-[#3a2618] bg-[#160f0d] p-1 text-[#dfba78] transition hover:border-[#dfba78]"
+                >
+                  {squireDetailsOpen ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                </button>
+              </div>
+              {squireDetailsOpen && (
+                <div className="mt-2 space-y-1.5 border-t border-[#241316] pt-2">
+                  <div className="flex flex-wrap items-center gap-2 text-[10px] text-[#9c8985]">
+                    <label className="inline-flex items-center gap-1">
+                      <span>{t("equip.squire_skill_dmg")}</span>
+                      <input
+                        type="number"
+                        min={10}
+                        max={2000}
+                        value={squireConfig.skill_damage_pct}
+                        onChange={(e) => setSquireConfigState({ ...squireConfig, skill_damage_pct: Number(e.target.value) || 100 })}
+                        onBlur={() => void handleSaveSquireConfig(squireConfig)}
+                        className="w-14 rounded border border-[#3a2618] bg-[#070506] px-1 py-0.5 font-mono text-[#f3e9dc] focus:border-[#dfba78] focus:outline-none"
+                      />
+                    </label>
+                    <label className="inline-flex items-center gap-1">
+                      <span>{t("equip.squire_skill_spd")}</span>
+                      <input
+                        type="number"
+                        min={10}
+                        max={500}
+                        value={squireConfig.skill_speed_pct}
+                        onChange={(e) => setSquireConfigState({ ...squireConfig, skill_speed_pct: Number(e.target.value) || 100 })}
+                        onBlur={() => void handleSaveSquireConfig(squireConfig)}
+                        className="w-12 rounded border border-[#3a2618] bg-[#070506] px-1 py-0.5 font-mono text-[#f3e9dc] focus:border-[#dfba78] focus:outline-none"
+                      />
+                    </label>
+                    <label className="inline-flex items-center gap-1">
+                      <span>{t("equip.squire_recent_skills")}</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={5}
+                        value={squireConfig.recent_skills}
+                        onChange={(e) => {
+                          const next = { ...squireConfig, recent_skills: Math.max(0, Math.min(5, Number(e.target.value) || 0)) };
+                          void handleSaveSquireConfig(next);
+                        }}
+                        className="w-10 rounded border border-[#3a2618] bg-[#070506] px-1 py-0.5 font-mono text-[#f3e9dc] focus:border-[#dfba78] focus:outline-none"
+                      />
+                    </label>
+                  </div>
+                  {squireDps.breakdown.contributors.length > 0 && (
+                    <div className="flex flex-wrap gap-1">
+                      {squireDps.breakdown.contributors.map((label, idx) => (
+                        <span
+                          key={idx}
+                          className="rounded border border-[#33241a] bg-[#160f0d] px-1.5 py-0.5 text-[10px] text-[#dfba78]"
+                        >
+                          {label}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  {squireDps.notes.length > 0 && (
+                    <div className="text-[10px] leading-snug text-[#8b7a75]">
+                      {squireDps.notes[0]}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+          <div ref={boardRef} className="relative mx-auto w-fit rounded-xl border border-[#2c1517] bg-[#0b080c]/90 px-4 py-3.5 shadow-[0_16px_50px_rgba(0,0,0,0.75)]">
+            <div className="grid grid-cols-[112px_124px_112px] grid-rows-[82px_58px_82px] gap-2.5">
+              <SlotBox
+                item={squireBySlot.mainHand}
+                label={ts("Main Hand")}
+                dragPrefix="Squire"
+                className="col-start-1 row-start-1 row-span-2"
+                onSelect={({ item }) => setSelectedSquire((prev) => (prev?.slot === item.slot ? null : item))}
+                onClickEmpty={() => {
+                  setSquireError(null);
+                  setSquireRawText("");
+                  setSquirePasteSlot("mainHand");
+                }}
+                onHover={setHovered}
+              />
+              <SlotBox
+                item={squireBySlot.helmet}
+                label={ts("Helmet")}
+                dragPrefix="Squire"
+                className="col-start-2 row-start-1"
+                onSelect={({ item }) => setSelectedSquire((prev) => (prev?.slot === item.slot ? null : item))}
+                onClickEmpty={() => {
+                  setSquireError(null);
+                  setSquireRawText("");
+                  setSquirePasteSlot("helmet");
+                }}
+                onHover={setHovered}
+              />
+              <SlotBox
+                item={squireBySlot.offHand}
+                label={ts("Off Hand")}
+                dragPrefix="Squire"
+                className="col-start-3 row-start-1 row-span-2"
+                onSelect={({ item }) => setSelectedSquire((prev) => (prev?.slot === item.slot ? null : item))}
+                onClickEmpty={() => {
+                  setSquireError(null);
+                  setSquireRawText("");
+                  setSquirePasteSlot("offHand");
+                }}
+                onHover={setHovered}
+              />
+              <SlotBox
+                item={squireBySlot.body}
+                label={ts("Body Armour")}
+                dragPrefix="Squire"
+                className="col-start-2 row-start-2 row-span-2"
+                onSelect={({ item }) => setSelectedSquire((prev) => (prev?.slot === item.slot ? null : item))}
+                onClickEmpty={() => {
+                  setSquireError(null);
+                  setSquireRawText("");
+                  setSquirePasteSlot("body");
+                }}
+                onHover={setHovered}
+              />
+              <SlotBox
+                item={squireBySlot.gloves}
+                label={ts("Gloves")}
+                dragPrefix="Squire"
+                className="col-start-1 row-start-3"
+                onSelect={({ item }) => setSelectedSquire((prev) => (prev?.slot === item.slot ? null : item))}
+                onClickEmpty={() => {
+                  setSquireError(null);
+                  setSquireRawText("");
+                  setSquirePasteSlot("gloves");
+                }}
+                onHover={setHovered}
+              />
+              <SlotBox
+                item={squireBySlot.boots}
+                label={ts("Boots")}
+                dragPrefix="Squire"
+                className="col-start-3 row-start-3"
+                onSelect={({ item }) => setSelectedSquire((prev) => (prev?.slot === item.slot ? null : item))}
+                onClickEmpty={() => {
+                  setSquireError(null);
+                  setSquireRawText("");
+                  setSquirePasteSlot("boots");
+                }}
+                onHover={setHovered}
+              />
+            </div>
+
+            {selectedSquire && (
+              <div className="mt-2.5 flex flex-wrap items-center justify-center gap-2 border-t border-[#241316] pt-2 text-[11px]">
+                <span className="max-w-[180px] truncate font-medium text-[#f2de9b]">
+                  {locName(selectedSquire.name)}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSelectElement(makeItemElement(selectedSquire, "Squire"));
+                    setSelectedSquire(null);
+                  }}
+                  className="rounded border border-[#5c4527] bg-[#18110a] px-2 py-0.5 text-[#dfba78] transition hover:border-[#dfba78]"
+                >
+                  {t("equip.squire_ask")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSquireError(null);
+                    setSquireRawText("");
+                    setSquirePasteSlot(selectedSquire.slot);
+                  }}
+                  className="rounded border border-[#3a2618] bg-[#120d0e] px-2 py-0.5 text-[#d9cdbf] transition hover:border-[#dfba78]"
+                >
+                  {t("equip.squire_replace")}
+                </button>
+                <button
+                  type="button"
+                  disabled={squireBusy}
+                  onClick={() => void handleRemoveSquire(selectedSquire.slot)}
+                  className="rounded border border-[#6e2424] bg-[#1c0c0d] px-2 py-0.5 text-[#f2a7a7] transition hover:border-[#c94a4a] disabled:opacity-50"
+                >
+                  {t("equip.squire_remove")}
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      ) : (
+      /* Authentic PoE 2 Character Equipment Paperdoll */
       <div className="w-full overflow-x-auto pb-0.5">
         <div ref={boardRef} className="relative mx-auto w-fit rounded-xl border border-[#2c1517] bg-[#0b080c]/90 px-4 py-3 shadow-[0_16px_50px_rgba(0,0,0,0.75)]">
         {filledSets.some(({ set }) => set > 1) && (
@@ -519,16 +896,76 @@ export default function EquipmentPaperdoll({
         </div>
         </div>
       </div>
+      )}
+
+      {squirePasteSlot !== null && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm">
+          <div className="w-full max-w-lg rounded-lg border border-[#4f2428] bg-[#0d0809] shadow-[0_24px_64px_rgba(0,0,0,0.88)]">
+            <div className="flex items-center justify-between border-b border-[#2a1618] px-4 py-3">
+              <div className="flex items-center gap-2">
+                <ClipboardPaste className="h-4 w-4 text-[#dfba78]" />
+                <h3 className="font-display text-sm font-semibold text-[#f3e9dc]">
+                  {t("equip.squire_paste")}
+                  {squirePasteSlot ? ` — ${ts(squirePasteSlot === "mainHand" ? "Main Hand" : squirePasteSlot === "offHand" ? "Off Hand" : squirePasteSlot === "body" ? "Body Armour" : squirePasteSlot.charAt(0).toUpperCase() + squirePasteSlot.slice(1))}` : ""}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSquirePasteSlot(null)}
+                className="rounded p-1 text-[#9c8985] transition hover:bg-[#1d1012] hover:text-[#f3e9dc]"
+                aria-label={t("settings.close")}
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="space-y-3 p-4">
+              <textarea
+                value={squireRawText}
+                onChange={(e) => {
+                  setSquireRawText(e.target.value);
+                  setSquireError(null);
+                }}
+                rows={7}
+                placeholder={t("equip.squire_paste_placeholder")}
+                className="w-full rounded border border-[#3a1e20] bg-[#070506] p-2.5 font-mono text-xs text-[#e6ddd4] placeholder:text-[#695552] focus:border-[#9a2c2c] focus:outline-none"
+              />
+              {squireError && (
+                <div className="rounded border border-[#8f2929]/60 bg-[#240d0f] px-3 py-1.5 text-xs text-[#f2a7a7]">
+                  {squireError}
+                </div>
+              )}
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSquirePasteSlot(null)}
+                  className="rounded border border-[#3a2618] px-3 py-1 text-xs text-[#d9cdbf] hover:border-[#7a5828]"
+                >
+                  {t("settings.close")}
+                </button>
+                <button
+                  type="button"
+                  disabled={squireBusy || !squireRawText.trim()}
+                  onClick={() => void handleEquipSquire()}
+                  className="inline-flex items-center gap-1.5 rounded border border-[#8c6630] bg-[#2a1b10] px-3 py-1 text-xs font-medium text-[#f3dca4] transition hover:border-[#dfba78] disabled:opacity-50"
+                >
+                  {squireBusy && <Loader2 className="h-3 w-3 animate-spin" />}
+                  {t("equip.squire_equip")}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {!advised && hovered && hoveredBox && (
         <ItemHoverCard
           item={hovered}
-          rating={ratings[hovered.slot]}
+          rating={view === "character" ? ratings[hovered.slot] : undefined}
           box={hoveredBox}
           board={boardRef.current?.getBoundingClientRect()}
         />
       )}
-      {advised && (
+      {view === "character" && advised && (
         <ItemAdvicePopover
           key={advised.item.slot}
           item={advised.item}
