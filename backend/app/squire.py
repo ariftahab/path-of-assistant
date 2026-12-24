@@ -325,18 +325,28 @@ def _gem_index() -> dict[str, dict[str, Any]]:
     }
 
 
-def validate_squire_skills(raw: list[Any] | None) -> list[dict[str, Any]]:
-    """Normalize Squire gems and validate names against PoB2's gem list when available."""
+def validate_squire_skills(
+    raw: list[Any] | None,
+    accepted: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """Normalize Squire gems and validate names against PoB2's gem list when available.
+
+    ``accepted`` gems (imported or saved before) are kept even when PoB2's list does not know them.
+    """
     skills = normalize_squire_skills(raw)
     if not skills:
         return []
     gem_idx = _gem_index()
     if not gem_idx:
         return skills
+    accepted_names = {str(s["name"]).lower() for s in accepted or []}
     validated: list[dict[str, Any]] = []
     for entry in skills:
         gem = gem_idx.get(entry["name"].lower())
         if gem is None:
+            if entry["name"].lower() in accepted_names:
+                validated.append(entry)
+                continue
             raise ValueError(f"Unknown PoB2 gem: '{entry['name']}'.")
         validated.append(
             {

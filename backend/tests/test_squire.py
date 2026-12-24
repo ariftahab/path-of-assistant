@@ -507,3 +507,83 @@ def test_validate_squire_skills_against_pob2_gem_list(tmp_path, monkeypatch):
     cleared = client.delete("/api/squire/item", params={"session_id": session["id"]})
     assert cleared.status_code == 200
     assert len(cleared.json()["skills"]) == 1
+
+
+def test_unknown_gem_of_the_build_does_not_block_other_gem_edits(tmp_path, monkeypatch):
+    import app.pob_gems as pob_gems_mod
+
+    fake_gems = [
+        {"name": "Whirling Assault", "support": False},
+        {"name": "Whispers of the Damned", "support": False},
+        {"name": "Rapid Attacks II", "support": True},
+        {"name": "Ancestral Call II", "support": True},
+    ]
+    monkeypatch.setattr(pob_gems_mod, "load_gems", lambda: fake_gems)
+    store = SessionStore(tmp_path / "sessions.db")
+    monkeypatch.setattr(main_mod, "session_store", store)
+    build = parse_pob_xml(ANONYMIZED_KNIGHT_XML.replace('nameSpec="Tempest Bell"', 'nameSpec="Brand New Gem"'))
+    session = store.create_session(title="Knight", env_key="knight-new", env_title="Knight", loaded_build=build)
+    client = TestClient(main_mod.app)
+
+    def save(skills):
+        return client.post("/api/squire/skills", json={"session_id": session["id"], "skills": skills})
+
+    imported = client.get("/api/squire", params={"session_id": session["id"]}).json()["skills"]
+    assert "Brand New Gem" in [s["name"] for s in imported]
+
+    # Removing another gem keeps the one PoB2 does not know, also when saved a second time
+    for skills in (imported[1:], imported[1:-1]):
+        res = save(skills)
+        assert res.status_code == 200
+        assert [s["name"] for s in res.json()["skills"]] == [s["name"] for s in skills]
+
+    # A name typed by the user is still checked
+    bad = save([*imported[1:-1], {"name": "Not A Gem", "kind": "skill", "level": 20, "quality": 0}])
+    assert bad.status_code == 400
+    assert bad.json()["detail"] == "Unknown PoB2 gem: 'Not A Gem'."
+
+    # The unknown gem can be removed and added again while the build has it
+    assert save(imported[2:]).status_code == 200
+    assert save(imported[1:]).status_code == 200
+
+
+def test_chat_gets_the_squire_gear_the_panel_shows(tmp_path, monkeypatch):
+    store = SessionStore(tmp_path / "sessions.db")
+    monkeypatch.setattr(main_mod, "session_store", store)
+    build = parse_pob_xml(ANONYMIZED_KNIGHT_XML)
+    session = store.create_session(title="Knight", env_key="knight-chat", env_title="Knight", loaded_build=build)
+    client = TestClient(main_mod.app)
+    seen: list[dict] = []
+
+    async def fake_chat(**kwargs):
+        seen.append(kwargs)
+        yield {"type": "done"}
+
+    monkeypatch.setattr(main_mod, "stream_poe2_chat", fake_chat)
+
+    # The page sends its open variant without the Squire's items
+    variant = {k: v for k, v in build["variants"][0].items() if k != "squire_items"}
+    page_build = {**{k: v for k, v in build.items() if k != "variants"}, "variants": [variant]}
+
+    def chat_gear():
+        res = client.post(
+            "/api/chat",
+            json={
+                "messages": [{"role": "user", "content": "What does my Squire wear?"}],
+                "session_id": session["id"],
+                "loaded_build": page_build,
+            },
+        )
+        assert res.status_code == 200
+        return {slot: item["name"] for slot, item in seen[-1]["squire_gear"].items()}
+
+    def panel_gear():
+        items = client.get("/api/squire", params={"session_id": session["id"]}).json()["items"]
+        return {it["slot"]: it["name"] for it in items}
+
+    assert len(chat_gear()) == 5
+    assert chat_gear() == panel_gear()
+
+    client.delete("/api/squire/item", params={"session_id": session["id"], "slot": "helmet"})
+    assert "helmet" not in chat_gear()
+    assert chat_gear() == panel_gear()

@@ -75,6 +75,7 @@ from app.squire import (
     ordered_squire_items,
     parse_squire_item,
     squire_gear_from_build,
+    squire_skills_from_build,
     validate_squire_skills,
 )
 from app.tools.trade import build_trade_search_link
@@ -720,11 +721,13 @@ async def set_squire_item_endpoint(req: SquireItemRequest):
 @app.post("/api/squire/skills")
 async def set_squire_skills_endpoint(req: SquireSkillsRequest):
     session = _guide_session(req.session_id)
+    gear = session_store.get_squire_gear(session)
+    loaded_build = session.get("loaded_build")
+    accepted = [*squire_skills_from_build(loaded_build), *merge_squire_skills(loaded_build, gear)]
     try:
-        validated = validate_squire_skills([s.model_dump() for s in req.skills])
+        validated = validate_squire_skills([s.model_dump() for s in req.skills], accepted)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
-    gear = session_store.get_squire_gear(session)
     gear["_skills"] = validated
     session_store.set_squire_gear(session, gear)
     return _squire_payload(session, gear)
@@ -1102,8 +1105,10 @@ async def chat_endpoint(req: ChatRequest, request: Request):
     )
 
     raw_squire = session_store.get_squire_gear(session) if session else None
-    squire_gear = merge_squire_gear(chat_build, raw_squire)
-    squire_skills = merge_squire_skills(chat_build, raw_squire)
+    # The page sends its build without the Squire's items: use the one the Squire panel shows
+    squire_build = (session or {}).get("loaded_build") or chat_build
+    squire_gear = merge_squire_gear(squire_build, raw_squire)
+    squire_skills = merge_squire_skills(squire_build, raw_squire)
 
     async def events():
         async for event in stream_poe2_chat(
