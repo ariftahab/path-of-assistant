@@ -6,7 +6,7 @@
   <title>Path of Building 2 (PoB2) AI Companion &amp; Build Analyzer — Free, Local &amp; ToS-Safe</title>
   <meta
     name="description"
-    content="Free open-source Path of Building 2 (PoB2) AI Companion and PoE 2 Build Analyzer. 1-click local PoB2 XML sync reads exact DPS, EHP, Spirit, and Act resistance penalties — visual gear paperdoll, skills grid, and 5,422-node passive tree powered by your local AI CLI with zero paid API keys."
+    content="Free open-source Path of Building 2 (PoB2) AI Companion and PoE 2 Build Analyzer. 1-click local PoB2 XML sync reads exact DPS, EHP, Spirit, and Act resistance penalties — visual gear paperdoll, skills grid, and passive tree powered by your local AI CLI with zero paid API keys."
   />
   <meta name="author" content="Arif Taha" />
   <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />
@@ -16,17 +16,20 @@
   <meta property="og:title" content="Path of Building 2 (PoB2) AI Companion &amp; Build Analyzer — Free &amp; Local" />
   <meta
     property="og:description"
-    content="Sync your Path of Building 2 character in 1 click. Inspect gear, linked support gems, Act resistance penalties, and 5,422 passive nodes with your local AI CLI — 100% ToS-safe."
+    content="Sync your Path of Building 2 character in 1 click. Inspect gear, linked support gems, Act resistance penalties, and passive tree with your local AI CLI — 100% ToS-safe."
   />
-  <meta property="og:image" content="https://pathofassistant.ariftahab.dev/assets/screen-equipment.png?v=2" />
+  <meta property="og:image" content="https://pathofassistant.ariftahab.dev/assets/share-card.jpg" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="Path of Assistant: ask AI about your PoE 2 build. Free and open source, works with Path of Building 2." />
   <meta property="og:url" content="https://pathofassistant.ariftahab.dev/pob2-ai/" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="Path of Building 2 (PoB2) AI Companion &amp; Build Analyzer" />
   <meta
     name="twitter:description"
-    content="1-click PoB2 XML sync + Equipment Paperdoll + Skills Grid + 5,422-node Passive Tree + local AI CLI. Free, open-source, and 100% ToS-safe."
+    content="1-click PoB2 XML sync + Equipment Paperdoll + Skills Grid + Passive Tree + local AI CLI. Free, open-source, and 100% ToS-safe."
   />
-  <meta name="twitter:image" content="https://pathofassistant.ariftahab.dev/assets/screen-equipment.png?v=2" />
+  <meta name="twitter:image" content="https://pathofassistant.ariftahab.dev/assets/share-card.jpg" />
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -47,7 +50,7 @@
           "priceCurrency": "USD"
         },
         "codeRepository": "https://github.com/ariftahab/path-of-assistant",
-        "description": "Free open-source Path of Building 2 (PoB2) AI companion and visual build workspace. Reads PoB2's authoritative PlayerStat and Config XML calculations including Act resistance penalties, EHP, Spirit, and DPS, paired with an interactive 5,422-node passive skill tree, Equipment Paperdoll, and Skills Grid."
+        "description": "Free open-source Path of Building 2 (PoB2) AI companion and visual build workspace. Reads PoB2's authoritative PlayerStat and Config XML calculations including Act resistance penalties, EHP, Spirit, and DPS, paired with an interactive passive skill tree, Equipment Paperdoll, and Skills Grid."
       },
       {
         "@type": "BreadcrumbList",
@@ -106,44 +109,8 @@
     rel="stylesheet"
   />
   <link rel="stylesheet" href="../assets/subpage.css" />
+  <link rel="stylesheet" href="../assets/showcase.css?v=1" />
   <style>
-    .shot-grid {
-      display: grid;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
-      gap: 16px;
-    }
-
-    .shot-card {
-      background: var(--bg-surface);
-      border: 1px solid var(--border-subtle);
-      border-radius: 12px;
-      overflow: hidden;
-    }
-
-    .shot-card img {
-      width: 100%;
-      aspect-ratio: 16 / 10;
-      object-fit: cover;
-      display: block;
-      border-bottom: 1px solid var(--border-subtle);
-    }
-
-    .shot-body {
-      padding: 14px 16px;
-    }
-
-    .shot-body h3 {
-      margin: 0 0 6px;
-      font-size: 15px;
-      color: #f6ead9;
-    }
-
-    .shot-body p {
-      margin: 0;
-      font-size: 13.5px;
-      color: var(--ink-muted);
-    }
-
     .cli-pill-grid {
       display: flex;
       flex-wrap: wrap;
@@ -159,12 +126,6 @@
       font-family: "JetBrains Mono", monospace;
       font-size: 12.5px;
       color: var(--gold);
-    }
-
-    @media (max-width: 860px) {
-      .shot-grid {
-        grid-template-columns: 1fr;
-      }
     }
   </style>
 </head>
@@ -244,7 +205,7 @@
       <p class="lead">
         Generic AI chats hallucinate PoE 1 mechanics, miss your Act resistance penalty, and cannot see your real gear.
         <strong>Path of Assistant</strong> syncs directly with your local <strong>Path of Building 2</strong> saves
-        in 1 click, renders your full Paperdoll, Skills Grid, and 5,422-node Passive Tree, and lets you drag any piece
+        in 1 click, renders your full Paperdoll, Skills Grid, and Passive Tree, and lets you drag any piece
         of gear or skill directly into chat for exact upgrade advice.
       </p>
       <div class="hero-cta-row">
@@ -305,27 +266,24 @@
         Everything runs locally on a single FastAPI server at <span class="inline-code">localhost:8000</span> with real
         <span class="inline-code">poe2wiki.net</span> artwork.
       </p>
-      <div class="shot-grid">
-        <div class="shot-card">
-          <img src="../assets/screen-equipment.png?v=2" alt="Path of Assistant Equipment Paperdoll with live PoB2 stats and resistances" loading="lazy" />
-          <div class="shot-body">
-            <h3>Equipment Paperdoll &amp; Live Stats</h3>
-            <p>Full gear layout with real wiki icons, PoB2 DPS/EHP/Spirit/Resistances, and instant item inspection.</p>
-          </div>
+      <div class="showcase" data-showcase>
+        <div class="showcase-player">
+          <video controls playsinline preload="none" width="1920" height="1080" poster="../assets/videos/item-check.jpg" src="../assets/videos/item-check.mp4" aria-label="Is that drop an upgrade?"></video>
+          <button type="button" class="showcase-play" aria-label="Play video: Is that drop an upgrade?" hidden>
+            <span><svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="6,4 20,12 6,20"/></svg></span>
+          </button>
         </div>
-        <div class="shot-card">
-          <img src="../assets/screen-skills.png" alt="Path of Assistant 3-column Skills and Support Gems grid" loading="lazy" />
-          <div class="shot-body">
-            <h3>Skills &amp; Support Gems Grid</h3>
-            <p>Inspect every active skill and linked support gem, then ask for optimal endgame swap recommendations.</p>
-          </div>
-        </div>
-        <div class="shot-card">
-          <img src="../assets/screen-tree.png" alt="Path of Assistant interactive 5,422-node Path of Exile 2 Passive Skill Tree" loading="lazy" />
-          <div class="shot-body">
-            <h3>Interactive 5,422-Node Passive Tree</h3>
-            <p>Pan, zoom, highlight allocated nodes, and compute exact BFS shortest-path point costs to any Keystone.</p>
-          </div>
+        <nav class="showcase-path" aria-label="Choose a video">
+          <ul class="showcase-nodes">
+            <li><a href="../assets/videos/item-check.mp4" data-video="item-check" data-poster="../assets/videos/item-check.jpg" data-title="Is that drop an upgrade?" data-text="Press Ctrl+C on an item and see what it does to your DPS before you wear it.">Check a drop</a></li>
+            <li><a href="../assets/videos/gear-ratings.mp4" data-video="gear-ratings" data-poster="../assets/videos/gear-ratings.jpg" data-title="What should you upgrade first?" data-text="See which slots hold you back, which mods to look for and how much you gain.">Rate your gear</a></li>
+            <li><a href="../assets/videos/passive-points.mp4" data-video="passive-points" data-poster="../assets/videos/passive-points.jpg" data-title="Where should your next passive points go?" data-text="Path of Building 2 tries the passives on your own build. Here, 5 points add 24% DPS.">Spend points</a></li>
+            <li><a href="../assets/videos/tree-refund.mp4" data-video="tree-refund" data-poster="../assets/videos/tree-refund.jpg" data-title="Which passives are wasted?" data-text="Same gear, 9 points moved: DPS goes from 578 to 1,112 in Path of Building 2.">Fix your tree</a></li>
+          </ul>
+        </nav>
+        <div class="showcase-caption" aria-live="polite">
+          <h2>Is that drop an upgrade?</h2>
+          <p>Press Ctrl+C on an item and see what it does to your DPS before you wear it.</p>
         </div>
       </div>
     </section>
@@ -436,5 +394,6 @@
       </p>
     </div>
   </footer>
+  <script src="../assets/showcase.js?v=1"></script>
 </body>
 </html>

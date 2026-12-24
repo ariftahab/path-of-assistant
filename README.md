@@ -133,9 +133,9 @@ Or follow [`SETUP.md`](SETUP.md) manually (Windows, macOS, Linux) or [`mcp-setup
       <sub>Drag any skill, support gem, item, or passive straight into chat.</sub>
     </td>
     <td width="50%" align="center">
-      <img src="docs/assets/screen-tree.png" alt="Interactive 5,443-Node Passive Skill Tree" width="100%" />
+      <img src="docs/assets/screen-tree.png" alt="Interactive Passive Skill Tree" width="100%" />
       <br />
-      <strong>Interactive 5,443-Node Passive Tree</strong><br />
+      <strong>Interactive Passive Tree</strong><br />
       <sub>Pan/zoom canvas with exact BFS shortest-path point cost &amp; summed route stats.</sub>
     </td>
   </tr>
@@ -163,7 +163,7 @@ Or follow [`SETUP.md`](SETUP.md) manually (Windows, macOS, Linux) or [`mcp-setup
   <tr>
     <td width="50%" valign="top">
       <strong>Visual Workspace &amp; Mobalytics Inspector</strong><br />
-      Equipment Paperdoll with visual rune sockets &amp; real <code>poe2wiki.net</code> artwork, 3-column Skills Grid, 5,443-node Passive Tree canvas, Mobalytics build inspector, and isolated SQLite Build Environments with persistent memory.
+      Equipment Paperdoll with visual rune sockets &amp; real <code>poe2wiki.net</code> artwork, 3-column Skills Grid, Passive Tree canvas, Mobalytics build inspector, and isolated SQLite Build Environments with persistent memory.
     </td>
     <td width="50%" valign="top">
       <strong>Deterministic Local PoE 2 Engines</strong><br />

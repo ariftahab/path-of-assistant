@@ -23,7 +23,7 @@ Path of Assistant (also known as PoE 2 Assistant) is a free, open-source, single
 
 ### Core Capabilities
 - **Authoritative Path of Building 2 (PoB2) Sync:** Imports PoB2 share codes, `pobb.in` links, and local PoB2 XML files with 1-click refresh. Reads PoB2's datamined `<PlayerStat>` and active `<Config>` values directly (DPS, Life, Energy Shield, Spirit, EHP, and resistances including the active Act resistance penalty and overcap).
-- **Visual Build Workspace:** Equipment Paperdoll with real `poe2wiki.net` item artwork, 3-column Skills & Support Gems grid, and an interactive 5,422-node Path of Exile 2 v1.0 Passive Skill Tree canvas. Any item, skill, gem, or passive node can be clicked or dragged directly into chat.
+- **Visual Build Workspace:** Equipment Paperdoll with real `poe2wiki.net` item artwork, 3-column Skills & Support Gems grid, and an interactive Path of Exile 2 v1.0 Passive Skill Tree canvas. Any item, skill, gem, or passive node can be clicked or dragged directly into chat.
 - **Mobalytics Build Guide Inspector:** Imports `mobalytics.gg/poe-2/builds/...` build guides directly over HTTP with zero API keys required.
 - **Deterministic Local PoE 2 Engines:** Exact BFS shortest-path passive tree routing, `Ctrl+C` in-game item DPS & resistance parser, and live `poe2wiki.net` MediaWiki/Cargo API queries.
 - **Zero Paid API Keys (9 Local CLIs):** Powered by the user's chosen local CLI runtime (`agy`, `codex`, `claude`, `opencode`, `cursor`, `copilot`, `qwen`, `amp`, or `goose`).
