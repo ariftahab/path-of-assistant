@@ -127,12 +127,8 @@ def parse_squire_item(raw_text: str, slot: str | None = None) -> tuple[str, dict
             resolved_slot = _ARMOR_SLOT_MAP[item_class]
         elif item_class in _OFFHAND_SHIELDS:
             resolved_slot = "offHand"
-        elif item_class in _MELEE_WEAPONS:
-            resolved_slot = "mainHand"
         else:
-            raise ValueError(
-                "Could not determine a Squire slot for this item. Pick a Squire slot first."
-            )
+            resolved_slot = "mainHand"
 
     name = str(parsed.get("name") or parsed.get("base_type") or "Unknown Item").strip()
     base_type = str(parsed.get("base_type") or parsed.get("item_class") or "").strip()
@@ -318,7 +314,14 @@ def _gem_index() -> dict[str, dict[str, Any]]:
     return {
         str(g.get("name") or "").strip().lower(): g
         for g in gems
-        if isinstance(g, dict) and g.get("name") and not g.get("legacy") and not g.get("hidden")
+        if (
+            isinstance(g, dict)
+            and g.get("name")
+            and not g.get("legacy")
+            and not g.get("hidden")
+            and not g.get("from_item")
+            and not g.get("from_tree")
+        )
     }
 
 

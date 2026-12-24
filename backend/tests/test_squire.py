@@ -457,6 +457,8 @@ def test_validate_squire_skills_against_pob2_gem_list(tmp_path, monkeypatch):
     fake_gems = [
         {"name": "Whirling Assault", "support": False},
         {"name": "Rapid Attacks II", "support": True},
+        {"name": "Summon Squire", "support": False, "from_tree": True},
+        {"name": "Untether", "support": False, "from_item": True},
     ]
     monkeypatch.setattr(pob_gems_mod, "load_gems", lambda: fake_gems)
 
@@ -473,6 +475,10 @@ def test_validate_squire_skills_against_pob2_gem_list(tmp_path, monkeypatch):
 
     with pytest.raises(ValueError, match="Unknown PoB2 gem: 'Fake Super Gem'"):
         validate_squire_skills([{"name": "Fake Super Gem", "kind": "skill", "level": 20, "quality": 0}])
+    with pytest.raises(ValueError, match="Unknown PoB2 gem: 'Summon Squire'"):
+        validate_squire_skills([{"name": "Summon Squire", "kind": "skill", "level": 20, "quality": 0}])
+    with pytest.raises(ValueError, match="Unknown PoB2 gem: 'Untether'"):
+        validate_squire_skills([{"name": "Untether", "kind": "skill", "level": 20, "quality": 0}])
 
     store = SessionStore(tmp_path / "sessions.db")
     monkeypatch.setattr(main_mod, "session_store", store)

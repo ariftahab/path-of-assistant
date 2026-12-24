@@ -205,6 +205,7 @@ export default function EquipmentPaperdoll({
   const requestRef = useRef(0);
   const [advised, setAdvised] = useState<{ item: MobalyticsItem; box: DOMRect } | null>(null);
   const boardRef = useRef<HTMLDivElement | null>(null);
+  const prevSessionIdRef = useRef<string | null>(null);
   const [guide, setGuide] = useState<BuildGuide | null>(null);
   const [guideBusy, setGuideBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement | null>(null);
@@ -250,6 +251,10 @@ export default function EquipmentPaperdoll({
     setSquireRawText("");
     setNewSkillName("");
     setSquireError(null);
+    if (prevSessionIdRef.current !== sessionId) {
+      prevSessionIdRef.current = sessionId;
+      applySquireState({});
+    }
     if (sessionId) {
       getBuildGuide(sessionId, variantIdx)
         .then((found) => current && setGuide(found))
@@ -327,29 +332,32 @@ export default function EquipmentPaperdoll({
     }
   };
 
-  const handleSaveSquireSkills = async (next: SquireSkill[]) => {
-    if (!sessionId || squireBusy) return;
+  const handleSaveSquireSkills = async (next: SquireSkill[]): Promise<boolean> => {
+    if (!sessionId || squireBusy) return false;
     setSquireBusy(true);
     setSquireError(null);
     try {
       const state = await setSquireSkills(sessionId, next);
       applySquireState(state);
+      return true;
     } catch (err) {
       setSquireError(errorText("err.squire", err));
+      return false;
     } finally {
       setSquireBusy(false);
     }
   };
 
-  const handleAddSquireSkill = () => {
+  const handleAddSquireSkill = async () => {
     const trimmed = newSkillName.trim();
     if (!trimmed || squireSkills.length >= 5) return;
     const next: SquireSkill[] = [
       ...squireSkills,
       { name: trimmed, kind: newSkillKind, level: newSkillLevel, quality: newSkillQuality },
     ];
-    setNewSkillName("");
-    void handleSaveSquireSkills(next);
+    if (await handleSaveSquireSkills(next)) {
+      setNewSkillName("");
+    }
   };
 
   const changeGuide = async (change: (sid: string) => Promise<BuildGuide | null>) => {
