@@ -1099,40 +1099,6 @@ export function deleteBuildGuide(sessionId: string) {
   return guideRequest(`?session_id=${encodeURIComponent(sessionId)}`, { method: "DELETE" });
 }
 
-export interface SquireConfig {
-  skill_damage_pct: number;
-  skill_speed_pct: number;
-  recent_skills: number;
-}
-
-export interface SquireDpsBreakdown {
-  weapon_avg_hit: number;
-  presence_added_hit: number;
-  squire_flat_hit: number;
-  player_main_hand_avg_hit: number;
-  increased_damage_pct: number;
-  more_damage_pct: number;
-  attack_speed_pct: number;
-  inc_crit_chance_pct: number;
-  inc_crit_bonus_pct: number;
-  contributors: string[];
-}
-
-export interface SquireDps {
-  source: "pob2" | "estimate";
-  pob2_minion_dps: number;
-  pob2_minion_life: number;
-  pob2_minion_ehp: number;
-  estimated_dps: number;
-  average_hit: number;
-  aps: number;
-  crit_chance_pct: number;
-  crit_multiplier: number;
-  config: SquireConfig;
-  breakdown: SquireDpsBreakdown;
-  notes: string[];
-}
-
 export interface SquireSkill {
   name: string;
   kind: "skill" | "support";
@@ -1143,8 +1109,8 @@ export interface SquireSkill {
 export interface SquireState {
   items: MobalyticsItem[];
   skills: SquireSkill[];
-  config: SquireConfig;
-  dps: SquireDps;
+  has_overrides: boolean;
+  available: boolean;
 }
 
 export async function getSquireGear(sessionId: string): Promise<SquireState> {
@@ -1173,19 +1139,6 @@ export async function setSquireItem(
   return body;
 }
 
-export async function setSquireConfig(sessionId: string, config: SquireConfig): Promise<SquireState> {
-  const res = await fetch(`${API_BASE}/api/squire/config`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ session_id: sessionId, ...config }),
-  });
-  const body = await res.json().catch(() => null);
-  if (!res.ok) {
-    throw new Error(typeof body?.detail === "string" ? body.detail : `Could not update Squire DPS config (${res.status})`);
-  }
-  return body;
-}
-
 export async function setSquireSkills(sessionId: string, skills: SquireSkill[]): Promise<SquireState> {
   const res = await fetch(`${API_BASE}/api/squire/skills`, {
     method: "POST",
@@ -1195,6 +1148,19 @@ export async function setSquireSkills(sessionId: string, skills: SquireSkill[]):
   const body = await res.json().catch(() => null);
   if (!res.ok) {
     throw new Error(typeof body?.detail === "string" ? body.detail : `Could not update Squire skills (${res.status})`);
+  }
+  return body;
+}
+
+export async function resetSquireGear(sessionId: string): Promise<SquireState> {
+  const res = await fetch(`${API_BASE}/api/squire/reset`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ session_id: sessionId }),
+  });
+  const body = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw new Error(typeof body?.detail === "string" ? body.detail : `Could not reset Squire gear (${res.status})`);
   }
   return body;
 }

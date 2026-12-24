@@ -366,16 +366,12 @@ def _parse_pob_player_stats(build_el: ET.Element | None) -> dict[str, Any]:
         (k for k in ("FullDPS", "CombinedDPS", "TotalDPS", "AverageDamage") if raw_stats.get(k, 0) > 0),
         "",
     )
-    minion_stats: dict[str, int | float] = {}
-    for ms in build_el.findall("MinionStat"):
-        key = ms.attrib.get("stat")
-        val = _to_number(ms.attrib.get("value"))
-        if key and val is not None:
-            minion_stats[key] = val
-
     if not dps_source:
         # What minions deal is saved apart, in <MinionStat>: the character's own DPS is 0 then
-        minion_dps = minion_stats.get("CombinedDPS")
+        minion_dps = next(
+            (_to_number(ms.attrib.get("value")) for ms in build_el.findall("MinionStat") if ms.attrib.get("stat") == "CombinedDPS"),
+            None,
+        )
         if minion_dps and minion_dps > 0:
             dps, dps_source = minion_dps, "MinionDPS"
 
@@ -428,13 +424,6 @@ def _parse_pob_player_stats(build_el: ET.Element | None) -> dict[str, Any]:
         "movement_speed_mod": pick("EffectiveMovementSpeedMod"),
         "raw": raw_stats,
     }
-    if minion_stats:
-        structured["minion"] = {
-            "dps": minion_stats.get("CombinedDPS"),
-            "life": minion_stats.get("Life"),
-            "ehp": minion_stats.get("TotalEHP"),
-            "energy_shield": minion_stats.get("EnergyShield"),
-        }
     return structured
 
 
