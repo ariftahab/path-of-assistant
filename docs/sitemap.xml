@@ -1,77 +1,91 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset
   xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
-  xmlns:image="http://www.google.com/schemas/sitemap-image/1.1"
   xmlns:video="http://www.google.com/schemas/sitemap-video/1.1"
 >
   <url>
     <loc>https://pathofassistant.ariftahab.dev/</loc>
-    <lastmod>2026-12-17</lastmod>
+    <lastmod>2026-12-24</lastmod>
     <changefreq>weekly</changefreq>
     <priority>1.0</priority>
-    <image:image>
-      <image:loc>https://pathofassistant.ariftahab.dev/assets/screen-equipment.png</image:loc>
-      <image:title>Path of Assistant — PoE 2 Equipment Paperdoll and PoB2 Calculated Stats</image:title>
-    </image:image>
-    <image:image>
-      <image:loc>https://pathofassistant.ariftahab.dev/assets/screen-skills.png</image:loc>
-      <image:title>Path of Assistant — PoE 2 Skills and Support Gems Grid</image:title>
-    </image:image>
-    <image:image>
-      <image:loc>https://pathofassistant.ariftahab.dev/assets/screen-tree.png</image:loc>
-      <image:title>Path of Assistant — Interactive 5,422-Node Path of Exile 2 Passive Skill Tree</image:title>
-    </image:image>
     <video:video>
-      <video:thumbnail_loc>https://pathofassistant.ariftahab.dev/assets/screen-equipment.png</video:thumbnail_loc>
-      <video:title>Path of Assistant — Free Open-Source Path of Exile 2 &amp; PoB2 AI Companion (1-Minute Demo)</video:title>
-      <video:description>Live 1-minute walkthrough of Path of Assistant for Path of Exile 2: 1-click Path of Building 2 sync, Equipment Paperdoll with Act resistance penalty analysis, Skills &amp; Support Gem optimization, interactive 5,422-node Passive Skill Tree, Ctrl+C item DPS comparison, 10 local AI CLIs with zero paid API keys, and standalone MCP Server.</video:description>
-      <video:player_loc>https://www.youtube.com/embed/Gkoc9WLpJpE</video:player_loc>
-      <video:duration>62</video:duration>
-      <video:publication_date>2026-12-17T00:55:00+03:00</video:publication_date>
+      <video:thumbnail_loc>https://pathofassistant.ariftahab.dev/assets/videos/item-check.jpg</video:thumbnail_loc>
+      <video:title>Is that drop an upgrade? (Path of Exile 2)</video:title>
+      <video:description>Press Ctrl+C on an item and see what it does to your DPS before you wear it.</video:description>
+      <video:content_loc>https://pathofassistant.ariftahab.dev/assets/videos/item-check.mp4</video:content_loc>
+      <video:duration>36</video:duration>
       <video:family_friendly>yes</video:family_friendly>
-      <video:tag>Path of Exile 2</video:tag>
-      <video:tag>PoE 2</video:tag>
-      <video:tag>Path of Building 2</video:tag>
-      <video:tag>PoB2</video:tag>
-      <video:tag>MCP Server</video:tag>
-      <video:tag>Open Source</video:tag>
     </video:video>
     <video:video>
-      <video:thumbnail_loc>https://pathofassistant.ariftahab.dev/assets/overlay-thumbnail.jpg</video:thumbnail_loc>
-      <video:title>Path of Exile 2 In-Game AI Overlay: Ctrl+C Any Item, Ask &quot;Should I Equip This?&quot; (Free &amp; Open Source)</video:title>
-      <video:description>36-second demo of the Path of Assistant in-game overlay for Path of Exile 2 on Windows: one-click launch over the game, Ctrl+C item compare against equipped Path of Building 2 gear, one-click AI equip advice in the Quick AI tab, and a rebindable show/hide key with no Alt+Tab. ToS-safe: no memory reading, injection or game input.</video:description>
-      <video:player_loc>https://www.youtube.com/embed/wi0swacoKSk</video:player_loc>
+      <video:thumbnail_loc>https://pathofassistant.ariftahab.dev/assets/videos/gear-ratings.jpg</video:thumbnail_loc>
+      <video:title>What should you upgrade first? (Path of Exile 2)</video:title>
+      <video:description>See which slots hold you back, which mods to look for and how much you gain.</video:description>
+      <video:content_loc>https://pathofassistant.ariftahab.dev/assets/videos/gear-ratings.mp4</video:content_loc>
       <video:duration>36</video:duration>
-      <video:publication_date>2026-12-17T07:19:02-08:00</video:publication_date>
       <video:family_friendly>yes</video:family_friendly>
-      <video:tag>Path of Exile 2</video:tag>
-      <video:tag>PoE 2</video:tag>
-      <video:tag>In-Game Overlay</video:tag>
-      <video:tag>Path of Building 2</video:tag>
-      <video:tag>Open Source</video:tag>
+    </video:video>
+    <video:video>
+      <video:thumbnail_loc>https://pathofassistant.ariftahab.dev/assets/videos/passive-points.jpg</video:thumbnail_loc>
+      <video:title>Where should your next passive points go? (Path of Exile 2)</video:title>
+      <video:description>Path of Building 2 tries the passives on your own build. Here, 5 points add 24% DPS.</video:description>
+      <video:content_loc>https://pathofassistant.ariftahab.dev/assets/videos/passive-points.mp4</video:content_loc>
+      <video:duration>38</video:duration>
+      <video:family_friendly>yes</video:family_friendly>
+    </video:video>
+    <video:video>
+      <video:thumbnail_loc>https://pathofassistant.ariftahab.dev/assets/videos/tree-refund.jpg</video:thumbnail_loc>
+      <video:title>Which passives are wasted? (Path of Exile 2)</video:title>
+      <video:description>Same gear, 9 points moved: DPS goes from 578 to 1,112 in Path of Building 2.</video:description>
+      <video:content_loc>https://pathofassistant.ariftahab.dev/assets/videos/tree-refund.mp4</video:content_loc>
+      <video:duration>36</video:duration>
+      <video:family_friendly>yes</video:family_friendly>
+    </video:video>
+    <video:video>
+      <video:thumbnail_loc>https://pathofassistant.ariftahab.dev/assets/videos/trade-search.jpg</video:thumbnail_loc>
+      <video:title>What do you want to buy? (Path of Exile 2)</video:title>
+      <video:description>Describe the item in plain English and open the official trade site with the filters set.</video:description>
+      <video:content_loc>https://pathofassistant.ariftahab.dev/assets/videos/trade-search.mp4</video:content_loc>
+      <video:duration>34</video:duration>
+      <video:family_friendly>yes</video:family_friendly>
+    </video:video>
+    <video:video>
+      <video:thumbnail_loc>https://pathofassistant.ariftahab.dev/assets/videos/overlay.jpg</video:thumbnail_loc>
+      <video:title>Should you equip this? (Path of Exile 2)</video:title>
+      <video:description>Ask the AI on top of Path of Exile 2, without Alt+Tab. The overlay runs on Windows.</video:description>
+      <video:content_loc>https://pathofassistant.ariftahab.dev/assets/videos/overlay.mp4</video:content_loc>
+      <video:duration>36</video:duration>
+      <video:family_friendly>yes</video:family_friendly>
+    </video:video>
+    <video:video>
+      <video:thumbnail_loc>https://pathofassistant.ariftahab.dev/assets/videos/languages.jpg</video:thumbnail_loc>
+      <video:title>Not playing in English? (Path of Exile 2)</video:title>
+      <video:description>Use the app, read items and get answers in 10 languages.</video:description>
+      <video:content_loc>https://pathofassistant.ariftahab.dev/assets/videos/languages.mp4</video:content_loc>
+      <video:duration>38</video:duration>
+      <video:family_friendly>yes</video:family_friendly>
     </video:video>
   </url>
   <url>
     <loc>https://pathofassistant.ariftahab.dev/dps-calculator/</loc>
-    <lastmod>2026-12-17</lastmod>
+    <lastmod>2026-12-24</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.9</priority>
   </url>
   <url>
     <loc>https://pathofassistant.ariftahab.dev/pob2-ai/</loc>
-    <lastmod>2026-12-17</lastmod>
+    <lastmod>2026-12-24</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.9</priority>
   </url>
   <url>
     <loc>https://pathofassistant.ariftahab.dev/mcp/</loc>
-    <lastmod>2026-12-17</lastmod>
+    <lastmod>2026-12-24</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.9</priority>
   </url>
   <url>
     <loc>https://pathofassistant.ariftahab.dev/llms.txt</loc>
-    <lastmod>2026-12-17</lastmod>
+    <lastmod>2026-12-24</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.6</priority>
   </url>

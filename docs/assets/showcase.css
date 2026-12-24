@@ -1,0 +1,169 @@
+/* Video showcase: one player, and a passive-tree path to pick what it plays */
+.showcase {
+  --node: 24px;
+  max-width: 1120px;
+  margin: 44px auto 0;
+  text-align: left;
+}
+
+.showcase-player {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border: 1px solid var(--border-brass);
+  border-radius: 10px;
+  background: #090506;
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.72);
+}
+
+.showcase-player video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: #090506;
+}
+
+.showcase-play {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: rgba(7, 4, 5, 0.18);
+  cursor: pointer;
+}
+
+.showcase-play[hidden] { display: none; }
+
+.showcase-play:focus-visible { outline: 2px solid var(--gold); outline-offset: -6px; }
+
+.showcase-play span {
+  display: grid;
+  place-items: center;
+  width: 84px;
+  height: 84px;
+  border: 2px solid var(--gold);
+  border-radius: 50%;
+  background: rgba(15, 8, 9, 0.92);
+  transition: background-color 160ms ease;
+}
+
+.showcase-play:hover span { background: var(--crimson); }
+
+.showcase-play svg { width: 32px; height: 32px; margin-left: 5px; fill: #f7dca6; }
+
+.showcase-path { position: relative; margin-top: 22px; }
+
+.showcase-lines {
+  position: absolute;
+  inset: 0 0 auto;
+  width: 100%;
+  height: 44px;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.showcase-lines line { stroke: var(--border-brass); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.showcase-lines line.fill { stroke: var(--gold); stroke-width: 3; }
+
+.showcase-nodes {
+  position: relative;
+  display: flex;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.showcase-nodes li { position: relative; flex: 1 1 0; min-width: 0; }
+
+.showcase-nodes a {
+  display: block;
+  padding: 0 6px 8px;
+  border-radius: 6px;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.3;
+  text-align: center;
+  color: var(--ink-muted);
+  transition: color 140ms ease;
+}
+
+.showcase-nodes a::before {
+  content: "";
+  display: block;
+  box-sizing: border-box;
+  width: var(--node);
+  height: var(--node);
+  margin: var(--y, 0px) auto calc(28px - var(--y, 0px));
+  border: 2px solid var(--gold-dim);
+  border-radius: 50%;
+  background: var(--bg-elevated);
+  transition: background-color 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.showcase-nodes a:hover { color: var(--ink); }
+.showcase-nodes a:hover::before { border-color: var(--gold); }
+.showcase-nodes a.seen::before { border-color: var(--gold); background: var(--gold-dim); }
+
+.showcase-nodes a[aria-current="true"] { color: var(--gold); }
+.showcase-nodes a[aria-current="true"]::before {
+  border-color: #f7dca6;
+  background: var(--gold);
+  box-shadow: 0 0 0 5px var(--bg-void), 0 0 0 6px var(--gold-dim), 0 0 22px rgba(223, 186, 120, 0.5);
+}
+
+.showcase-caption { max-width: 700px; margin: 18px auto 0; text-align: center; }
+
+.showcase-caption h2 {
+  margin: 0;
+  font-family: "Cinzel", Georgia, serif;
+  font-size: clamp(20px, 2.4vw, 26px);
+  font-weight: 600;
+  line-height: 1.25;
+  text-wrap: balance;
+  color: var(--ink);
+}
+
+.showcase-caption p { margin: 6px 0 0; font-size: 15.5px; color: var(--ink-muted); text-wrap: pretty; }
+
+/* Narrow screens: the path runs down the page, next to full-width labels */
+@media (max-width: 760px) {
+  .showcase { --node: 20px; display: flex; flex-direction: column; margin-top: 28px; }
+  .showcase-play span { width: 60px; height: 60px; }
+  .showcase-play svg { width: 23px; height: 23px; margin-left: 4px; }
+  .showcase-caption { order: 1; margin: 16px 0 0; text-align: left; }
+  .showcase-path { order: 2; margin-top: 12px; }
+  .showcase-lines { display: none; }
+  .showcase-nodes { flex-direction: column; }
+
+  .showcase-nodes a {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    min-height: 46px;
+    padding: 0 8px;
+    font-size: 15px;
+    text-align: left;
+  }
+
+  .showcase-nodes a::before { position: relative; z-index: 1; flex: none; margin: 0; }
+
+  .showcase-nodes li + li::before,
+  .showcase-nodes li + li::after {
+    content: "";
+    position: absolute;
+    left: 17px;
+    top: -13px;
+    width: 2px;
+    height: 26px;
+    background: var(--border-brass);
+  }
+
+  .showcase-nodes li + li::after { background: var(--gold); transform: scaleY(var(--fill, 0)); transform-origin: top; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .showcase * { transition: none !important; }
+}

@@ -14,7 +14,7 @@ MCP mode exposes all deterministic PoE 2 calculation, passive tree, wiki, and bu
 ### ✅ Available in MCP Mode (18 Tools)
 | Tool Name | Capability |
 | --- | --- |
-| `poe2_tree_search` | Offline search across all 5,422 PoE 2 v1.0 Passive Skill Tree nodes (by name, stat, type, class, or ascendancy). |
+| `poe2_tree_search` | Offline search across all PoE 2 v1.0 Passive Skill Tree nodes (by name, stat, type, class, or ascendancy). |
 | `poe2_tree_path` | Exact BFS shortest passive tree path, passive point cost, and summed route stats from any class/node to target nodes. |
 | `poe2_tree_nearby` | Find notable/keystone passives within N hops of an anchor node, with optional stat filtering. |
 | `poe2_wiki_search` | Live `poe2wiki.net` MediaWiki search for mechanics, items, skills, and bosses. |
@@ -37,7 +37,7 @@ A tool that fails returns its reason as a result (`error`: `invalid_input`, `ups
 
 ### ❌ Disabled / Unavailable in MCP Mode
 Because standard MCP is text/JSON tool-based, the browser-based visual workspace features from the full app are **not** available in MCP-only mode:
-- **Interactive Passive Tree Canvas:** No zoom/pan visual map of the 5,422-node tree or highlighted allocated paths.
+- **Interactive Passive Tree Canvas:** No zoom/pan visual map of the tree or highlighted allocated paths.
 - **Equipment Paperdoll:** No visual gear grid with `poe2wiki.net` item artwork or hover tooltips.
 - **3-Column Skills & Support Gems Grid:** No visual gem link display.
 - **Visual Mobalytics Build Inspector:** No interactive variant switcher panel (raw parsed data only).
