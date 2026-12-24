@@ -1098,3 +1098,81 @@ export function setBuildGuideStage(sessionId: string, stage: number) {
 export function deleteBuildGuide(sessionId: string) {
   return guideRequest(`?session_id=${encodeURIComponent(sessionId)}`, { method: "DELETE" });
 }
+
+export interface SquireSkill {
+  name: string;
+  kind: "skill" | "support";
+  level: number;
+  quality: number;
+}
+
+export interface SquireState {
+  items: MobalyticsItem[];
+  skills: SquireSkill[];
+  has_overrides: boolean;
+  available: boolean;
+}
+
+export async function getSquireGear(sessionId: string): Promise<SquireState> {
+  const res = await fetch(`${API_BASE}/api/squire?session_id=${encodeURIComponent(sessionId)}`);
+  const body = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw new Error(typeof body?.detail === "string" ? body.detail : `Could not load Squire gear (${res.status})`);
+  }
+  return body;
+}
+
+export async function setSquireItem(
+  sessionId: string,
+  rawText: string,
+  slot?: string
+): Promise<SquireState & { slot: string; item: MobalyticsItem }> {
+  const res = await fetch(`${API_BASE}/api/squire/item`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ session_id: sessionId, raw_text: rawText, slot: slot || undefined }),
+  });
+  const body = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw new Error(typeof body?.detail === "string" ? body.detail : `Could not equip Squire item (${res.status})`);
+  }
+  return body;
+}
+
+export async function setSquireSkills(sessionId: string, skills: SquireSkill[]): Promise<SquireState> {
+  const res = await fetch(`${API_BASE}/api/squire/skills`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ session_id: sessionId, skills }),
+  });
+  const body = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw new Error(typeof body?.detail === "string" ? body.detail : `Could not update Squire skills (${res.status})`);
+  }
+  return body;
+}
+
+export async function resetSquireGear(sessionId: string): Promise<SquireState> {
+  const res = await fetch(`${API_BASE}/api/squire/reset`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ session_id: sessionId }),
+  });
+  const body = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw new Error(typeof body?.detail === "string" ? body.detail : `Could not reset Squire gear (${res.status})`);
+  }
+  return body;
+}
+
+export async function deleteSquireItem(sessionId: string, slot?: string): Promise<SquireState> {
+  const qs = slot
+    ? `?session_id=${encodeURIComponent(sessionId)}&slot=${encodeURIComponent(slot)}`
+    : `?session_id=${encodeURIComponent(sessionId)}`;
+  const res = await fetch(`${API_BASE}/api/squire/item${qs}`, { method: "DELETE" });
+  const body = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw new Error(typeof body?.detail === "string" ? body.detail : `Could not remove Squire item (${res.status})`);
+  }
+  return body;
+}

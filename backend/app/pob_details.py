@@ -12,6 +12,8 @@ import re
 import xml.etree.ElementTree as ET
 from typing import Any
 
+from app.squire import find_squire_item_set
+
 MAX_NOTES_CHARS = 12000
 BUILD_ID_RE = re.compile(r"^[0-9a-f]{40}$")
 _ITEM_TAG_RE = re.compile(r"\{[^}]*\}")
@@ -93,7 +95,13 @@ def _items(root: ET.Element) -> list[str]:
         return []
     by_id = {i.get("id"): _item_lines(i.text) for i in items_el.findall("Item")}
     active = _active(items_el, "ItemSet", items_el.get("activeItemSet"))
+    squire_set = find_squire_item_set(root)
     used = {s.get("itemId"): s.get("name") or "" for s in (items_el if active is None else active).findall("Slot")}
+    if squire_set is not None:
+        for s in squire_set.findall("Slot"):
+            iid = s.get("itemId")
+            if iid and iid != "0":
+                used.setdefault(iid, f"Squire {s.get('name') or ''}".strip())
     for socket in root.findall("Tree/Spec/Sockets/Socket"):
         used.setdefault(socket.get("itemId"), "Jewel socket")
 
@@ -120,7 +128,7 @@ def _items(root: ET.Element) -> list[str]:
             rarity = lines[0].split(":")[-1].strip().title()
             out.append(f"- {lines[1] if len(lines) > 1 else lines[0]} ({rarity}): " + "; ".join(lines[2:]))
     for other in items_el.findall("ItemSet"):
-        if other is active:
+        if other is active or other is squire_set:
             continue
         worn = [
             f"{s.get('name')}: {by_id[s.get('itemId')][1]}"

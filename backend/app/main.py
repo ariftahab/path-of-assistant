@@ -67,6 +67,17 @@ from app.pob_parser import (
     reuse_icons,
 )
 from app.sessions import session_store
+from app.squire import (
+    has_squire_build,
+    is_two_handed_weapon,
+    merge_squire_gear,
+    merge_squire_skills,
+    ordered_squire_items,
+    parse_squire_item,
+    squire_gear_from_build,
+    squire_skills_from_build,
+    validate_squire_skills,
+)
 from app.tools.trade import build_trade_search_link
 from app.updater import (
     apply_update,
@@ -207,6 +218,28 @@ class ParseItemRequest(BaseModel):
 
 class ItemRatingsRequest(BaseModel):
     session_id: str = Field(..., min_length=1)
+
+
+class SquireItemRequest(BaseModel):
+    session_id: str = Field(..., min_length=1, max_length=100)
+    raw_text: str = Field(..., min_length=1, max_length=20000)
+    slot: str | None = Field(None, max_length=32)
+
+
+class SquireSkillEntry(BaseModel):
+    name: str = Field(..., min_length=1, max_length=60)
+    kind: Literal["skill", "support"] = "skill"
+    level: int = Field(20, ge=1, le=40)
+    quality: int = Field(0, ge=0, le=30)
+
+
+class SquireSkillsRequest(BaseModel):
+    session_id: str = Field(..., min_length=1, max_length=100)
+    skills: list[SquireSkillEntry] = Field(default_factory=list, max_length=5)
+
+
+class SquireResetRequest(BaseModel):
+    session_id: str = Field(..., min_length=1, max_length=100)
 
 
 class TradeLinkRequest(BaseModel):
@@ -637,6 +670,100 @@ async def delete_build_guide_endpoint(session_id: str = Query(..., max_length=10
     return {"guide": None}
 
 
+def _squire_payload(session: dict[str, Any], stored: dict[str, Any] | None = None) -> dict[str, Any]:
+    raw_stored = stored if stored is not None else session_store.get_squire_gear(session)
+    loaded_build = session.get("loaded_build")
+    merged = merge_squire_gear(loaded_build, raw_stored)
+    skills = merge_squire_skills(loaded_build, raw_stored)
+    items = ordered_squire_items(merged)
+    has_overrides = bool(raw_stored)
+    available = bool(has_squire_build(loaded_build) or items or skills or has_overrides)
+    return {
+        "items": items,
+        "skills": skills,
+        "has_overrides": has_overrides,
+        "available": available,
+    }
+
+
+@app.get("/api/squire")
+async def get_squire_endpoint(session_id: str = Query(..., max_length=100)):
+    return _squire_payload(_guide_session(session_id))
+
+
+@app.post("/api/squire/item")
+async def set_squire_item_endpoint(req: SquireItemRequest):
+    session = _guide_session(req.session_id)
+    try:
+        resolved_slot, item = parse_squire_item(req.raw_text, req.slot)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    build_gear = squire_gear_from_build(session.get("loaded_build"))
+    gear = session_store.get_squire_gear(session)
+    gear[resolved_slot] = item
+    # Keep 2H weapon and off-hand mutually exclusive on Squire.
+    if resolved_slot == "mainHand" and is_two_handed_weapon(item):
+        if "offHand" in build_gear:
+            gear["offHand"] = None
+        else:
+            gear.pop("offHand", None)
+    elif resolved_slot == "offHand":
+        current_main = merge_squire_gear(session.get("loaded_build"), gear).get("mainHand")
+        if is_two_handed_weapon(current_main):
+            if "mainHand" in build_gear:
+                gear["mainHand"] = None
+            else:
+                gear.pop("mainHand", None)
+    session_store.set_squire_gear(session, gear)
+    return {**_squire_payload(session, gear), "slot": resolved_slot, "item": item}
+
+
+@app.post("/api/squire/skills")
+async def set_squire_skills_endpoint(req: SquireSkillsRequest):
+    session = _guide_session(req.session_id)
+    gear = session_store.get_squire_gear(session)
+    loaded_build = session.get("loaded_build")
+    accepted = [*squire_skills_from_build(loaded_build), *merge_squire_skills(loaded_build, gear)]
+    try:
+        validated = validate_squire_skills([s.model_dump() for s in req.skills], accepted)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    gear["_skills"] = validated
+    session_store.set_squire_gear(session, gear)
+    return _squire_payload(session, gear)
+
+
+@app.post("/api/squire/reset")
+async def reset_squire_endpoint(req: SquireResetRequest):
+    session = _guide_session(req.session_id)
+    session_store.set_squire_gear(session, None)
+    return _squire_payload(session, {})
+
+
+@app.delete("/api/squire/item")
+async def delete_squire_item_endpoint(
+    session_id: str = Query(..., max_length=100),
+    slot: str | None = Query(None, max_length=32),
+):
+    session = _guide_session(session_id)
+    build_gear = squire_gear_from_build(session.get("loaded_build"))
+    gear = session_store.get_squire_gear(session)
+    if slot:
+        target = slot.strip()
+        if target in build_gear:
+            gear[target] = None
+        else:
+            gear.pop(target, None)
+    else:
+        saved_skills = gear.get("_skills") if "_skills" in gear else None
+        has_saved_skills = "_skills" in gear
+        gear = {s: None for s in build_gear}
+        if has_saved_skills:
+            gear["_skills"] = saved_skills
+    session_store.set_squire_gear(session, gear)
+    return _squire_payload(session, gear)
+
+
 @app.get("/api/sessions")
 async def list_sessions_endpoint():
     cancel_update_on_close()
@@ -977,6 +1104,12 @@ async def chat_endpoint(req: ChatRequest, request: Request):
         else None
     )
 
+    raw_squire = session_store.get_squire_gear(session) if session else None
+    # The page sends its build without the Squire's items: use the one the Squire panel shows
+    squire_build = (session or {}).get("loaded_build") or chat_build
+    squire_gear = merge_squire_gear(squire_build, raw_squire)
+    squire_skills = merge_squire_skills(squire_build, raw_squire)
+
     async def events():
         async for event in stream_poe2_chat(
             history=history,
@@ -989,6 +1122,8 @@ async def chat_endpoint(req: ChatRequest, request: Request):
             api_base_url=api_base_url,
             compare_items=compare_items,
             game_state=overlay_hub.poll_client_log(),
+            squire_gear=squire_gear,
+            squire_skills=squire_skills,
         ):
             yield event
 
