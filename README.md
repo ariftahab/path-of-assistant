@@ -24,7 +24,7 @@
 <p>
   <a href="https://pathofassistant.ariftahab.dev/">Website</a>
   &nbsp;·&nbsp;
-  <a href="https://www.youtube.com/watch?v=Gkoc9WLpJpE">1-Min Demo</a>
+  <a href="https://pathofassistant.ariftahab.dev/#workspace">Videos</a>
   &nbsp;·&nbsp;
   <a href="mcp-setup.md">MCP Server</a>
   &nbsp;·&nbsp;
@@ -109,20 +109,20 @@ Or follow [`SETUP.md`](SETUP.md) manually (Windows, macOS, Linux) or [`mcp-setup
 <table>
   <tr>
     <td width="50%" align="center">
-      <a href="https://www.youtube.com/watch?v=Gkoc9WLpJpE">
-        <img src="assets/demo-thumbnail.jpg" alt="1-Minute Path of Assistant Live Demo" width="100%" />
+      <a href="https://pathofassistant.ariftahab.dev/#workspace">
+        <img src="docs/assets/videos/gems-runes.jpg" alt="Video: test support gems and runes in your own Path of Building 2" width="100%" />
       </a>
       <br />
-      <strong><a href="https://www.youtube.com/watch?v=Gkoc9WLpJpE">▶ 1-Minute Workspace Demo</a></strong><br />
-      <sub>1-click PoB2 sync, Act resistances, support gems, passive tree routing &amp; <code>Ctrl+C</code> DPS.</sub>
+      <strong><a href="https://pathofassistant.ariftahab.dev/#workspace">▶ Test Gems &amp; Runes First</a></strong><br />
+      <sub>Your own PoB2 tries support gems and runes before you spend them. Watch on the website.</sub>
     </td>
     <td width="50%" align="center">
-      <a href="https://www.youtube.com/watch?v=wi0swacoKSk">
-        <img src="assets/overlay-demo-thumbnail.jpg" alt="36-Second In-Game Overlay Demo" width="100%" />
+      <a href="https://pathofassistant.ariftahab.dev/#workspace">
+        <img src="docs/assets/videos/passive-points.jpg" alt="Video: where to spend your next 5 passive points" width="100%" />
       </a>
       <br />
-      <strong><a href="https://www.youtube.com/watch?v=wi0swacoKSk">▶ 36-Second In-Game Overlay Demo</a></strong><br />
-      <sub><code>Ctrl+C</code> any item in PoE 2 for instant PoB2 character DPS verdict &amp; one-click AI advice.</sub>
+      <strong><a href="https://pathofassistant.ariftahab.dev/#workspace">▶ Spend Your Next Passive Points</a></strong><br />
+      <sub>PoB2 tries the passives on your build. Here, 5 points add 24% DPS. Watch on the website.</sub>
     </td>
   </tr>
   <tr>
