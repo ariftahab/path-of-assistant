@@ -41,14 +41,6 @@
       <video:family_friendly>yes</video:family_friendly>
     </video:video>
     <video:video>
-      <video:thumbnail_loc>https://pathofassistant.ariftahab.dev/assets/videos/tree-refund.jpg</video:thumbnail_loc>
-      <video:title>Which passives are wasted? (Path of Exile 2)</video:title>
-      <video:description>Same gear, 9 points moved: DPS goes from 578 to 1,112 in Path of Building 2.</video:description>
-      <video:content_loc>https://pathofassistant.ariftahab.dev/assets/videos/tree-refund.mp4</video:content_loc>
-      <video:duration>36</video:duration>
-      <video:family_friendly>yes</video:family_friendly>
-    </video:video>
-    <video:video>
       <video:thumbnail_loc>https://pathofassistant.ariftahab.dev/assets/videos/trade-search.jpg</video:thumbnail_loc>
       <video:title>What do you want to buy? (Path of Exile 2)</video:title>
       <video:description>Describe the item in plain English and open the official trade site with the filters set.</video:description>
