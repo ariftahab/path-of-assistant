@@ -416,6 +416,20 @@ class PobEngine:
             return None
         return {"base": result["base"], "results": [r if isinstance(r, dict) else None for r in results]}
 
+    def support_conditions(self, build_xml: str, group: int) -> list[dict[str, Any]] | None:
+        """The supports of skill ``group`` that wait for a condition PoB2's Config has off (``poa_support_conditions``).
+
+        ``[{"index", "conditions", "with", "without"}]``: the skill's stats with and without that support
+        while its conditions are on.
+        """
+        if not build_xml or not self.available():
+            return None
+        result = self._run_item_op(
+            build_xml, {"op": "support_conditions", "group": group}, SKILLS_TIMEOUT_S, "read the support conditions with"
+        )
+        supports = (result or {}).get("supports")
+        return supports if isinstance(supports, list) else None
+
     def rune_slots(self, build_xml: str) -> dict[str, Any] | None:
         """Equipped items with sockets, their runes and every rune that fits (``poa_runes``)."""
         if not build_xml or not self.available():

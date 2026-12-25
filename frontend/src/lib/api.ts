@@ -1052,7 +1052,12 @@ export interface PassivePlan {
   other_sets: { weapon_set: number; before: { dps: number; ehp: number }; after: { dps: number; ehp: number } }[];
   kept_not_calculated: string[];
   /** Worth more in play than PoB2 shows: their condition is off in its Config. Missing in plans saved before. */
-  kept_condition_off?: { name: string; stats: string[] }[];
+  kept_condition_off?: {
+    name: string;
+    stats: string[];
+    /** The reason when it is not a condition: the Config holds less Rage than the build's maximum */
+    rage_below_maximum?: { now: number; maximum: number };
+  }[];
   search_complete: boolean;
 }
 

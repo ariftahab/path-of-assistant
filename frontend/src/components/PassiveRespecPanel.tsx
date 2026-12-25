@@ -160,9 +160,12 @@ const isEmptyPlan = (plan: PassivePlan) => plan.remove.length === 0 && plan.add.
 export function PassivePlanDetails({ plan }: { plan: PassivePlan }) {
   const { t } = useI18n();
   const { number } = useNumbers();
-  const keptConditionOff = (plan.kept_condition_off ?? []).map((n) => n.name);
+  const kept = plan.kept_condition_off ?? [];
+  const keptConditionOff = kept.filter((n) => !n.rage_below_maximum).map((n) => n.name);
+  const keptForRage = kept.filter((n) => n.rage_below_maximum).map((n) => n.name);
+  const rage = kept.find((n) => n.rage_below_maximum)?.rage_below_maximum;
   const { locName } = useLocalizedGameTexts(
-    [...plan.remove, ...plan.add].map((n) => n.name).concat(plan.kept_not_calculated, keptConditionOff),
+    [...plan.remove, ...plan.add].map((n) => n.name).concat(plan.kept_not_calculated, keptConditionOff, keptForRage),
     []
   );
   const names = (nodes: PassivePlanNode[]) => nodes.map((n) => locName(n.name)).join(", ");
@@ -211,6 +214,15 @@ export function PassivePlanDetails({ plan }: { plan: PassivePlan }) {
         )}
         {plan.mode === "respec" && keptConditionOff.length > 0 && (
           <Note>{t("respec.kept_condition", { names: keptConditionOff.map(locName).join(", ") })}</Note>
+        )}
+        {plan.mode === "respec" && rage && (
+          <Note>
+            {t("respec.kept_rage", {
+              now: number(rage.now),
+              maximum: number(rage.maximum),
+              names: keptForRage.map(locName).join(", "),
+            })}
+          </Note>
         )}
         {!plan.search_complete && <Note>{t("respec.incomplete")}</Note>}
         <Note>{t("respec.best_found")}</Note>

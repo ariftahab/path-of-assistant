@@ -31,8 +31,9 @@ MORE = {"Speed I": 1.11, "Speed II": 1.15, "Penetration": 1.05, "More Damage": 1
 class FakePob:
     """Multiplies the damage of the supports in the skill; Heavy needs more Strength than there is."""
 
-    def __init__(self, supports=("Speed I", "Freeze")):
+    def __init__(self, supports=("Speed I", "Freeze"), waiting=()):
         self.gems = ["Lightning Arrow", *supports]
+        self.waiting = list(waiting)
         self.tried = []
 
     def _stats(self, gems):
@@ -47,6 +48,10 @@ class FakePob:
             return {"index": index, "main": main, "enabled": True, "gems": gems, "stats": stats}
 
         return [entry(1, self.gems, self._stats(self.gems), main=True), entry(2, ["Voltaic Mark", "Freeze"], {})]
+
+    def support_conditions(self, _xml, group):
+        assert group == 1
+        return self.waiting
 
     def try_supports(self, _xml, group, variants, _budget):
         assert group == 1
@@ -82,6 +87,34 @@ def test_a_support_worth_less_than_the_current_one_is_never_a_swap():
     skill = out["skills"][0]
     assert skill["swaps"] == [] and "after_all_swaps" not in skill
     assert [g["name"] for g in skill["if_a_support_socket_is_free"]] == ["Penetration"]
+
+
+def _waiting(place, met, unmet=1000.0):
+    return {
+        "index": place, "conditions": ["Moved 2m during Skill use?"],
+        "with": {"CombinedDPS": met}, "without": {"CombinedDPS": unmet},
+    }
+
+
+def test_a_support_whose_condition_is_off_in_pob2_is_labelled_and_not_swapped_out():
+    """Momentum: 40% more damage in play, about 1% in PoB2, so every swap for it looked free."""
+    skill = advice.support_advice("<x/>", FakePob(waiting=[_waiting(2, 1400.0)]))["skills"][0]
+    row = next(s for s in skill["current_supports"] if s["name"] == "Speed I")
+    assert row["condition_off"] == ["Moved 2m during Skill use?"]
+    assert row["dps_percent"] == 11.0 and row["dps_percent_if_met"] == 40.0
+    assert skill["swaps"] == []
+
+
+def test_a_support_with_its_condition_off_is_not_called_utility():
+    skill = advice.support_advice("<x/>", FakePob(waiting=[_waiting(3, 1400.0)]))["skills"][0]
+    row = next(s for s in skill["current_supports"] if s["name"] == "Freeze")
+    assert row["condition_off"] and "utility" not in row
+
+
+def test_a_condition_that_would_not_add_damage_is_no_reason_to_keep_a_support():
+    skill = advice.support_advice("<x/>", FakePob(waiting=[_waiting(2, 1110.0)]))["skills"][0]
+    assert "condition_off" not in str(skill["current_supports"])
+    assert [s["take_out"] for s in skill["swaps"]] == ["Speed I"]
 
 
 def test_conditional_special_unwearable_and_unfitting_supports_are_kept_apart():
@@ -121,6 +154,7 @@ def test_skills_that_deal_no_damage_unknown_skills_and_no_pob2_are_said_plainly(
 
 def test_the_agent_must_measure_supports():
     assert "support-gems --id" in BASE_SYSTEM_PROMPT and "NEVER recommend a support for damage from its text" in BASE_SYSTEM_PROMPT
+    assert "`condition_off`" in BASE_SYSTEM_PROMPT and "dps_percent_if_met" in BASE_SYSTEM_PROMPT
     assert "support gems" in _describe_agy_tool("run_command", {"command": "x poe2_tool.py support-gems --id a"})
 
 
@@ -145,5 +179,29 @@ def test_real_pob2_measures_a_support_and_puts_the_build_back():
         assert more["CombinedDPS"] > same["CombinedDPS"]
         assert skill_itself is None
         assert [g["name"] for g in engine.skill_details(xml)[0]["gems"]] == ["Spark", "Fork"]
+    finally:
+        engine.shutdown()
+
+
+@pytest.mark.skipif(find_pob2_install() is None, reason="Path of Building 2 is not installed")
+def test_real_pob2_knows_that_momentum_waits_for_a_config_option():
+    gem = '<Gem enabled="true" level="{}" quality="0" nameSpec="{}"/>'
+    xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n<PathOfBuilding2>'
+        '<Build level="50" className="Sorceress" ascendClassName="None" targetVersion="0_1" mainSocketGroup="1"/><Items/>'
+        '<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1">'
+        + gem.format(10, "Spark") + gem.format(1, "Fork") + gem.format(1, "Momentum")
+        + '</Skill></SkillSet></Skills><Tree/><Config activeConfigSet="1"><ConfigSet id="1" title="Default">{}</ConfigSet></Config>'
+        "</PathOfBuilding2>"
+    )
+    engine = PobEngine()
+    try:
+        before = engine.skill_details(xml.format(""))
+        [waiting] = engine.support_conditions(xml.format(""), 1)
+        assert waiting["index"] == 3 and waiting["conditions"] == ["Moved 2m during Skill use?"]
+        assert waiting["with"]["CombinedDPS"] == pytest.approx(waiting["without"]["CombinedDPS"] * 1.4, rel=0.01)
+        assert engine.skill_details(xml.format("")) == before  # the Config is put back
+        # Ticked in the Config, PoB2 counts it and its number can be trusted
+        assert engine.support_conditions(xml.format('<Input name="momentumDamage" boolean="true"/>'), 1) == []
     finally:
         engine.shutdown()

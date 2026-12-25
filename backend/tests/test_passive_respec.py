@@ -719,3 +719,56 @@ def test_real_pob2_harness_the_elements_is_no_free_refund():
         assert look(ET.tostring(root, encoding="unicode"))[0] is None
     finally:
         engine.shutdown()
+
+
+# --- passives that raise maximum Rage while the Config holds less -------------
+
+
+def test_a_passive_that_needs_more_rage_than_the_config_has_is_kept_and_said_so():
+    rage = {"now": 30, "maximum": 48}
+    pob = FakePob({1: START, 2: {**ON, "lock": "condition_off", "rage_below_maximum": rage}, 3: ON}, [(1, 2), (1, 3)], {})
+    result = find_plan("<x/>", pob, points=5)
+    assert names(result, "remove") == ["N3"]
+    assert result["kept_condition_off"] == [{"name": "N2", "stats": ["s2"], "rage_below_maximum": rage}]
+    assert "N2" in result["summary"].split("Rage at 30 of 48")[1]
+    assert "their condition is off" not in result["summary"]
+
+
+@real_pob2
+def test_real_pob2_maximum_rage_is_no_free_refund_below_full_rage():
+    from tests.test_overlay import SAMPLE_BOW_NEW
+
+    engine = PobEngine()
+
+    def with_config(xml: str, rage: int | None, gains_rage: bool = True) -> str:
+        root = ET.fromstring(xml)
+        config = root.find("Config/ConfigSet")
+        if gains_rage:
+            ET.SubElement(config, "Input", name="customMods", string="Gain 1 Rage on Melee Hit")
+        if rage is not None:
+            ET.SubElement(config, "Input", name="multiplierRage", number=str(rage))
+        return ET.tostring(root, encoding="unicode")
+
+    try:
+        xml = engine.equip_item(_RANGER, SAMPLE_BOW_NEW, "Weapon 1")["xml"]
+        tree = Tree(engine.tree_state(xml, 40))
+        gives_rage = {i for i, n in tree.nodes.items() if any("to Maximum Rage" in s for s in n["stats"])}
+        node, path = min(
+            ((i, p) for i, p in tree.paths(Plan(), 0, 40).items() if i in gives_rage), key=lambda found: len(found[1])
+        )
+        xml = engine.apply_tree(xml, [{"id": i, "mode": 0} for i in path], [], [])["xml"]
+
+        def look(**config) -> tuple[str | None, dict | None]:
+            state = engine.tree_state(with_config(xml, **config), 1)
+            found = next(n for n in state["nodes"] if n["id"] == node)
+            return found.get("lock"), found.get("rage_below_maximum")
+
+        lock, rage = look(rage=30)
+        assert lock == "condition_off" and rage["now"] == 30 < rage["maximum"]
+        assert look(rage=None) == ("condition_off", {"now": 0, "maximum": rage["maximum"]})
+        # At full Rage PoB2 shows what the passive gives, so its number decides
+        assert look(rage=200) == (None, None)
+        # Without any source of Rage it gives nothing in play either
+        assert look(rage=30, gains_rage=False) == (None, None)
+    finally:
+        engine.shutdown()

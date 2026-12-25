@@ -552,9 +552,18 @@ def _summary(result: dict[str, Any]) -> str:
             " PoB2 shows no change at all without " + ", ".join(silent)
             + ": check whether its condition is only switched off in PoB2's Config."
         )
-    waiting = [n["name"] for n in result.get("kept_condition_off") or []]
-    if waiting and result["mode"] == "respec":
-        text += " Kept, because their condition is off in PoB2's Config and PoB2 shows less than they give: " + ", ".join(waiting) + "."
+    if result["mode"] == "respec":
+        kept = result.get("kept_condition_off") or []
+        waiting = [n["name"] for n in kept if not n.get("rage_below_maximum")]
+        if waiting:
+            text += " Kept, because their condition is off in PoB2's Config and PoB2 shows less than they give: " + ", ".join(waiting) + "."
+        for_rage = [n for n in kept if n.get("rage_below_maximum")]
+        if for_rage:
+            rage = for_rage[0]["rage_below_maximum"]
+            text += (
+                f" Kept, because PoB2's Config has Rage at {rage['now']:g} of {rage['maximum']:g} and PoB2 shows less than they "
+                "give at maximum Rage: " + ", ".join(n["name"] for n in for_rage) + "."
+            )
     return text + " Best result found, not a proven optimum."
 
 
@@ -655,7 +664,11 @@ def find_plan(
         ],
         # Worth more in play than PoB2 shows, because their condition is off in its Config
         "kept_condition_off": [
-            {"name": n["name"], "stats": n.get("stats") or []}
+            {
+                "name": n["name"], "stats": n.get("stats") or [],
+                # {"now", "maximum"}: PoB2 caps the Config's Rage at the maximum, so below it more maximum Rage shows nothing
+                **({"rage_below_maximum": n["rage_below_maximum"]} if n.get("rage_below_maximum") else {}),
+            }
             for n in search.tree.nodes.values() if n.get("lock") == "condition_off"
         ],
         "evaluations": search.evaluations, "search_complete": search.complete,

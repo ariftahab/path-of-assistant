@@ -3,7 +3,8 @@
 A gem's text does not tell: 30% penetration is worth little to a build that already penetrates, and
 attack speed a lot. So every support that fits is calculated, alone and in place of the current ones.
 PoB2 counts some supports as if their condition always held ("usable after you have moved 10 metres"),
-so those are listed apart and never part of the proposed swaps.
+so those are listed apart and never part of the proposed swaps. Others it counts as never met until its
+Config says so (Momentum's "Moved 2m during Skill use?"): an equipped one is labelled ``condition_off`` and kept.
 """
 
 from __future__ import annotations
@@ -94,6 +95,14 @@ class _Skill:
         self.base = answer["base"]
         return [r if r and _wearable(r, self.base) else None for r in answer["results"]]
 
+    def waiting(self) -> dict[int, tuple[list[str], float]]:
+        """{place: (conditions, share of the damage with them on)} of the supports whose condition PoB2 has off."""
+        out = {}
+        for entry in self.engine.support_conditions(self.build_xml, self.entry["index"]) or []:
+            if _dps(entry["without"]):
+                out[entry["index"]] = (entry["conditions"], _dps(entry["with"]) / _dps(entry["without"]) - 1)
+        return out
+
     def fits(self, gem: dict[str, Any], place: int, sockets: dict[int, dict[str, Any]]) -> bool:
         """One support of a family per skill, and no gem twice."""
         others = [other for at, other in sockets.items() if at != place]
@@ -104,15 +113,21 @@ def _advise(skill: _Skill, candidates: list[dict[str, Any]]) -> dict[str, Any]:
     places = list(skill.sockets)
     removed = skill.measure([{place: None} for place in places])
     base_dps = _dps(skill.base)
-    current, utility = [], set()
+    waiting = skill.waiting()
+    current, left_in = [], set()
     for place, stats in zip(places, removed):
         gem = skill.sockets[place]
         share = base_dps / _dps(stats) - 1 if _dps(stats) else None
         row: dict[str, Any] = {"name": gem["name"], "effects": _effects(gem)}
         if share is not None:
             row["dps_percent"] = round(share * 100, 1)
-            if abs(share) < UTILITY_BELOW:
-                utility.add(place)
+            conditions, share_if_met = waiting.get(place, ([], share))
+            if share_if_met - share >= UTILITY_BELOW:
+                left_in.add(place)
+                row["condition_off"] = conditions
+                row["dps_percent_if_met"] = round(share_if_met * 100, 1)
+            elif abs(share) < UTILITY_BELOW:
+                left_in.add(place)
                 row["utility"] = True
         current.append(row)
 
@@ -139,10 +154,11 @@ def _advise(skill: _Skill, candidates: list[dict[str, Any]]) -> dict[str, Any]:
             out["not_from_uncut_gems"] = True
         return out
 
-    # Swaps, best first, each on top of the one before; sockets that hold utility supports are left alone
+    # Swaps, best first, each on top of the one before; sockets whose support is there for something else, or is
+    # worth more than PoB2 shows, are left alone
     sockets, stats_now, swaps = dict(skill.sockets), skill.base, []
     shortlist = [gem for gem, _, _ in steady[:SHORTLIST]]
-    open_places = [place for place in places if place not in utility]
+    open_places = [place for place in places if place not in left_in]
     for _ in open_places:
         changes = [
             (place, gem)
@@ -236,6 +252,9 @@ def support_advice(build_xml: str, engine: Any, skill: str | None = None, max_ti
         "note": (
             "Each skill's own damage with its supports exchanged in PoB2, with the build's Config. `swaps` build on each other in this "
             "order. `utility` supports do not change this skill's damage: they are there for something else and were left in. "
+            "`condition_off` supports wait for a condition that is off in PoB2's Config, so `dps_percent` is not what they give in play "
+            "(`dps_percent_if_met` is, while the condition holds) and they were left in: taking one out is only right when the player "
+            "never meets the condition. PoB2 does not offer the option for every skill. "
             "`only_under_a_condition`: PoB2 counts the condition or price in the text as always met or free, so the number is an upper "
             "bound. A support in none of the lists fits but adds no measured damage here (or only at a distance or state the Config does "
             "not have, like Longshot). Lineage supports were left out. How many support sockets the player has is not known."

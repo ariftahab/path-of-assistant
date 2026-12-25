@@ -772,6 +772,116 @@ function poa_skills()
 	return json.encode({ ok = true, skills = skills })
 end
 
+-- ---------------------------------------------------------------------------
+-- Conditions PoB2 has off in its Config (used by the support gems and the passive respec): what waits for
+-- one is worth less in PoB2 than in play.
+-- ---------------------------------------------------------------------------
+
+-- What the player can switch on in PoB2's Config: { self = conditions, enemy = conditions, mult = multipliers,
+-- option = { self = { [condition] = label }, enemy = ... } }. `option` holds what a tick box sets when it is applied:
+-- some conditions (Momentum's Moved2m) are named nowhere else.
+local knownSwitches
+local function configSwitches()
+	if knownSwitches then return knownSwitches end
+	local out = { self = { }, enemy = { }, mult = { }, option = { self = { }, enemy = { } } }
+	local function note(into, names)
+		for _, name in ipairs(type(names) == "table" and names or { names }) do into[name] = true end
+	end
+	local function recorder(into, label)
+		return { AddMod = function() end, NewMod = function(_, name, _, value)
+			local var = value == true and type(name) == "string" and name:match("^Condition:(.+)$")
+			if var and not into[var] then into[var] = label end
+		end }
+	end
+	for _, option in ipairs(LoadModule("Modules/ConfigOptions")) do
+		note(out.self, option.ifCond)
+		note(out.enemy, option.ifEnemyCond)
+		note(out.mult, option.ifMult)
+		local enemy = type(option.var) == "string" and option.var:match("^conditionEnemy(%u%w*)$")
+		if enemy then out.enemy[enemy] = true end
+		if option.type == "check" and option.apply then
+			local label = StripEscapes(tostring(option.label or option.var))
+			-- An option that needs more of the build than the two lists sets no plain condition
+			pcall(option.apply, true, recorder(out.option.self, label), recorder(out.option.enemy, label))
+		end
+	end
+	knownSwitches = out
+	return out
+end
+
+-- { now, maximum } when the build can have Rage and its Config holds less than the maximum. PoB2 caps the
+-- Config's number at the maximum, so below it more maximum Rage changes nothing.
+local function rageBelowMaximum(env)
+	local output = env.player.output
+	local now, maximum = output.Rage or 0, output.MaximumRage or 0
+	return now < maximum and { now = now, maximum = maximum } or nil
+end
+
+local function waitsForRage(mod, rage)
+	if mod.name == "MaximumRage" or (rage.now == 0 and mod.name == "RageEffect") then return true end
+	for _, tag in ipairs(mod) do
+		if not tag.neg and not tag.actor then
+			for _, var in ipairs(tag.varList or { tag.var }) do
+				if tag.type == "Condition" and var == "HaveMaximumRage" then return true end
+				if rage.now == 0 and tag.type == "Multiplier" and (var == "Rage" or var == "RageEffect") then return true end
+			end
+		end
+	end
+	return false
+end
+
+-- Mods that switch on every condition these mods wait for (nil: they wait for none):
+-- { self = { mod, ... }, enemy = { mod, ... }, vars = { { side, condition }, ... }, rage = { now, maximum } or nil }.
+-- `known` holds the conditions of each side that can be switched on, isOn(side, var) tells which are.
+local function missingConditions(env, mods, known, isOn)
+	local found, seen, rage = { self = { }, enemy = { }, vars = { } }, { }, rageBelowMaximum(env)
+	local function check(side, var)
+		if var and known[side][var] and not seen[side .. var] and not isOn(side, var) then
+			seen[side .. var] = true
+			table.insert(found[side], modLib.createMod("Condition:" .. var, "FLAG", true, "Config"))
+			table.insert(found.vars, { side = side, var = var })
+		end
+	end
+	for _, mod in ipairs(mods or { }) do
+		if rage and not found.rage and waitsForRage(mod, rage) then
+			found.rage = rage
+			table.insert(found.self, modLib.createMod("Multiplier:RageStack", "BASE", rage.maximum, "Config"))
+		end
+		for _, tag in ipairs(mod) do
+			local enemy = tag.type == "ActorCondition" and tag.actor == "enemy"
+			if (enemy or tag.type == "Condition") and not tag.neg then
+				for _, var in ipairs(tag.varList or { tag.var }) do check(enemy and "enemy" or "self", var) end
+			elseif tag.type == "Multiplier" and not tag.actor then
+				for _, var in ipairs(tag.varList or { tag.var }) do
+					if known.mult[var] and not seen["mult" .. var] and env.modDB:GetMultiplier(var) == 0 then
+						seen["mult" .. var] = true
+						table.insert(found.self, modLib.createMod("Multiplier:" .. var, "BASE", 1, "Config"))
+					end
+				end
+			end
+		end
+	end
+	return (#found.self + #found.enemy > 0) and found or nil
+end
+
+-- pcall(read) with the missing conditions on in the Config, which is put back
+local function withConditions(build, missing, read)
+	local config = build.configTab
+	local mods, enemyMods = config.modList, config.enemyModList
+	local ok, result = pcall(function()
+		config.modList, config.enemyModList = new("ModList"):ModList(), new("ModList"):ModList()
+		config.modList:AddList(mods)
+		config.enemyModList:AddList(enemyMods)
+		for _, mod in ipairs(missing.self) do config.modList:AddMod(mod) end
+		for _, mod in ipairs(missing.enemy) do config.enemyModList:AddMod(mod) end
+		wipeGlobalCache()
+		return read()
+	end)
+	config.modList, config.enemyModList = mods, enemyMods
+	wipeGlobalCache()
+	return ok, result
+end
+
 -- Stats of one skill of the build with other supports in it, the way PoB2's own gem list sorts by DPS.
 -- argText is JSON: { group = <socket group number>, budget_ms, variants = { { { index, gem }, ... }, ... } }.
 -- `index` is the place in the group's gem list, one past the end adds a gem; no `gem` takes the support out.
@@ -782,21 +892,22 @@ local SUPPORT_STAT_KEYS = {
 	"ManaPerSecondCost", "LifeCost", "Cooldown", "Duration", "AreaOfEffectRadiusMetres", "ProjectileCount", "PierceCount",
 	"ChainMax", "TotalEHP", "SpiritUnreserved", "ManaUnreserved", "Str", "ReqStr", "Dex", "ReqDex", "Int", "ReqInt",
 }
+local function supportStats(output)
+	local stats = { }
+	for _, key in ipairs(SUPPORT_STAT_KEYS) do
+		local v = output[key]
+		if type(v) == "number" and v == v and math.abs(v) ~= math.huge then stats[key] = v end
+	end
+	if output.Minion and type(output.Minion.CombinedDPS) == "number" then stats.MinionDPS = output.Minion.CombinedDPS end
+	return stats
+end
+
 function poa_try_supports(argText)
 	local args = json.decode(argText)
 	local build = currentBuild()
 	local group = build and build.skillsTab and build.skillsTab.socketGroupList[tonumber(args.group) or 0]
 	if not group or not group.enabled then
 		return json.encode({ ok = false, error = "The build has no such active skill." })
-	end
-	local function read(output)
-		local stats = { }
-		for _, key in ipairs(SUPPORT_STAT_KEYS) do
-			local v = output[key]
-			if type(v) == "number" and v == v and math.abs(v) ~= math.huge then stats[key] = v end
-		end
-		if output.Minion and type(output.Minion.CombinedDPS) == "number" then stats.MinionDPS = output.Minion.CombinedDPS end
-		return stats
 	end
 	local function instance(id)
 		local gemData = assert(data.gems[id], "unknown gem")
@@ -813,7 +924,7 @@ function poa_try_supports(argText)
 		build.mainSocketGroup = tonumber(args.group)
 		wipeGlobalCache()
 		local calcFunc, calcBase = build.calcsTab.calcs.getMiscCalculator(build)
-		base = read(calcBase)
+		base = supportStats(calcBase)
 		for i, variant in ipairs(args.variants or { }) do
 			if os.clock() > deadline then
 				results[i] = "skipped"
@@ -836,7 +947,7 @@ function poa_try_supports(argText)
 					return calcFunc(nil, false)
 				end)
 				group.gemList = gemList
-				results[i] = done and type(output) == "table" and read(output) or false
+				results[i] = done and type(output) == "table" and supportStats(output) or false
 			end
 		end
 	end)
@@ -845,6 +956,77 @@ function poa_try_supports(argText)
 	wipeGlobalCache()
 	if not ok then return json.encode({ ok = false, error = tostring(err):sub(1, 300) }) end
 	return json.encode({ ok = true, base = base, results = results })
+end
+
+-- The supports of one skill that wait for a condition the Config has off, like Momentum's "Moved 2m during Skill use?".
+-- argText is JSON: { group = <socket group number> }. One entry per such support: its place in the gem list, the
+-- conditions in PoB2's words, and the skill's stats with and without the support while they are on.
+-- The loaded build is put back afterwards.
+function poa_support_conditions(argText)
+	local build = currentBuild()
+	local index = tonumber(json.decode(argText).group) or 0
+	local group = build and build.skillsTab and build.skillsTab.socketGroupList[index]
+	if not group or not group.enabled then
+		return json.encode({ ok = false, error = "The build has no such active skill." })
+	end
+	local calcs, switches = build.calcsTab.calcs, configSwitches()
+	local known = { self = { }, enemy = { }, mult = switches.mult }
+	for _, side in ipairs({ "self", "enemy" }) do
+		for _, names in ipairs({ switches[side], switches.option[side] }) do
+			for var in pairs(names) do known[side][var] = true end
+		end
+	end
+	local mainGroup, gemList, supports = build.mainSocketGroup, group.gemList, { }
+	local ok, err = pcall(function()
+		build.mainSocketGroup = index
+		wipeGlobalCache()
+		local env = calcs.initEnv(build, "CALCULATOR")
+		calcs.perform(env)
+		local skill = env.player.mainSkill
+		local cfg = skill.skillCfg
+		local function isOn(side, var)
+			if side == "enemy" then return env.enemyDB:GetCondition(var) end
+			return skill.skillModList:GetCondition(var, cfg) or (cfg.skillCond and cfg.skillCond[var])
+		end
+		for place, gem in ipairs(gemList) do
+			local effect = gem.enabled and gem.gemData and gem.gemData.grantedEffect
+			if effect and effect.support then
+				local mods = { }
+				for _, mod in ipairs(skill.baseSkillModList) do
+					if mod.source == "Skill:" .. effect.id then mods[#mods + 1] = mod end
+				end
+				local missing = missingConditions(env, mods, known, isOn)
+				local done, stats = false, nil
+				if missing then
+					done, stats = withConditions(build, missing, function()
+						local calcFunc, with = calcs.getMiscCalculator(build)
+						local others = { }
+						for other, otherGem in ipairs(gemList) do
+							if other ~= place then others[#others + 1] = otherGem end
+						end
+						group.gemList = others
+						return { with = supportStats(with), without = supportStats(calcFunc(nil, false)) }
+					end)
+					group.gemList = gemList
+				end
+				if done then
+					local conditions = { }
+					for _, entry in ipairs(missing.vars) do
+						conditions[#conditions + 1] = switches.option[entry.side][entry.var] or entry.var
+					end
+					if missing.rage then
+						conditions[#conditions + 1] = ("Rage at its maximum (Config: %d of %d)"):format(missing.rage.now, missing.rage.maximum)
+					end
+					supports[#supports + 1] = { index = place, conditions = conditions, with = stats.with, without = stats.without }
+				end
+			end
+		end
+	end)
+	group.gemList = gemList
+	build.mainSocketGroup = mainGroup
+	wipeGlobalCache()
+	if not ok then return json.encode({ ok = false, error = tostring(err):sub(1, 300) }) end
+	return json.encode({ ok = true, supports = supports })
 end
 
 -- Runes: which fit the equipped items, and the build's stats with others in the sockets.
@@ -1139,62 +1321,16 @@ do
 			or node.isMultipleChoiceVariant or node.isOnlyWeaponSet or #(node.intuitiveLeapLikesAffecting or { }) > 0)
 	end
 
-	-- What the player can switch on in PoB2's Config: { self = conditions, enemy = conditions, mult = multipliers }
-	local configSwitches
-	local function switches()
-		if configSwitches then return configSwitches end
-		local out = { self = { }, enemy = { }, mult = { } }
-		local function note(into, names)
-			for _, name in ipairs(type(names) == "table" and names or { names }) do into[name] = true end
-		end
-		for _, option in ipairs(LoadModule("Modules/ConfigOptions")) do
-			note(out.self, option.ifCond)
-			note(out.enemy, option.ifEnemyCond)
-			note(out.mult, option.ifMult)
-			local enemy = type(option.var) == "string" and option.var:match("^conditionEnemy(%u%w*)$")
-			if enemy then out.enemy[enemy] = true end
-		end
-		configSwitches = out
-		return out
-	end
-
-	-- Mods that switch on every condition this passive waits for (nil: it waits for none).
-	-- { self = { mod, ... }, enemy = { mod, ... } }
-	local function missingConditions(env, node)
-		local known, found, seen = switches(), { self = { }, enemy = { } }, { }
-		local function check(side, db, var)
-			if var and known[side][var] and not seen[side .. var] and not db:Flag(nil, "Condition:" .. var) and not db.conditions[var] then
-				seen[side .. var] = true
-				table.insert(found[side], modLib.createMod("Condition:" .. var, "FLAG", true, "Config"))
-			end
-		end
-		for _, mod in ipairs(node.modList or { }) do
-			for _, tag in ipairs(mod) do
-				local enemy = tag.type == "ActorCondition" and tag.actor == "enemy"
-				if (enemy or tag.type == "Condition") and not tag.neg then
-					for _, var in ipairs(tag.varList or { tag.var }) do
-						check(enemy and "enemy" or "self", enemy and env.enemyDB or env.modDB, var)
-					end
-				elseif tag.type == "Multiplier" and not tag.actor then
-					for _, var in ipairs(tag.varList or { tag.var }) do
-						if known.mult[var] and not seen["mult" .. var] and env.modDB:GetMultiplier(var) == 0 then
-							seen["mult" .. var] = true
-							table.insert(found.self, modLib.createMod("Multiplier:" .. var, "BASE", 1, "Config"))
-						end
-					end
-				end
-			end
-		end
-		return (#found.self + #found.enemy > 0) and found or nil
-	end
-
 	-- True when the passive would do more for this build with its conditions on: PoB2 then shows less than
-	-- it gives in play, so refunding it only looks free. The Config is put back.
+	-- it gives in play, so refunding it only looks free. The second value is the build's Rage
+	-- ({ now, maximum }) when the passive waits for more of it.
 	local function waitsForCondition(build, node)
 		local env = build.calcsTab.mainEnv
-		local missing = env and missingConditions(env, node)
+		local missing = env and missingConditions(env, node.modList, configSwitches(), function(side, var)
+			local db = side == "enemy" and env.enemyDB or env.modDB
+			return db:Flag(nil, "Condition:" .. var) or db.conditions[var]
+		end)
 		if not missing then return false end
-		local config = build.configTab
 		local function worth()
 			local run = treeCalculator(build)
 			local with, without = run({ }), run({ removeNodes = { [node] = true } })
@@ -1208,21 +1344,10 @@ do
 			return out
 		end
 		local off = worth()
-		local mods, enemyMods = config.modList, config.enemyModList
-		local ok, on = pcall(function()
-			config.modList, config.enemyModList = new("ModList"):ModList(), new("ModList"):ModList()
-			config.modList:AddList(mods)
-			config.enemyModList:AddList(enemyMods)
-			for _, mod in ipairs(missing.self) do config.modList:AddMod(mod) end
-			for _, mod in ipairs(missing.enemy) do config.enemyModList:AddMod(mod) end
-			wipeGlobalCache()
-			return worth()
-		end)
-		config.modList, config.enemyModList = mods, enemyMods
-		wipeGlobalCache()
-		if not ok then return true end
+		local ok, on = withConditions(build, missing, worth)
+		if not ok then return true, missing.rage end
 		for key, value in pairs(on) do
-			if value > (off[key] or 0) + 1e-6 then return true end
+			if value > (off[key] or 0) + 1e-6 then return true, missing.rage end
 		end
 		return false
 	end
@@ -1279,8 +1404,12 @@ do
 		end
 		local nodes, options = { }, nil
 		for id, node in pairs(kept) do
-			local lock = node.alloc and lockReason(build, node, unlockers) or nil
-			if node.alloc and not lock and waitsForCondition(build, node) then lock = "condition_off" end
+			local lock, rage = node.alloc and lockReason(build, node, unlockers) or nil, nil
+			if node.alloc and not lock then
+				local waits
+				waits, rage = waitsForCondition(build, node)
+				if waits then lock = "condition_off" end
+			end
 			local links = { }
 			for _, other in ipairs(node.linked) do
 				if kept[other.id] then links[#links + 1] = other.id end
@@ -1292,7 +1421,7 @@ do
 				id = id, name = node.dn or node.name or tostring(id), type = node.type,
 				alloc = node.alloc and true or false, mode = node.alloc and node.allocMode or 0,
 				start = (node.type == "ClassStart" or node.type == "AscendClassStart") or nil,
-				lock = lock,
+				lock = lock, rage_below_maximum = rage,
 				attribute = node.isAttribute and true or nil,
 				global_only = isGlobalOnly(node) or nil,
 				granted = granted[id] and true or nil,
