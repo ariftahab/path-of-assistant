@@ -17,7 +17,7 @@ from app.pob_engine import find_pob2_install, pob_engine
 logger = logging.getLogger(__name__)
 
 CACHE_PATH = Path(__file__).resolve().parent.parent / "data" / "pob_gems.json"
-_FORMAT = 2  # raise when headless.lua's poa_gems returns other fields
+_FORMAT = 3  # raise when headless.lua's poa_gems returns other fields
 
 
 def _stamp(install: Path) -> str:

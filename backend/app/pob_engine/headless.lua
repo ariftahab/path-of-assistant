@@ -691,6 +691,34 @@ local function gemEffectLines(gemData, level, quality)
 	return lines
 end
 
+-- The effect lines of a support that PoB2 has no calculation for (it shows them in its "unsupported" colour), and
+-- whether that is all of them. The cost multiplier is no effect. Nothing for a support whose only calculated stats
+-- have no line of their own (Medved's Felling): its lines may well describe those.
+local function notCalculated(gemData)
+	local lines, calculated, silent = { }, false, false
+	for _, effect in ipairs(gemData.grantedEffectList or { }) do
+		for _, set in ipairs(effect.support and effect.statSets or { }) do
+			local ok, described, stats = pcall(function()
+				local values = calcLib.buildSkillInstanceStats({ level = 1, quality = 0 }, effect, set, false)
+				for stat in pairs(values) do
+					local map = set.statMap[stat]
+					if map and #map > 0 then silent = true end
+				end
+				return data.describeStats(values, set.statDescriptionScope)
+			end)
+			for _, line in ipairs(ok and described or { }) do
+				if stats[line] and not set.statMap[stats[line]] then
+					lines[#lines + 1] = (StripEscapes(tostring(line)):gsub("\n", " "))
+				else
+					calculated = true
+				end
+			end
+		end
+	end
+	if #lines == 0 or (silent and not calculated) then return nil end
+	return lines, not calculated or nil
+end
+
 function poa_gems()
 	local gems = { }
 	for id, gem in pairs(data.gems) do
@@ -712,6 +740,7 @@ function poa_gems()
 				entry.exclude = typeExpression(effect.excludeSkillTypes)
 				entry.add_types = typeExpression(effect.addSkillTypes)
 				entry.family = effect.gemFamily
+				entry.not_calculated, entry.nothing_calculated = notCalculated(gem)
 				entry.ignore_minion = effect.ignoreMinionTypes and true or nil
 				entry.gems_only = effect.supportGemsOnly and true or nil
 			else

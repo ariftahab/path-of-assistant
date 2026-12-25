@@ -5,6 +5,7 @@ attack speed a lot. So every support that fits is calculated, alone and in place
 PoB2 counts some supports as if their condition always held ("usable after you have moved 10 metres"),
 so those are listed apart and never part of the proposed swaps. Others it counts as never met until its
 Config says so (Momentum's "Moved 2m during Skill use?"): an equipped one is labelled ``condition_off`` and kept.
+So is one PoB2 has no calculation for at all (Vampirism): what little it shows is a side effect, like the cost.
 """
 
 from __future__ import annotations
@@ -119,6 +120,11 @@ def _advise(skill: _Skill, candidates: list[dict[str, Any]]) -> dict[str, Any]:
         gem = skill.sockets[place]
         share = base_dps / _dps(stats) - 1 if _dps(stats) else None
         row: dict[str, Any] = {"name": gem["name"], "effects": _effects(gem)}
+        if gem.get("not_calculated"):
+            row["not_calculated"] = gem["not_calculated"]
+        if gem.get("nothing_calculated"):
+            left_in.add(place)
+            row["nothing_calculated"] = True
         if share is not None:
             row["dps_percent"] = round(share * 100, 1)
             conditions, share_if_met = waiting.get(place, ([], share))
@@ -126,7 +132,7 @@ def _advise(skill: _Skill, candidates: list[dict[str, Any]]) -> dict[str, Any]:
                 left_in.add(place)
                 row["condition_off"] = conditions
                 row["dps_percent_if_met"] = round(share_if_met * 100, 1)
-            elif abs(share) < UTILITY_BELOW:
+            elif abs(share) < UTILITY_BELOW and place not in left_in:
                 left_in.add(place)
                 row["utility"] = True
         current.append(row)
@@ -255,6 +261,8 @@ def support_advice(build_xml: str, engine: Any, skill: str | None = None, max_ti
             "`condition_off` supports wait for a condition that is off in PoB2's Config, so `dps_percent` is not what they give in play "
             "(`dps_percent_if_met` is, while the condition holds) and they were left in: taking one out is only right when the player "
             "never meets the condition. PoB2 does not offer the option for every skill. "
+            "`not_calculated` lists effects of a support that PoB2 cannot calculate, so its `dps_percent` leaves them out. With "
+            "`nothing_calculated` that is all it does: its worth is unknown, not low, and it was left in. "
             "`only_under_a_condition`: PoB2 counts the condition or price in the text as always met or free, so the number is an upper "
             "bound. A support in none of the lists fits but adds no measured damage here (or only at a distance or state the Config does "
             "not have, like Longshot). Lineage supports were left out. How many support sockets the player has is not known."

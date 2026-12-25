@@ -23,9 +23,11 @@ GEMS = [
     _gem("Special", tier=0),
     _gem("Heavy"),
     _gem("Lineage", lineage=True),
+    _gem("Vampirism", lineage=True, not_calculated=["Vampirically Boosted"], nothing_calculated=True),
+    _gem("Long Fuse", lineage=True, not_calculated=["Detonations deal 30% more Damage"]),
     _gem("Spell Only", require=["Spell"]),
 ]
-MORE = {"Speed I": 1.11, "Speed II": 1.15, "Penetration": 1.05, "More Damage": 1.2, "Hit and Run": 1.4, "Special": 1.3, "Heavy": 1.5}
+MORE = {"Speed I": 1.11, "Speed II": 1.15, "Penetration": 1.05, "More Damage": 1.2, "Hit and Run": 1.4, "Special": 1.3, "Heavy": 1.5, "Vampirism": 1.01, "Long Fuse": 1.02}
 
 
 class FakePob:
@@ -117,6 +119,27 @@ def test_a_condition_that_would_not_add_damage_is_no_reason_to_keep_a_support():
     assert [s["take_out"] for s in skill["swaps"]] == ["Speed I"]
 
 
+def test_a_support_pob2_cannot_calculate_is_labelled_and_not_swapped_out():
+    """Vampirism: its boost is not in PoB2, only a side effect on the cost shows, so it looked worth 1%."""
+    skill = advice.support_advice("<x/>", FakePob(("Vampirism", "Freeze")))["skills"][0]
+    row = skill["current_supports"][0]
+    assert row["not_calculated"] == ["Vampirically Boosted"] and row["nothing_calculated"] is True
+    assert skill["swaps"] == []
+
+
+def test_a_support_pob2_cannot_calculate_is_not_called_utility(monkeypatch):
+    monkeypatch.setitem(MORE, "Vampirism", 1)
+    row = advice.support_advice("<x/>", FakePob(("Vampirism", "Freeze")))["skills"][0]["current_supports"][0]
+    assert row["nothing_calculated"] is True and "utility" not in row
+
+
+def test_a_partly_calculated_support_is_labelled_but_may_be_swapped():
+    skill = advice.support_advice("<x/>", FakePob(("Long Fuse", "Freeze")))["skills"][0]
+    row = skill["current_supports"][0]
+    assert row["not_calculated"] == ["Detonations deal 30% more Damage"] and "nothing_calculated" not in row
+    assert [s["take_out"] for s in skill["swaps"]] == ["Long Fuse"]
+
+
 def test_conditional_special_unwearable_and_unfitting_supports_are_kept_apart():
     pob = FakePob()
     skill = advice.support_advice("<x/>", pob)["skills"][0]
@@ -155,6 +178,7 @@ def test_skills_that_deal_no_damage_unknown_skills_and_no_pob2_are_said_plainly(
 def test_the_agent_must_measure_supports():
     assert "support-gems --id" in BASE_SYSTEM_PROMPT and "NEVER recommend a support for damage from its text" in BASE_SYSTEM_PROMPT
     assert "`condition_off`" in BASE_SYSTEM_PROMPT and "dps_percent_if_met" in BASE_SYSTEM_PROMPT
+    assert "`nothing_calculated`" in BASE_SYSTEM_PROMPT
     assert "support gems" in _describe_agy_tool("run_command", {"command": "x poe2_tool.py support-gems --id a"})
 
 
@@ -205,3 +229,21 @@ def test_real_pob2_knows_that_momentum_waits_for_a_config_option():
         assert engine.support_conditions(xml.format('<Input name="momentumDamage" boolean="true"/>'), 1) == []
     finally:
         engine.shutdown()
+
+
+@pytest.mark.skipif(find_pob2_install() is None, reason="Path of Building 2 is not installed")
+def test_real_pob2_says_which_support_effects_it_does_not_calculate():
+    engine = PobEngine()
+    try:
+        gems = {g["name"]: g for g in engine.all_gems() or [] if g["support"]}
+    finally:
+        engine.shutdown()
+    vampirism = gems["Vampirism"]
+    assert vampirism["nothing_calculated"] is True
+    assert vampirism["not_calculated"] == ["Supported Skills are Vampirically Boosted once every 6 seconds"]
+    assert set(vampirism["not_calculated"]) < set(vampirism["effects"])  # the cost multiplier is no effect
+    assert gems["Silas' Hunger"]["nothing_calculated"] is True
+    assert gems["Long Fuse I"]["not_calculated"] and "nothing_calculated" not in gems["Long Fuse I"]
+    # PoB2 calculates its attack speed from stats that have no line of their own
+    assert "not_calculated" not in gems["Medved's Felling"]
+    assert "not_calculated" not in gems["Heft"] and "not_calculated" not in gems["Momentum"]
