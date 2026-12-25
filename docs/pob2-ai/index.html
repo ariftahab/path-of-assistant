@@ -219,9 +219,11 @@
         </a>
         <a
           class="btn btn-secondary"
-          href="#videos"
+          href="https://www.youtube.com/watch?v=Gkoc9WLpJpE"
+          target="_blank"
+          rel="noopener noreferrer"
         >
-          ▶ Watch it in action
+          ▶ Watch 1-Minute Live Demo
         </a>
         <a class="btn btn-ghost" href="../dps-calculator/">Try Item DPS Calculator</a>
       </div>
@@ -264,22 +266,25 @@
         Everything runs locally on a single FastAPI server at <span class="inline-code">localhost:8000</span> with real
         <span class="inline-code">poe2wiki.net</span> artwork.
       </p>
-      <div class="showcase" id="videos" style="scroll-margin-top: 84px" data-showcase>
+      <div class="showcase" data-showcase>
         <div class="showcase-player">
-          <video controls playsinline preload="none" width="1920" height="1080" poster="../assets/videos/gems-runes.jpg" src="../assets/videos/gems-runes.mp4" aria-label="New gem or rune?"></video>
-          <button type="button" class="showcase-play" aria-label="Play video: New gem or rune?" hidden>
+          <video controls playsinline preload="none" width="1920" height="1080" poster="../assets/videos/item-check.jpg" src="../assets/videos/item-check.mp4" aria-label="Is that drop an upgrade?"></video>
+          <button type="button" class="showcase-play" aria-label="Play video: Is that drop an upgrade?" hidden>
             <span><svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="6,4 20,12 6,20"/></svg></span>
           </button>
         </div>
         <nav class="showcase-path" aria-label="Choose a video">
           <ul class="showcase-nodes">
+            <li><a href="../assets/videos/item-check.mp4" data-video="item-check" data-poster="../assets/videos/item-check.jpg" data-title="Is that drop an upgrade?" data-text="Press Ctrl+C on an item and see what it does to your DPS before you wear it.">Check a drop</a></li>
+            <li><a href="../assets/videos/gear-ratings.mp4" data-video="gear-ratings" data-poster="../assets/videos/gear-ratings.jpg" data-title="What should you upgrade first?" data-text="See which slots hold you back, which mods to look for and how much you gain.">Rate your gear</a></li>
             <li><a href="../assets/videos/gems-runes.mp4" data-video="gems-runes" data-poster="../assets/videos/gems-runes.jpg" data-title="New gem or rune?" data-text="Your own Path of Building 2 tries it first. Here, one support gem swap adds 21% DPS to Freezing Salvo.">Test gems &amp; runes</a></li>
             <li><a href="../assets/videos/passive-points.mp4" data-video="passive-points" data-poster="../assets/videos/passive-points.jpg" data-title="Where should your next passive points go?" data-text="Path of Building 2 tries the passives on your own build. Here, 5 points add 24% DPS.">Spend points</a></li>
+            <li><a href="../assets/videos/tree-refund.mp4" data-video="tree-refund" data-poster="../assets/videos/tree-refund.jpg" data-title="Which passives are wasted?" data-text="Same gear, 9 points moved: DPS goes from 578 to 1,112 in Path of Building 2.">Fix your tree</a></li>
           </ul>
         </nav>
         <div class="showcase-caption" aria-live="polite">
-          <h2>New gem or rune?</h2>
-          <p>Your own Path of Building 2 tries it first. Here, one support gem swap adds 21% DPS to Freezing Salvo.</p>
+          <h2>Is that drop an upgrade?</h2>
+          <p>Press Ctrl+C on an item and see what it does to your DPS before you wear it.</p>
         </div>
       </div>
     </section>
@@ -380,6 +385,7 @@
           <a href="./">PoB2 AI Companion</a>
           <a href="../mcp/">PoE 2 MCP Server</a>
           <a href="https://github.com/ariftahab/path-of-assistant" target="_blank" rel="noopener noreferrer">GitHub</a>
+          <a href="https://www.youtube.com/watch?v=Gkoc9WLpJpE" target="_blank" rel="noopener noreferrer">YouTube Demo</a>
           <a href="https://x.com/ariftahab" target="_blank" rel="noopener noreferrer">X (Twitter)</a>
           <a href="https://buymeacoffee.com/ariftahab" target="_blank" rel="noopener noreferrer">Buy me a coffee</a>
         </div>
