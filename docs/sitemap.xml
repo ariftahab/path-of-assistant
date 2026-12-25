@@ -9,22 +9,6 @@
     <changefreq>weekly</changefreq>
     <priority>1.0</priority>
     <video:video>
-      <video:thumbnail_loc>https://pathofassistant.ariftahab.dev/assets/videos/item-check.jpg</video:thumbnail_loc>
-      <video:title>Is that drop an upgrade? (Path of Exile 2)</video:title>
-      <video:description>Press Ctrl+C on an item and see what it does to your DPS before you wear it.</video:description>
-      <video:content_loc>https://pathofassistant.ariftahab.dev/assets/videos/item-check.mp4</video:content_loc>
-      <video:duration>36</video:duration>
-      <video:family_friendly>yes</video:family_friendly>
-    </video:video>
-    <video:video>
-      <video:thumbnail_loc>https://pathofassistant.ariftahab.dev/assets/videos/gear-ratings.jpg</video:thumbnail_loc>
-      <video:title>What should you upgrade first? (Path of Exile 2)</video:title>
-      <video:description>See which slots hold you back, which mods to look for and how much you gain.</video:description>
-      <video:content_loc>https://pathofassistant.ariftahab.dev/assets/videos/gear-ratings.mp4</video:content_loc>
-      <video:duration>36</video:duration>
-      <video:family_friendly>yes</video:family_friendly>
-    </video:video>
-    <video:video>
       <video:thumbnail_loc>https://pathofassistant.ariftahab.dev/assets/videos/gems-runes.jpg</video:thumbnail_loc>
       <video:title>New gem or rune? (Path of Exile 2)</video:title>
       <video:description>Your own Path of Building 2 tries it first. Here, one support gem swap adds 21% DPS to Freezing Salvo.</video:description>
@@ -38,30 +22,6 @@
       <video:description>Path of Building 2 tries the passives on your own build. Here, 5 points add 24% DPS.</video:description>
       <video:content_loc>https://pathofassistant.ariftahab.dev/assets/videos/passive-points.mp4</video:content_loc>
       <video:duration>38</video:duration>
-      <video:family_friendly>yes</video:family_friendly>
-    </video:video>
-    <video:video>
-      <video:thumbnail_loc>https://pathofassistant.ariftahab.dev/assets/videos/tree-refund.jpg</video:thumbnail_loc>
-      <video:title>Which passives are wasted? (Path of Exile 2)</video:title>
-      <video:description>Same gear, 9 points moved: DPS goes from 578 to 1,112 in Path of Building 2.</video:description>
-      <video:content_loc>https://pathofassistant.ariftahab.dev/assets/videos/tree-refund.mp4</video:content_loc>
-      <video:duration>36</video:duration>
-      <video:family_friendly>yes</video:family_friendly>
-    </video:video>
-    <video:video>
-      <video:thumbnail_loc>https://pathofassistant.ariftahab.dev/assets/videos/trade-search.jpg</video:thumbnail_loc>
-      <video:title>What do you want to buy? (Path of Exile 2)</video:title>
-      <video:description>Describe the item in plain English and open the official trade site with the filters set.</video:description>
-      <video:content_loc>https://pathofassistant.ariftahab.dev/assets/videos/trade-search.mp4</video:content_loc>
-      <video:duration>34</video:duration>
-      <video:family_friendly>yes</video:family_friendly>
-    </video:video>
-    <video:video>
-      <video:thumbnail_loc>https://pathofassistant.ariftahab.dev/assets/videos/overlay.jpg</video:thumbnail_loc>
-      <video:title>Should you equip this? (Path of Exile 2)</video:title>
-      <video:description>Ask the AI on top of Path of Exile 2, without Alt+Tab. The overlay runs on Windows.</video:description>
-      <video:content_loc>https://pathofassistant.ariftahab.dev/assets/videos/overlay.mp4</video:content_loc>
-      <video:duration>36</video:duration>
       <video:family_friendly>yes</video:family_friendly>
     </video:video>
     <video:video>
