@@ -68,7 +68,7 @@
 curl -fsSL https://github.com/ariftahab/path-of-assistant/releases/latest/download/install-macos.sh | bash
 ```
 
-<sub>Optional: run <code>brew install luajit</code> for headless PoB2 Item Ratings, Upgrades &amp; exact character DPS swaps.</sub>
+<sub>The native <a href="https://github.com/stevep51/PathOfBuilding-PoE2-MacOS">Path of Building (PoE2).app</a> is found in your Applications folder. If item ratings say LuaJIT is missing, run <code>brew install luajit</code> for headless PoB2 Item Ratings, Upgrades &amp; exact character DPS swaps.</sub>
 
 ### Linux
 
@@ -244,6 +244,8 @@ path-of-assistant/
 │   │   ├── passive_tree.py       # PoE 2 v1.0 Passive Tree BFS & stat engine (5,443 nodes)
 │   │   ├── item_parser.py        # Deterministic Ctrl+C PoE 2 item DPS, rune & resistance parser
 │   │   ├── item_compare.py       # Overlay & workspace item comparison against equipped PoB2 gear
+│   │   ├── rune_advice.py        # PoB2-measured runes, no socketing needed
+│   │   ├── support_advice.py     # PoB2-measured support gem swaps
 │   │   ├── passive_respec.py     # PoB2-measured next passive points & respec
 │   │   ├── item_ratings.py       # Equipped gear mod-tier & PoB2 removal audit ratings
 │   │   ├── item_upgrades.py      # PoB2-tested best upgrade mods per slot + trade links

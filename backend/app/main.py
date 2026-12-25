@@ -49,6 +49,7 @@ from app.item_translate import (
     translate_item_to_english,
 )
 from app.item_upgrades import find_upgrades
+from app.item_value import assess_item, price_spec
 from app.passive_respec import MAX_POINTS, passive_respec, remember_for_chat
 from app.mobalytics_parser import fetch_and_parse_mobalytics_build
 from app.overlay_state import overlay_hub
@@ -79,6 +80,7 @@ from app.squire import (
     validate_squire_skills,
 )
 from app.tools.trade import build_trade_search_link
+from app.tools.trade_price import price_check, price_check_enabled
 from app.updater import (
     apply_update,
     cancel_update_on_close,
@@ -125,7 +127,7 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="PoE 2 Live Build & Wiki Assistant API",
-    version="1.9.4",
+    version="1.10.0",
     lifespan=lifespan,
 )
 
@@ -278,6 +280,12 @@ class OverlayCompareRequest(BaseModel):
     session_id: str | None = None
     slot_override: str | None = None
     source: Literal["manual", "clipboard", "hotkey"] = "manual"
+    # A chat without a build: judge the item alone, never against some other session's build
+    without_build: bool = False
+
+
+class ItemPriceRequest(BaseModel):
+    raw_text: str = Field(..., min_length=1, max_length=20000)
 
 
 class OverlayEquipRequest(BaseModel):
@@ -1101,7 +1109,7 @@ async def chat_endpoint(req: ChatRequest, request: Request):
     compare_items = (
         functools.partial(_compare_items_for_chat, req.session_id)
         if session and session.get("loaded_build")
-        else None
+        else _judge_items_for_chat
     )
 
     raw_squire = session_store.get_squire_gear(session) if session else None
@@ -1367,6 +1375,27 @@ def _annotate_comparison(
         comparison["character_unavailable"] = reason
 
 
+async def _add_item_value(comparison: dict[str, Any], english_text: str | None) -> None:
+    """Add ``item_value``: the item's mod tiers and whether it suits some other build."""
+    if not english_text:
+        return
+    try:
+        value = assess_item(await asyncio.to_thread(pob_engine.item_mods, english_text))
+    except Exception:  # noqa: BLE001 - an extra on the card; the comparison itself is done
+        logger.warning("Could not judge the item for other builds", exc_info=True)
+        return
+    if value:
+        comparison["item_value"] = {**value, "price_check": price_check_enabled()}
+
+
+def _english_item_text(raw_text: str) -> str | None:
+    """The English text of an item when that needs no AI CLI."""
+    if is_english_item(raw_text):
+        return raw_text
+    offline = translate_item_offline(raw_text)
+    return str(offline["text"]) if offline.get("ok") else None
+
+
 async def _overlay_translated_character_dps(
     req: OverlayCompareRequest,
     loaded_build: dict | None,
@@ -1405,6 +1434,9 @@ async def _overlay_translated_character_dps(
     except ValueError:
         return
     _annotate_comparison(comparison, reason, translation)
+    await _add_item_value(comparison, translated["text"] if translation else None)
+    if overlay_hub.latest_comparison_raw != raw_text:
+        return
     comparison["session_id"] = overlay_hub.latest_comparison_meta.get("session_id")
     overlay_hub.record_comparison(
         raw_text,
@@ -1422,7 +1454,27 @@ async def overlay_compare_item_endpoint(req: OverlayCompareRequest):
     Without a PoB2 character result the comparison carries ``character_unavailable``
     (``{"code", "message", ...}``, see ``item_compare.CHARACTER_UNAVAILABLE_MESSAGES``).
     """
-    return await _compare_item(req)
+    return await _compare_item(req, publish=not req.without_build)
+
+
+@app.post("/api/overlay/item-price")
+async def overlay_item_price_endpoint(req: ItemPriceRequest):
+    """Live asking prices of items like the copied one. Runs on a click only, never on Ctrl+C.
+
+    ``price_check`` keeps the rate limits; its result or ``{"error", "message"}`` is passed on.
+    """
+    if not price_check_enabled():
+        return {"error": "price_check_disabled", "message": "The live price check is off. Turn it on in Settings."}
+    if not looks_like_item_copy(req.raw_text):
+        raise HTTPException(status_code=400, detail=NOT_AN_ITEM_MESSAGE)
+    text = _english_item_text(req.raw_text)
+    if not text and overlay_hub.latest_comparison_raw == req.raw_text:
+        text = overlay_hub.latest_comparison_meta.get("pob_text")
+    item = await asyncio.to_thread(pob_engine.item_mods, text) if text else None
+    spec = price_spec(item, parse_single_item(text)) if item else None
+    if not spec:
+        return {"error": "nothing_to_search", "message": "No mods of this item are worth a price search."}
+    return await price_check(spec)
 
 
 # How long a chat answer waits for the AI translation of an item the game text table does not cover
@@ -1444,6 +1496,23 @@ async def _translate_for_chat(item_text: str) -> dict[str, Any] | None:
     except Exception as exc:  # noqa: BLE001 - the comparison itself reports what is missing
         logger.info("Pasted item is not translated yet: %s", exc or type(exc).__name__)
         return None
+
+
+async def _judge_items_for_chat(item_texts: list[str]) -> list[dict]:
+    """Cards for items pasted into a chat without a build: only what the item is worth to other builds."""
+    texts = item_texts[:MAX_CHAT_COMPARISONS]
+    translations = await asyncio.gather(*(_translate_for_chat(text) for text in texts[:MAX_CHAT_TRANSLATIONS]))
+    cards = []
+    for text, translated in itertools.zip_longest(texts, translations):
+        try:
+            request = OverlayCompareRequest(raw_text=text, without_build=True)
+            comparison = (await _compare_item(request, publish=False, translated=translated))["comparison"]
+        except (HTTPException, ValidationError) as exc:
+            logger.info("Pasted item was not judged: %s", exc)
+            continue
+        if comparison.get("item_value"):
+            cards.append({"raw_text": text, "comparison": comparison, "other_slots": []})
+    return cards
 
 
 # Every pasted item goes through PoB2 (about 10 ms each). The cap only stops a pasted stash tab;
@@ -1506,7 +1575,7 @@ async def _compare_item(
     if req.session_id and not session_store.get_session(req.session_id, include_messages=False, include_build=False):
         # Never compare against some other session's build without saying so
         raise HTTPException(status_code=404, detail="That session does not exist.")
-    active_session = _resolve_active_overlay_session(req.session_id)
+    active_session = None if req.without_build else _resolve_active_overlay_session(req.session_id)
     loaded_build = active_session.get("loaded_build") if active_session else None
     # Exact character stats from the user's own PoB2 install; ``reason`` says why there are none
     pob_calc = None
@@ -1562,6 +1631,8 @@ async def _compare_item(
         raise HTTPException(status_code=400, detail=str(exc))
 
     _annotate_comparison(comparison, reason, translation)
+    known_english = translated["text"] if (translated or {}).get("ok") else None
+    await _add_item_value(comparison, pob_text or known_english or _english_item_text(req.raw_text))
     # Which session's build this was compared against: "Equipped" goes into that same build
     comparison["session_id"] = active_session["id"] if active_session else None
     if pending and not publish:
@@ -1665,6 +1736,8 @@ async def _refresh_comparison_card(
         return None
     _annotate_comparison(comparison, reason, previous.get("translation"))
     comparison["session_id"] = session_id
+    if previous.get("item_value"):
+        comparison["item_value"] = previous["item_value"]  # the same item: only the build changed
     if applied:
         comparison["applied"] = applied
     overlay_hub.record_comparison(raw, comparison, update=True, meta={"applied": applied})

@@ -79,6 +79,16 @@ def find_luajit_library(install_dir: Path | None = None) -> str | None:
         except OSError:
             continue
 
+    # The native macOS PoB2 app ships its own: <app>/Contents/Frameworks, next to Contents/Resources/src.
+    # Only when it loads: it is built for Apple Silicon and an Intel Python cannot use it
+    if sys.platform == "darwin" and install_dir is not None:
+        for bundled in sorted((install_dir.parent.parent / "Frameworks").glob("libluajit-5.1*.dylib")):
+            try:
+                ctypes.CDLL(str(bundled))
+                return str(bundled)
+            except OSError:
+                continue
+
     return None
 
 
@@ -211,10 +221,20 @@ def main() -> int:
                 _reply(json.loads(lua.call("poa_equip", arg)))
             elif op == "damage_skill":
                 _reply(json.loads(lua.call("poa_damage_skill", json.dumps({"prefer": str(req.get("prefer") or "")}))))
+            elif op == "without_barrage":
+                _reply(json.loads(lua.call("poa_without_barrage", "")))
             elif op == "audit":
                 _reply(json.loads(lua.call("poa_audit", "")))
+            elif op == "item_mods":
+                _reply(json.loads(lua.call("poa_item_mods", str(req.get("item") or ""))))
             elif op == "gems":
                 _reply(json.loads(lua.call("poa_gems", "")))
+            elif op == "try_supports":
+                arg = json.dumps({k: req.get(k) for k in ("group", "variants", "budget_ms")})
+                _reply(json.loads(lua.call("poa_try_supports", arg)))
+            elif op == "runes":
+                arg = json.dumps({k: req[k] for k in ("variants", "budget_ms") if k in req})
+                _reply(json.loads(lua.call("poa_runes", arg)))
             elif op == "skills":
                 _reply(json.loads(lua.call("poa_skills", "")))
             elif op == "try_mods":

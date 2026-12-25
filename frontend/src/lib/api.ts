@@ -190,6 +190,8 @@ export interface PoBCalculatedStats {
   offence?: {
     dps?: number | null;
     dps_source?: string;
+    /** DPS with Barrage off, only when PoB2 counts its repeats in `dps`. */
+    dps_without_barrage?: number;
     full_dps?: number | null;
     combined_dps?: number | null;
     total_dps?: number | null;
@@ -565,6 +567,9 @@ export interface OverlayCharacterImpact {
   dps_before: number | null;
   dps_after: number | null;
   dps_pct: number | null;
+  /** The same swap with Barrage off, only when PoB2 counts its repeats in the DPS. */
+  dps_before_without_barrage?: number;
+  dps_after_without_barrage?: number;
   life_before?: number;
   life_after?: number;
   energy_shield_before?: number;
@@ -616,7 +621,31 @@ export interface OverlayLocalChange {
   at: number;
 }
 
+/** Whether the item suits some other build than the loaded one. Tiers are PoB2's; the rest is a rule of thumb. */
+export interface OverlayItemValue {
+  verdict: "keep" | "check" | "sell";
+  reason:
+    | "together" | "some" | "top_level" | "no_damage" | "no_speed" | "scattered" | "few_good" | "unique";
+  fits: ("spell" | "physical_attack" | "elemental_attack" | "minion" | "trap" | "mana" | "any")[];
+  /** Tier 1 is the best; null when PoB2's data cannot tell. */
+  mods: { lines: string[]; type: string | null; tier: number | null; tiers: number | null; good: boolean; fits: boolean }[];
+  /** The user has the live price check on. */
+  price_check: boolean;
+}
+
+/** Live asking prices of similar items, or `error` with a `message`. */
+export interface ItemPriceResult {
+  error?: string;
+  message?: string;
+  url?: string;
+  total?: number;
+  price?: { currency: string; median: number; listings: number } | null;
+  cheapest_price?: { amount: number; currency: string } | null;
+  reliability?: { low_confidence: boolean };
+}
+
 export interface OverlayComparisonResult {
+  item_value?: OverlayItemValue;
   verdict: "upgrade" | "sidegrade" | "downgrade" | "inspect";
   /** Set once this item was equipped into the session build. */
   applied?: OverlayLocalChange;
@@ -719,6 +748,8 @@ export async function compareOverlayItem(
     sessionId?: string | null;
     slotOverride?: string | null;
     source?: "manual" | "clipboard" | "hotkey";
+    /** Judge the item alone; without it the server falls back to the newest build. */
+    withoutBuild?: boolean;
   }
 ): Promise<{ session_id: string | null; comparison: OverlayComparisonResult }> {
   const res = await fetch(`${API_BASE}/api/overlay/compare-item`, {
@@ -729,6 +760,7 @@ export async function compareOverlayItem(
       session_id: options?.sessionId || null,
       slot_override: options?.slotOverride || null,
       source: options?.source || "manual",
+      without_build: options?.withoutBuild || false,
     }),
   });
   if (!res.ok) {
@@ -739,6 +771,16 @@ export async function compareOverlayItem(
     } catch {}
     throw new Error(detail);
   }
+  return res.json();
+}
+
+export async function checkItemPrice(rawText: string): Promise<ItemPriceResult> {
+  const res = await fetch(`${API_BASE}/api/overlay/item-price`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ raw_text: rawText }),
+  });
+  if (!res.ok) throw new Error(`Price check failed (${res.status})`);
   return res.json();
 }
 
@@ -1009,6 +1051,8 @@ export interface PassivePlan {
   changes: { label: string; before: number; after: number; percent: boolean; better: boolean }[];
   other_sets: { weapon_set: number; before: { dps: number; ehp: number }; after: { dps: number; ehp: number } }[];
   kept_not_calculated: string[];
+  /** Worth more in play than PoB2 shows: their condition is off in its Config. Missing in plans saved before. */
+  kept_condition_off?: { name: string; stats: string[] }[];
   search_complete: boolean;
 }
 

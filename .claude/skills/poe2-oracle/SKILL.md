@@ -64,6 +64,8 @@ Run from the `backend/` directory using the project's virtual environment Python
   ```bash
   python scripts/poe2_tool.py pob-build --id <build id> --section Items
   # Next passive points / respec measured by the installed PoB2 (--goal no_loss|dps|ehp, --mode next|respec)
+  python scripts/poe2_tool.py support-gems --id <build id> --max-tier 4   # measured support swaps, before any support advice
+  python scripts/poe2_tool.py runes --id <build id> [--try "Weapon 1=Iron Rune, Greater Storm Rune"]   # measured, nothing is socketed
   python scripts/poe2_tool.py passive-respec --build <build id> --goal dps --points 5 --mode next
   ```
 

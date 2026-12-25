@@ -225,6 +225,42 @@ local function buildStats(build)
 	return stats, dpsStat(stats, useFullDPS)
 end
 
+-- PoB2 counts Barrage's repeats on every shot of the main skill (since 0.28) and ignores its cooldown, so the
+-- DPS is that of a shot Barrage empowers. Calls read(calcFunc, calcBase) with Barrage switched off, like
+-- unticking the gem in PoB2. nil when the build has no active Barrage, or Barrage sits in the main skill's own
+-- group (switching it off could select another skill). The build is left as it was.
+local function withoutBarrage(build, read)
+	local gems = { }
+	for index, group in ipairs(build.skillsTab and build.skillsTab.socketGroupList or { }) do
+		for _, gem in ipairs(group.enabled and group.gemList or { }) do
+			if gem.enabled and gem.skillId == "BarragePlayer" then
+				if index == build.mainSocketGroup then return nil end
+				gems[#gems + 1] = gem
+			end
+		end
+	end
+	if #gems == 0 then return nil end
+	for _, gem in ipairs(gems) do gem.enabled = false end
+	wipeGlobalCache()
+	local ok, result = pcall(function() return read(build.calcsTab.calcs.getMiscCalculator(build)) end)
+	for _, gem in ipairs(gems) do gem.enabled = true end
+	wipeGlobalCache()
+	return ok and result or nil
+end
+
+-- The build's DPS with Barrage off; no "dps" when the build does not use it
+function poa_without_barrage()
+	local build = currentBuild()
+	if not build or not build.calcsTab then
+		return json.encode({ ok = false, error = "No build loaded." })
+	end
+	local _, stat = buildStats(build)
+	local dps = withoutBarrage(build, function(calcFunc, calcBase)
+		return pickStats(stat == "FullDPS" and calcFunc({ }, true) or calcBase)[stat]
+	end)
+	return json.encode({ ok = true, dps_stat = stat, dps = dps })
+end
+
 -- Select the skill that deals the most damage when the selected main skill deals none (Wind Dancer, an aura...):
 -- every DPS comparison would be 0 to 0. A build that shows damage is left alone, so the player's choice counts.
 -- argText is JSON: { prefer = "<skill>" }, the skill used before: it wins over a stronger one when it deals damage.
@@ -374,6 +410,15 @@ function poa_compare(itemText)
 		end
 	end
 	table.sort(slots, function(a, b) return a.slot < b.slot end)
+	-- The same swap with Barrage off: { before = DPS, after = { [slot] = DPS } }
+	local stat = dpsStat(pickStats(base), useFullDPS)
+	local noBarrage = withoutBarrage(build, function(calc, calcedBase)
+		local after = { }
+		for _, entry in ipairs(slots) do
+			after[entry.slot] = pickStats(calc({ repSlotName = entry.slot, repItem = item }, useFullDPS))[stat]
+		end
+		return { before = pickStats(useFullDPS and calc({ }, true) or calcedBase)[stat], after = after }
+	end)
 	-- Mod lines PoB2 could not parse (shown red in PoB2): lets callers reject a bad translation
 	local unsupported = { }
 	for _, list in ipairs({ item.runeModLines, item.enchantModLines, item.implicitModLines, item.explicitModLines }) do
@@ -387,7 +432,8 @@ function poa_compare(itemText)
 		ok = true,
 		item = item.name,
 		unsupported = unsupported,
-		dps_stat = dpsStat(pickStats(base), useFullDPS),
+		dps_stat = stat,
+		without_barrage = noBarrage,
 		base = pickStats(base),
 		slots = slots,
 	})
@@ -450,6 +496,29 @@ local function rollableMods(item)
 		end
 	end
 	return mods
+end
+
+-- A copied item with the prefixes/suffixes its base can roll. Needs no loaded build.
+function poa_item_mods(itemText)
+	local item = new("Item"):Item((itemText:gsub("\r\n", "\n")))
+	if not item.base then
+		return json.encode({ ok = false, error = "PoB2 could not read this item." })
+	end
+	local tags = { }
+	for tag, on in pairs(item.base.tags or { }) do
+		if on then tags[#tags + 1] = tag end
+	end
+	table.sort(tags)
+	return json.encode({
+		ok = true,
+		name = item.name,
+		rarity = item.rarity,
+		type = item.type,
+		weapon = item.base.weapon and true or false,
+		tags = tags,
+		explicits = explicitLines(item),
+		mods = rollableMods(item),
+	})
 end
 
 function poa_audit()
@@ -703,6 +772,190 @@ function poa_skills()
 	return json.encode({ ok = true, skills = skills })
 end
 
+-- Stats of one skill of the build with other supports in it, the way PoB2's own gem list sorts by DPS.
+-- argText is JSON: { group = <socket group number>, budget_ms, variants = { { { index, gem }, ... }, ... } }.
+-- `index` is the place in the group's gem list, one past the end adds a gem; no `gem` takes the support out.
+-- One answer per variant: its stats, false when PoB2 cannot calculate it, or "skipped" out of time.
+-- The loaded build is put back afterwards.
+local SUPPORT_STAT_KEYS = {
+	"CombinedDPS", "TotalDPS", "TotalDotDPS", "AverageDamage", "Speed", "CritChance", "HitChance", "ManaCost",
+	"ManaPerSecondCost", "LifeCost", "Cooldown", "Duration", "AreaOfEffectRadiusMetres", "ProjectileCount", "PierceCount",
+	"ChainMax", "TotalEHP", "SpiritUnreserved", "ManaUnreserved", "Str", "ReqStr", "Dex", "ReqDex", "Int", "ReqInt",
+}
+function poa_try_supports(argText)
+	local args = json.decode(argText)
+	local build = currentBuild()
+	local group = build and build.skillsTab and build.skillsTab.socketGroupList[tonumber(args.group) or 0]
+	if not group or not group.enabled then
+		return json.encode({ ok = false, error = "The build has no such active skill." })
+	end
+	local function read(output)
+		local stats = { }
+		for _, key in ipairs(SUPPORT_STAT_KEYS) do
+			local v = output[key]
+			if type(v) == "number" and v == v and math.abs(v) ~= math.huge then stats[key] = v end
+		end
+		if output.Minion and type(output.Minion.CombinedDPS) == "number" then stats.MinionDPS = output.Minion.CombinedDPS end
+		return stats
+	end
+	local function instance(id)
+		local gemData = assert(data.gems[id], "unknown gem")
+		assert(gemData.grantedEffect.support, "not a support gem")
+		return {
+			level = gemData.naturalMaxLevel or 1, quality = 0, count = 1, enabled = true, enableGlobal1 = true, enableGlobal2 = true,
+			gemId = id, gemData = gemData, nameSpec = gemData.name, skillId = gemData.grantedEffectId, statSet = { }, skillMinionSkillStatSetIndexLookup = { },
+		}
+	end
+	local mainGroup, gemList = build.mainSocketGroup, group.gemList
+	local results, base = { }, nil
+	local deadline = os.clock() + (tonumber(args.budget_ms) or 10000) / 1000
+	local ok, err = pcall(function()
+		build.mainSocketGroup = tonumber(args.group)
+		wipeGlobalCache()
+		local calcFunc, calcBase = build.calcsTab.calcs.getMiscCalculator(build)
+		base = read(calcBase)
+		for i, variant in ipairs(args.variants or { }) do
+			if os.clock() > deadline then
+				results[i] = "skipped"
+			else
+				local done, output = pcall(function()
+					local gems, last = { }, #gemList
+					for index, gem in ipairs(gemList) do gems[index] = gem end
+					for _, change in ipairs(variant) do
+						local index = assert(tonumber(change.index), "no place given")
+						local old = gemList[index]
+						assert(not old or (old.gemData and old.gemData.grantedEffect.support), "that place holds the skill itself")
+						gems[index] = change.gem and instance(change.gem) or false
+						last = math.max(last, index)
+					end
+					local list = { }
+					for index = 1, last do
+						if gems[index] then list[#list + 1] = gems[index] end
+					end
+					group.gemList = list
+					return calcFunc(nil, false)
+				end)
+				group.gemList = gemList
+				results[i] = done and type(output) == "table" and read(output) or false
+			end
+		end
+	end)
+	group.gemList = gemList
+	build.mainSocketGroup = mainGroup
+	wipeGlobalCache()
+	if not ok then return json.encode({ ok = false, error = tostring(err):sub(1, 300) }) end
+	return json.encode({ ok = true, base = base, results = results })
+end
+
+-- Runes: which fit the equipped items, and the build's stats with others in the sockets.
+-- argText is JSON: { variants = { { ["<PoB2 slot name>"] = { "<rune name>" or "None", ... }, ... }, ... }, budget_ms }.
+-- Without variants it answers { slots = { { slot, item, runes, options }, ... } }; with them one answer per
+-- variant: its stats, false when PoB2 cannot calculate it, or "skipped" out of time. The loaded build is put back.
+local RUNE_STAT_KEYS = {
+	"FullDPS", "CombinedDPS", "TotalEHP", "Life", "EnergyShield", "Mana", "Armour", "Evasion", "Speed", "CritChance",
+	"FireResist", "ColdResist", "LightningResist", "ChaosResist", "FireResistTotal", "ColdResistTotal", "LightningResistTotal",
+	"ChaosResistTotal", "MovementSpeedMod", "LifeRegen", "ManaRegen", "SpiritUnreserved", "Str", "ReqStr", "Dex", "ReqDex", "Int", "ReqInt",
+}
+function poa_runes(argText)
+	local args = json.decode(argText)
+	local build = currentBuild()
+	local itemsTab = build and build.itemsTab
+	if not itemsTab then
+		return json.encode({ ok = false, error = "No build loaded." })
+	end
+	local calcFunc, calcBase = build.calcsTab:GetMiscCalculator()
+	local useFullDPS = (calcBase and (calcBase.FullDPS or 0) > 0) or false
+	local function read(output)
+		local stats = { }
+		for _, key in ipairs(RUNE_STAT_KEYS) do
+			local v = output[key]
+			if type(v) == "number" and v == v and math.abs(v) ~= math.huge then stats[key] = v end
+		end
+		if output.Minion and type(output.Minion.CombinedDPS) == "number" then stats.MinionDPS = output.Minion.CombinedDPS end
+		stats.DPS = stats[useFullDPS and "FullDPS" or "CombinedDPS"]
+		return stats
+	end
+	local function socketed(slotName)
+		local slot = itemsTab.slots[slotName]
+		local item = slot and not slot.nodeId and itemsTab.items[slot.selItemId]
+		if item and item.base and (item.itemSocketCount or 0) > 0 then return item, slot end
+	end
+	local function runesOf(item)
+		local runes = { }
+		for i = 1, item.itemSocketCount do runes[i] = item.runes[i] or "None" end
+		return runes
+	end
+	local base = read(useFullDPS and calcFunc({ }, true) or calcBase)
+
+	if not args.variants then
+		local activeSet = build.calcsTab.mainEnv and build.calcsTab.mainEnv.weaponSet
+		local slots = { }
+		for slotName in pairs(itemsTab.slots) do
+			local item, slot = socketed(slotName)
+			if item then
+				local locked = item.corrupted or item.sanctified or item.mirrored
+				local options = { }
+				for _, rune in ipairs(itemsTab:GetValidRunesForItem(item)) do
+					if rune.name ~= "None" then
+						options[#options + 1] = {
+							name = rune.name, type = rune.type, lines = rune.lines, limit = rune.limit, level = rune.req,
+							bound = rune.isSocketBound and true or nil,
+							blocked = locked and not rune.canSocketInCorruptedSanctified and true or nil,
+						}
+					end
+				end
+				slots[#slots + 1] = {
+					slot = slotName, item = item.name, runes = runesOf(item), options = options,
+					inactive = (slot.inactive or (slot.weaponSet and activeSet and slot.weaponSet ~= activeSet)) and true or nil,
+				}
+			end
+		end
+		table.sort(slots, function(a, b) return a.slot < b.slot end)
+		return json.encode({ ok = true, level = build.characterLevel, base = base, slots = slots })
+	end
+
+	local copies, results = { }, { }
+	local function withRunes(slotName, runes)
+		local item, slot = socketed(slotName)
+		assert(item, "no item with sockets there")
+		assert(#runes == item.itemSocketCount, "wrong number of runes")
+		local key = slotName .. "|" .. table.concat(runes, "|")
+		if not copies[key] then
+			local copy = new("Item"):Item(item:BuildRaw())
+			assert(copy.base and copy.itemSocketCount == #runes, "the item could not be copied")
+			copy.id = item.id
+			for i, name in ipairs(runes) do
+				assert(name == "None" or data.itemMods.Runes[name], "unknown rune")
+				copy.runes[i] = name
+			end
+			copy:UpdateRunes()
+			copy:BuildAndParseRaw()
+			copies[key] = copy
+		end
+		return slot.selItemId, copies[key]
+	end
+	local deadline = os.clock() + (tonumber(args.budget_ms) or 10000) / 1000
+	for i, variant in ipairs(args.variants) do
+		if os.clock() > deadline then
+			results[i] = "skipped"
+		else
+			local originals = { }
+			local ok, output = pcall(function()
+				for slotName, runes in pairs(variant) do
+					local id, copy = withRunes(slotName, runes)
+					originals[id] = originals[id] or itemsTab.items[id]
+					itemsTab.items[id] = copy
+				end
+				return calcFunc({ }, useFullDPS)
+			end)
+			for id, item in pairs(originals) do itemsTab.items[id] = item end
+			results[i] = ok and type(output) == "table" and read(output) or false
+		end
+	end
+	wipeGlobalCache()
+	return json.encode({ ok = true, base = base, results = results })
+end
+
 -- ---------------------------------------------------------------------------
 -- BEGIN PoB2-weighted trade search (app/weighted_trade.py)
 -- PoB2's own TradeQueryGenerator (the desktop Trader's "Find best") without its window
@@ -886,6 +1139,94 @@ do
 			or node.isMultipleChoiceVariant or node.isOnlyWeaponSet or #(node.intuitiveLeapLikesAffecting or { }) > 0)
 	end
 
+	-- What the player can switch on in PoB2's Config: { self = conditions, enemy = conditions, mult = multipliers }
+	local configSwitches
+	local function switches()
+		if configSwitches then return configSwitches end
+		local out = { self = { }, enemy = { }, mult = { } }
+		local function note(into, names)
+			for _, name in ipairs(type(names) == "table" and names or { names }) do into[name] = true end
+		end
+		for _, option in ipairs(LoadModule("Modules/ConfigOptions")) do
+			note(out.self, option.ifCond)
+			note(out.enemy, option.ifEnemyCond)
+			note(out.mult, option.ifMult)
+			local enemy = type(option.var) == "string" and option.var:match("^conditionEnemy(%u%w*)$")
+			if enemy then out.enemy[enemy] = true end
+		end
+		configSwitches = out
+		return out
+	end
+
+	-- Mods that switch on every condition this passive waits for (nil: it waits for none).
+	-- { self = { mod, ... }, enemy = { mod, ... } }
+	local function missingConditions(env, node)
+		local known, found, seen = switches(), { self = { }, enemy = { } }, { }
+		local function check(side, db, var)
+			if var and known[side][var] and not seen[side .. var] and not db:Flag(nil, "Condition:" .. var) and not db.conditions[var] then
+				seen[side .. var] = true
+				table.insert(found[side], modLib.createMod("Condition:" .. var, "FLAG", true, "Config"))
+			end
+		end
+		for _, mod in ipairs(node.modList or { }) do
+			for _, tag in ipairs(mod) do
+				local enemy = tag.type == "ActorCondition" and tag.actor == "enemy"
+				if (enemy or tag.type == "Condition") and not tag.neg then
+					for _, var in ipairs(tag.varList or { tag.var }) do
+						check(enemy and "enemy" or "self", enemy and env.enemyDB or env.modDB, var)
+					end
+				elseif tag.type == "Multiplier" and not tag.actor then
+					for _, var in ipairs(tag.varList or { tag.var }) do
+						if known.mult[var] and not seen["mult" .. var] and env.modDB:GetMultiplier(var) == 0 then
+							seen["mult" .. var] = true
+							table.insert(found.self, modLib.createMod("Multiplier:" .. var, "BASE", 1, "Config"))
+						end
+					end
+				end
+			end
+		end
+		return (#found.self + #found.enemy > 0) and found or nil
+	end
+
+	-- True when the passive would do more for this build with its conditions on: PoB2 then shows less than
+	-- it gives in play, so refunding it only looks free. The Config is put back.
+	local function waitsForCondition(build, node)
+		local env = build.calcsTab.mainEnv
+		local missing = env and missingConditions(env, node)
+		if not missing then return false end
+		local config = build.configTab
+		local function worth()
+			local run = treeCalculator(build)
+			local with, without = run({ }), run({ removeNodes = { [node] = true } })
+			local out = { }
+			for _, key in ipairs({ "FullDPS", "CombinedDPS", "TotalEHP", "MovementSpeedMod" }) do
+				if finite(with[key]) and finite(without[key]) then out[key] = with[key] - without[key] end
+			end
+			if with.Minion and without.Minion and finite(with.Minion.CombinedDPS) and finite(without.Minion.CombinedDPS) then
+				out.MinionDPS = with.Minion.CombinedDPS - without.Minion.CombinedDPS
+			end
+			return out
+		end
+		local off = worth()
+		local mods, enemyMods = config.modList, config.enemyModList
+		local ok, on = pcall(function()
+			config.modList, config.enemyModList = new("ModList"):ModList(), new("ModList"):ModList()
+			config.modList:AddList(mods)
+			config.enemyModList:AddList(enemyMods)
+			for _, mod in ipairs(missing.self) do config.modList:AddMod(mod) end
+			for _, mod in ipairs(missing.enemy) do config.enemyModList:AddMod(mod) end
+			wipeGlobalCache()
+			return worth()
+		end)
+		config.modList, config.enemyModList = mods, enemyMods
+		wipeGlobalCache()
+		if not ok then return true end
+		for key, value in pairs(on) do
+			if value > (off[key] or 0) + 1e-6 then return true end
+		end
+		return false
+	end
+
 	-- The attribute choices of a travel passive that are open to every character
 	local function attributeOptions(spec, id)
 		local treeNode = spec.tree.nodes[id]
@@ -938,6 +1279,8 @@ do
 		end
 		local nodes, options = { }, nil
 		for id, node in pairs(kept) do
+			local lock = node.alloc and lockReason(build, node, unlockers) or nil
+			if node.alloc and not lock and waitsForCondition(build, node) then lock = "condition_off" end
 			local links = { }
 			for _, other in ipairs(node.linked) do
 				if kept[other.id] then links[#links + 1] = other.id end
@@ -949,7 +1292,7 @@ do
 				id = id, name = node.dn or node.name or tostring(id), type = node.type,
 				alloc = node.alloc and true or false, mode = node.alloc and node.allocMode or 0,
 				start = (node.type == "ClassStart" or node.type == "AscendClassStart") or nil,
-				lock = node.alloc and lockReason(build, node, unlockers) or nil,
+				lock = lock,
 				attribute = node.isAttribute and true or nil,
 				global_only = isGlobalOnly(node) or nil,
 				granted = granted[id] and true or nil,

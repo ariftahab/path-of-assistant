@@ -552,6 +552,9 @@ def _summary(result: dict[str, Any]) -> str:
             " PoB2 shows no change at all without " + ", ".join(silent)
             + ": check whether its condition is only switched off in PoB2's Config."
         )
+    waiting = [n["name"] for n in result.get("kept_condition_off") or []]
+    if waiting and result["mode"] == "respec":
+        text += " Kept, because their condition is off in PoB2's Config and PoB2 shows less than they give: " + ", ".join(waiting) + "."
     return text + " Best result found, not a proven optimum."
 
 
@@ -649,6 +652,11 @@ def find_plan(
         "other_sets": other_sets,
         "kept_not_calculated": [
             n["name"] for n in search.tree.nodes.values() if n.get("lock") == "not_calculated"
+        ],
+        # Worth more in play than PoB2 shows, because their condition is off in its Config
+        "kept_condition_off": [
+            {"name": n["name"], "stats": n.get("stats") or []}
+            for n in search.tree.nodes.values() if n.get("lock") == "condition_off"
         ],
         "evaluations": search.evaluations, "search_complete": search.complete,
         "seconds": round(time.monotonic() - started, 2),

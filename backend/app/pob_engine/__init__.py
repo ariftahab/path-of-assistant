@@ -91,7 +91,7 @@ def _linux_pob2_candidates() -> list[Path]:
 
 
 def find_pob2_install() -> Path | None:
-    """Locate a Path of Building 2 install (Windows PoB2, Linux Rusty PoB / Flatpak / Wine, or custom)."""
+    """Locate a Path of Building 2 install (Windows PoB2, Linux Rusty PoB / Flatpak / Wine, the macOS app, or custom)."""
     candidates: list[Path] = []
     for custom in (_configured_install_dir(), os.environ.get("POB2_INSTALL_DIR", "").strip()):
         if custom:
@@ -114,9 +114,13 @@ def find_pob2_install() -> Path | None:
         candidates.extend([
             home / "Library" / "Application Support" / "RustyPathOfBuilding2",
             home / "Library" / "Application Support" / "Path of Building Community (PoE2)",
+            home / "Applications" / "Path of Building (PoE2).app",
+            Path("/Applications/Path of Building (PoE2).app"),
         ])
 
     for path in candidates:
+        if path.suffix == ".app":  # the native macOS port keeps PoB2's Lua files inside its bundle
+            path = path / "Contents" / "Resources"
         if _is_valid_pob2_dir(path):
             return path
         if sys.platform != "win32":
@@ -394,6 +398,44 @@ class PobEngine:
         skills = (result or {}).get("skills")
         return skills if isinstance(skills, list) else None
 
+    def try_supports(
+        self, build_xml: str, group: int, variants: list[list[dict[str, Any]]], budget_s: float
+    ) -> dict[str, Any] | None:
+        """PoB2's stats of one skill with other supports in it; the loaded build stays as it is.
+
+        ``group`` is the skill's number in ``skill_details``. A variant is a list of
+        ``{"index": <place in the skill's gem list>, "gem": <gem id>}``. ``{"base", "results"}`` with one
+        answer per variant; None for one PoB2 could not calculate or did not get to within ``budget_s``.
+        """
+        if not build_xml or not self.available():
+            return None
+        payload = {"op": "try_supports", "group": group, "variants": variants, "budget_ms": int(budget_s * 1000)}
+        result = self._run_item_op(build_xml, payload, budget_s + SKILLS_TIMEOUT_S, "try supports with")
+        results = (result or {}).get("results")
+        if not isinstance(results, list) or len(results) != len(variants):
+            return None
+        return {"base": result["base"], "results": [r if isinstance(r, dict) else None for r in results]}
+
+    def rune_slots(self, build_xml: str) -> dict[str, Any] | None:
+        """Equipped items with sockets, their runes and every rune that fits (``poa_runes``)."""
+        if not build_xml or not self.available():
+            return None
+        return self._run_item_op(build_xml, {"op": "runes"}, SKILLS_TIMEOUT_S, "read the runes with")
+
+    def try_runes(self, build_xml: str, variants: list[dict[str, list[str]]], budget_s: float) -> dict[str, Any] | None:
+        """PoB2's stats with other runes, ``{slot: [rune per socket]}`` each; the loaded build stays as it is.
+
+        ``{"base", "results"}`` with one answer per variant, None for one PoB2 could not calculate in time.
+        """
+        if not build_xml or not variants or not self.available():
+            return None
+        payload = {"op": "runes", "variants": variants, "budget_ms": int(budget_s * 1000)}
+        result = self._run_item_op(build_xml, payload, budget_s + SKILLS_TIMEOUT_S, "try runes with")
+        results = (result or {}).get("results")
+        if not isinstance(results, list) or len(results) != len(variants):
+            return None
+        return {"base": result["base"], "results": [r if isinstance(r, dict) else None for r in results]}
+
     def all_gems(self) -> list[dict[str, Any]] | None:
         """Every skill and support gem PoB2 knows (see headless.lua ``poa_gems``). Needs no build."""
         if not self.available():
@@ -408,6 +450,20 @@ class PobEngine:
                 return None
         gems = result.get("gems")
         return gems if isinstance(gems, list) else None
+
+    def item_mods(self, item_text: str) -> dict[str, Any] | None:
+        """The mods of a copied item and those its base can roll (``poa_item_mods``). Needs no build."""
+        if not item_text or not self.available():
+            return None
+        with self._lock:
+            try:
+                self._ensure_started()
+                result = self._request({"op": "item_mods", "item": pob_safe_item_text(item_text)}, COMPARE_TIMEOUT_S)
+            except PobEngineError as exc:
+                logger.warning("PoB2 could not list the mods of the item: %s", exc)
+                self._kill()
+                return None
+        return result if result.get("ok") else None
 
     def try_mods(self, build_xml: str, slot: str, variants: list[list[str]]) -> list[dict[str, Any] | None] | None:
         """Stats of ``build_xml`` with the item in ``slot`` rebuilt from each list of explicit mod lines.
@@ -506,6 +562,16 @@ class PobEngine:
         if not build_xml or not self.available():
             return None
         return self._run_item_op(build_xml, {"op": "damage_skill", "prefer": prefer}, SKILLS_TIMEOUT_S, "choose a damage skill for")
+
+    def dps_without_barrage(self, build_xml: str) -> dict[str, Any] | None:
+        """``{"dps_stat", "dps"}`` of ``build_xml`` with Barrage switched off; None when it has no active Barrage.
+
+        PoB2 counts Barrage's repeats on every shot and ignores its cooldown, so its own DPS is an upper bound.
+        """
+        if 'skillId="BarragePlayer"' not in (build_xml or "") or not self.available():
+            return None
+        result = self._run_item_op(build_xml, {"op": "without_barrage"}, COMPARE_TIMEOUT_S, "calculate without Barrage for")
+        return result if result and isinstance(result.get("dps"), (int, float)) else None
 
     def shutdown(self) -> None:
         with self._lock:

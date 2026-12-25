@@ -234,7 +234,7 @@ def build_details(xml_text: str, skills: list[dict[str, Any]] | None = None, bui
     if imported is not None and imported.get("lastLeague"):
         lines.append(f"\n- **League of the imported character:** {imported.get('lastLeague')}")
     if build_id:
-        lines.append(f"- **PoB2 build id** (for `pob-build --id`, the raw PoB2 file): {build_id}")
+        lines.append(f"- **PoB2 build id** (the `--id` of `support-gems`, `runes`, `trade-link` and `pob-build`): {build_id}")
     return "\n".join(lines).strip()
 
 

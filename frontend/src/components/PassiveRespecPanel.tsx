@@ -160,8 +160,9 @@ const isEmptyPlan = (plan: PassivePlan) => plan.remove.length === 0 && plan.add.
 export function PassivePlanDetails({ plan }: { plan: PassivePlan }) {
   const { t } = useI18n();
   const { number } = useNumbers();
+  const keptConditionOff = (plan.kept_condition_off ?? []).map((n) => n.name);
   const { locName } = useLocalizedGameTexts(
-    [...plan.remove, ...plan.add].map((n) => n.name).concat(plan.kept_not_calculated),
+    [...plan.remove, ...plan.add].map((n) => n.name).concat(plan.kept_not_calculated, keptConditionOff),
     []
   );
   const names = (nodes: PassivePlanNode[]) => nodes.map((n) => locName(n.name)).join(", ");
@@ -207,6 +208,9 @@ export function PassivePlanDetails({ plan }: { plan: PassivePlan }) {
         {!empty && plan.points_left > 0 && <Note>{t("respec.points_left", { count: plan.points_left })}</Note>}
         {plan.mode === "respec" && plan.kept_not_calculated.length > 0 && (
           <Note>{t("respec.kept", { names: plan.kept_not_calculated.map(locName).join(", ") })}</Note>
+        )}
+        {plan.mode === "respec" && keptConditionOff.length > 0 && (
+          <Note>{t("respec.kept_condition", { names: keptConditionOff.map(locName).join(", ") })}</Note>
         )}
         {!plan.search_complete && <Note>{t("respec.incomplete")}</Note>}
         <Note>{t("respec.best_found")}</Note>

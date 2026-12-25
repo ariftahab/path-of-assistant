@@ -97,7 +97,14 @@ You have FULL multi-turn tool access — NEVER guess or say "I don't have data" 
    - `wiki-search "<english query>"` / `wiki-page "<exact title>"` → Official `poe2wiki.net` MediaWiki API (preserves stat tables!).
    - `items --name "<name>" [--item-class Bow] [--rarity Unique] [--stat Spirit]` → `poe2wiki.net` Cargo structured item DB.
    - `skills --name "<name>"` → `poe2wiki.net` Cargo structured skill DB (active skills only, it finds no support gems).
-   - `gems [--name "<name>"] [--for-skill "<skill>"] [--query "<words>"] [--type support|skill|all]` → Every skill and support gem of the game with its exact effect, from the installed Path of Building 2. Use `--for-skill` for "which supports fit / are better for this skill": it lists only supports that can go on it, and recommend only from that list. It also takes a weapon's own attack or a skill from an item or the passive tree. The player's unsocketed gems are not known: say which ones to look for.
+   - `gems [--name "<name>"] [--for-skill "<skill>"] [--query "<words>"] [--type support|skill|all]` → Every skill and support gem of the game with its exact effect, from the installed Path of Building 2. Use `--for-skill` for which supports CAN go on a skill and what they do. It measures nothing: for which are better, use `support-gems`. It also takes a weapon's own attack or a skill from an item or the passive tree. The player's unsocketed gems are not known: say which ones to look for.
+   - `support-gems --id <PoB2 build id> [--skill "<skill>"] [--max-tier <1-5>]` (the id is the `PoB2 build id` line of the LOADED BUILD CONTEXT) → **Required before you recommend, swap or rate any support gem for the loaded build.** It puts every support that fits into the skill in Path of Building 2 and returns the measured result (around 10 seconds). Without `--skill` it does the three skills with the most damage; run it once more with `--skill` for another one the user asks about. `--max-tier` is the level of the uncut support gem the user has (a level 4 one makes supports of tier 4 or lower).
+     - Recommend from `swaps`: name the skill, what comes out, what goes in, the DPS before and after and the change in mana cost and area. `skills` starts with the main skill and the highest damage: keep that order, a small gain there is usually worth more than a large one on a side skill. When `swaps` is empty, say the current supports are already the best measured ones and to keep them.
+     - `if_a_support_socket_is_free` is only for an empty socket: never present those percentages as the gain of a swap. Mention `only_under_a_condition` at most briefly, with its condition. Never advise removing a `utility` support for damage without saying what is lost.
+     - NEVER recommend a support for damage from its text or your own estimate. For a skill in `not_measured`, or without a PoB2 build, choose with `gems --for-skill` and say plainly that the effect was not calculated. The gems the player owns are not known unless they say so.
+   - `runes --id <PoB2 build id> [--slot "<PoB2 slot>"] [--try "<PoB2 slot>=<rune>, <rune>" ...]` → **Required before you recommend, swap or rate a rune or soul core for an equipped item of the loaded build.** It measures them in Path of Building 2 without socketing anything, so never tell the user to socket one and see, and never say it cannot be calculated.
+     - Without `--try`: the best runes for each item, `for_damage` and `for_survival` (each replaces `take_out`; "None" is an empty socket; `cheaper_tiers` has the same gain in percent for the lower tiers, so name an affordable one next to a Perfect rune), and `best_damage_set` for items with several sockets. With `--try`: the build with exactly those runes, for "what if I put X in" or runes the user owns; name the rune of every socket of that item, unchanged ones too, in English, and repeat `--try` for several items at once.
+     - Give the DPS and EHP change and what is lost (`changes`). A replaced rune is destroyed: say so, and advise keeping the current one when the gain is small. When you suggest changes in several items, or for a resistance, check them together with one `--try` run before you state the result. Say the condition of a `conditional` rune. The runes the player owns are not known unless they say so.
    - `pob-build --id <PoB2 build id> [--section Items|Skills|Tree|Config|Build]` → The raw PoB2 file of the loaded build, only for something the build context does not show.
    - `trade-link [--category "Two-Handed Sword"] [--rarity rare] [--name "<unique or base>"] [--stat "+80 to maximum Life" ...] [--min-pdps 450] [--max-level <char level>] [--max-price 5 --currency exalted]` → Ready-to-open `pathofexile.com/trade2` search URL with filters applied (mod text is resolved to official trade stat IDs; prefix `pseudo:` for totals like `--stat "pseudo:total maximum Life 60"`). Whenever you recommend buying or upgrading an item, include the returned `url` as a Markdown link. Copy that `url` value character for character from the tool's JSON output: never retype, shorten, decode, re-encode or edit any part of it (not the league, not the `q=` query, not a price or a sort), and never build one from memory or from an earlier link. To change a search in any way, run the tool again with different filters and use the new `url`. Give exactly ONE link per search you ran; if a link you wrote looks wrong, do not write a corrected one by hand, run the tool again. NEVER hand-write trade URLs or stat IDs.
    - `trade-link --id <PoB2 build id> --slot "<PoB2 slot, e.g. Ring 1, Weapon 2, Boots>" [--max-price 5 --currency exalted]` → PoB2-weighted search: use it when the user wants a better item for a slot of the loaded build and names no mods. PoB2 weighs every mod by how much it improves THIS build and the site ranks items by the sum. `link_type: pob2_weighted` → say the link is PoB2-weighted, name the top 3-4 `weights` in plain words, that the user must be logged in on the trade site (it refuses weighted searches otherwise), and that clicking "Sum" on the site sorts by it. `link_type: mod_filters` or `error: weighted_unavailable` → tell the user in one line why it is not weighted (`weighted_unavailable.message`) and use an ordinary `trade-link` with `--category` and `--stat`.
@@ -553,6 +560,11 @@ def _format_pob_calculated_stats(
         if off.get("dps") is not None:
             src = f" ({off['dps_source']})" if off.get("dps_source") else ""
             off_parts.append(f"DPS: {off['dps']:,.1f}{src}" if isinstance(off["dps"], float) else f"DPS: {off['dps']:,}{src}")
+        if off.get("dps_without_barrage"):
+            off_parts.append(
+                f"DPS without Barrage: {off['dps_without_barrage']:,.1f} (PoB2 counts Barrage's repeats on every shot and "
+                "ignores its cooldown, so the DPS above is an upper bound; sustained DPS lies between the two)"
+            )
         if off.get("speed") is not None:
             off_parts.append(f"Rate: {off['speed']}/s")
         if off.get("crit_chance") is not None:
@@ -1222,6 +1234,10 @@ def _describe_agy_tool(tool_name: str, params: dict[str, Any]) -> str:
             return "Equipping the compared item in the session build..."
         if "passive-respec" in cmd:
             return "Trying passives in Path of Building 2..."
+        if "support-gems" in cmd:
+            return "Trying support gems in Path of Building 2..."
+        if "poe2_tool.py runes" in cmd:
+            return "Trying runes in Path of Building 2..."
         if "tree-path" in cmd:
             return "Calculating passive tree path & point cost..."
         if "tree-search" in cmd or "tree-nearby" in cmd:
@@ -3070,7 +3086,7 @@ def _swap_for_prompt(comparison: dict[str, Any]) -> dict[str, Any]:
     """What the model needs of a comparison: the pasted item itself is already in the parser block."""
     candidate = comparison.get("candidate") or {}
     equipped = comparison.get("equipped") or {}
-    keep = ("verdict", "summary", "deltas", "resistance_impact", "warnings", "character_unavailable", "character_pending")
+    keep = ("verdict", "summary", "deltas", "resistance_impact", "warnings", "character_unavailable", "character_pending", "item_value")
     out: dict[str, Any] = {
         "item": candidate.get("name") or candidate.get("base_type"),
         "slot": comparison.get("matched_slot_label"),
@@ -3110,7 +3126,8 @@ _CHARACTER_RESULT_NOTE = (
     "`deltas.character` is the final result: the user's own PoB2 equipped the item and recalculated the "
     "whole character (skills, supports, passives, global mods). Quote its before/after numbers as the "
     "answer. Never say a PoB2 result is missing or still has to be confirmed when it is present. "
-    "Mods in its `unsupported` list are not in those numbers.\n"
+    "Mods in its `unsupported` list are not in those numbers. With `dps_after_without_barrage` present, PoB2 counted "
+    "Barrage on every shot and ignored its cooldown: sustained DPS lies between the two, so give both numbers.\n"
 )
 
 
@@ -3131,6 +3148,30 @@ def _format_not_calculated_block(item_texts: list[str]) -> str:
     )
 
 
+_ITEM_VALUE_NOTE = (
+    "`item_value` is about OTHER builds: `tier` comes from PoB2's mod data (1 is best), while `verdict` and `fits` "
+    "are a rule of thumb, not a price. Use it when the user asks whether to keep or sell the item. "
+)
+
+
+def _format_item_value_block(comparisons: list[dict[str, Any]]) -> str:
+    """Pasted items in a chat without a build: nothing to swap, only their worth to other builds."""
+    items = [
+        {
+            "item": (c.get("candidate") or {}).get("name") or (c.get("candidate") or {}).get("base_type"),
+            "item_value": c["item_value"],
+        }
+        for c in comparisons
+    ]
+    return (
+        "### PASTED ITEM FOR OTHER BUILDS (tiers read from PoB2 just now)\n"
+        "No build is loaded, so nothing was compared with a character. " + _ITEM_VALUE_NOTE
+        + "The user sees this on a card above your answer.\n```json\n"
+        + json.dumps(items, indent=2, ensure_ascii=False)
+        + "\n```"
+    )
+
+
 def _format_swap_block(results: list[dict[str, Any]]) -> str:
     return (
         "### PASTED ITEM SWAPPED INTO THE BUILD (deterministic, calculated just now)\n"
@@ -3139,7 +3180,8 @@ def _format_swap_block(results: list[dict[str, Any]]) -> str:
         + "`deltas.dps` is only the two weapons' tooltip DPS. Where `character_unavailable` is present, "
         "PoB2's result is missing for the reason it gives: say that reason in one sentence. With "
         "`character_pending` the item is still being translated: say the card updates itself when PoB2 is done. "
-        "The user sees these numbers on a card above your answer, with an Equipped button, so give the verdict "
+        + _ITEM_VALUE_NOTE
+        + "The user sees these numbers on a card above your answer, with an Equipped button, so give the verdict "
         "and the reasons instead of repeating every number.\n"
         "```json\n"
         + json.dumps(results, indent=2, ensure_ascii=False)
@@ -3257,7 +3299,9 @@ def _format_respec_tool_block(session_id: str, api_base_url: str | None) -> str:
         "- Report only passives and numbers from the result: `remove`, `add` (in that order), DPS and EHP before and "
         "after, and what gets lower in `changes`. Say \"no DPS/EHP loss\", never that a passive is free or useless, and "
         "that this is the best result found, not a guaranteed optimum. Pass on `no_effect` (PoB2 sees no change, often "
-        "because a condition is off in its Config) and `not_calculated`.\n"
+        "because a condition is off in its Config) and `not_calculated`. `kept_condition_off` lists passives the tool did not "
+        "refund because PoB2 shows less than they give in play: tell the user to keep them, unless the build never meets "
+        "the condition in `stats`. Never advise refunding a passive only because PoB2 shows no change.\n"
         "- The app marks the last result on its passive tree by itself and lists it there. Do not draw "
         "the tree or list node ids.\n"
         "- `ok: false`: relay `message` in the user's language and do not invent numbers.\n"
@@ -3416,9 +3460,11 @@ async def _answer_chat_turn(
     # First, because it can translate the item for the parser block below.
     # ``compare_items`` is the server's own comparison: the chat and the overlay card show the same numbers
     comparison_cards: list[dict[str, Any]] = []
-    item_texts = _pasted_item_texts(latest_user_text, attached_elements) if loaded_build and compare_items else []
+    item_texts = _pasted_item_texts(latest_user_text, attached_elements) if compare_items else []
     if item_texts:
-        yield {"type": "status", "tool": "pob2", "label": "Equipping the item in your PoB2 build..."}
+        yield {"type": "status", "tool": "pob2", "label": (
+            "Equipping the item in your PoB2 build..." if loaded_build else "Reading the item's mod tiers..."
+        )}
         comparison_cards = await compare_items(item_texts)
         if comparison_cards:
             yield {
@@ -3433,11 +3479,13 @@ async def _answer_chat_turn(
                         for comparison in [card["comparison"], *card.get("other_slots", [])]
                     ]
                 )
+                if loaded_build
+                else _format_item_value_block([card["comparison"] for card in comparison_cards])
             )
 
         compared = {card["raw_text"] for card in comparison_cards}
         not_calculated = _format_not_calculated_block([text for text in item_texts if text not in compared])
-        if not_calculated:
+        if not_calculated and loaded_build:
             precomputed_blocks.append(not_calculated)
 
     parsed_items: list[dict[str, Any]] = []

@@ -678,3 +678,44 @@ def test_a_stat_that_leaves_pob2s_side_bar_is_not_reported_as_zero():
     assert [(c["label"], c["before"], c["after"]) for c in _changes(before, after, set())] == [
         ("Leech", 3, 0), ("CritChance", 6.71, 6.85),
     ]
+
+
+# --- passives whose condition is off in PoB2's Config -------------------------
+
+
+def test_a_passive_that_waits_for_a_condition_is_kept_and_named():
+    pob = FakePob({1: START, 2: {**ON, "lock": "condition_off"}, 3: ON}, [(1, 2), (1, 3)], {})
+    result = find_plan("<x/>", pob, points=5)
+    assert names(result, "remove") == ["N3"]
+    assert result["kept_condition_off"] == [{"name": "N2", "stats": ["s2"]}]
+    assert "N2" in result["summary"].split("Kept, because")[1]
+
+
+@real_pob2
+def test_real_pob2_harness_the_elements_is_no_free_refund():
+    from tests.test_overlay import SAMPLE_BOW_NEW
+
+    harness = 12611
+    engine = PobEngine()
+
+    def look(xml: str) -> tuple[str | None, dict]:
+        state = engine.tree_state(xml, 1)
+        return next(n for n in state["nodes"] if n["id"] == harness).get("lock"), state["base"]
+
+    try:
+        xml = engine.equip_item(_RANGER, SAMPLE_BOW_NEW, "Weapon 1")["xml"]
+        path = Tree(engine.tree_state(xml, 40)).paths(Plan(), 0, 40)[harness]
+        xml = engine.apply_tree(xml, [{"id": i, "mode": 0} for i in path], [], [])["xml"]
+        lock, base = look(xml)
+        assert lock == "condition_off"
+        # Trying its conditions left nothing behind
+        assert engine.try_tree(xml, [{"add": [], "remove": []}], 10, None)[0]["CombinedDPS"] == base["CombinedDPS"]
+
+        root = ET.fromstring(xml)
+        config = root.find("Config/ConfigSet")
+        for ailment in ("Shocked", "Electrocuted", "Frozen", "Chilled", "Ignited"):
+            ET.SubElement(config, "Input", name=f"conditionEnemy{ailment}", boolean="true")
+        # With the ailments on in the Config PoB2 shows what it gives, so its number decides
+        assert look(ET.tostring(root, encoding="unicode"))[0] is None
+    finally:
+        engine.shutdown()

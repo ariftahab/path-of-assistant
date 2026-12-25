@@ -71,14 +71,16 @@ export default function ItemPasteModal({
         );
       }
       setParsed(items);
-      if (items.length === 1 && buildSessionId) {
+      if (items.length === 1) {
         const res = await compareOverlayItem(text, {
           sessionId: buildSessionId,
           slotOverride: slot,
+          withoutBuild: !buildSessionId,
         });
         if (request !== requestRef.current) return;
         setComparedText(text);
-        setComparison(res.comparison);
+        // Without a build only the item's worth to other builds is new; a gem keeps the plain preview
+        if (buildSessionId || res.comparison.item_value) setComparison(res.comparison);
       }
     } catch (err) {
       if (request !== requestRef.current) return;

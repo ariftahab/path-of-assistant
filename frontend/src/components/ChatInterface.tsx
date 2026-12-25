@@ -1857,6 +1857,14 @@ export default function ChatInterface() {
                                   </span>
                                 )}
                             </div>
+                            {loadedBuild.pob_stats.offence?.dps_without_barrage ? (
+                              <div className="mt-0.5 text-[9.5px] text-[#8c7873]" title={t("stats.no_barrage_hint")}>
+                                {t("stats.no_barrage")}{" "}
+                                <strong className="font-mono text-[10.5px] font-semibold text-[#d9bd8a]">
+                                  {Math.round(loadedBuild.pob_stats.offence.dps_without_barrage).toLocaleString()}
+                                </strong>
+                              </div>
+                            ) : null}
                           </div>
 
                           {/* Card 2: Defence */}

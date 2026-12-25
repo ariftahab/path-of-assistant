@@ -299,6 +299,46 @@ def test_find_luajit_library_respects_env_override_on_linux(monkeypatch, tmp_pat
     assert pob_worker.find_luajit_library() == str(fake_so)
 
 
+@pytest.mark.parametrize("configured", [False, True])
+def test_find_pob2_install_on_macos_finds_the_native_app(monkeypatch, tmp_path: Path, configured: bool):
+    import app.pob_engine as engine_mod
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(engine_mod, "_configured_install_dir", lambda: "")
+    monkeypatch.delenv("POB2_INSTALL_DIR", raising=False)
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+
+    folder = tmp_path / ("Elsewhere" if configured else "Applications")
+    app = folder / "Path of Building (PoE2).app"
+    _make_pob2_lua_tree(app / "Contents" / "Resources" / "src")
+    if configured:
+        monkeypatch.setenv("POB2_INSTALL_DIR", str(app))
+
+    assert find_pob2_install() == app / "Contents" / "Resources" / "src"
+
+
+@pytest.mark.parametrize("loads", [True, False])
+def test_find_luajit_library_uses_the_one_inside_the_macos_app(monkeypatch, tmp_path: Path, loads: bool):
+    src = tmp_path / "Path of Building (PoE2).app" / "Contents" / "Resources" / "src"
+    bundled = src.parents[1] / "Frameworks" / "libluajit-5.1.2.dylib"
+    src.mkdir(parents=True)
+    bundled.parent.mkdir()
+    bundled.write_bytes(b"")
+
+    def load(name, *_args, **_kwargs):
+        if loads and name == str(bundled):
+            return object()
+        raise OSError("cannot load")  # e.g. an arm64 library in an Intel Python
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.delenv("POB2_LUAJIT_LIB", raising=False)
+    monkeypatch.setattr(pob_worker, "_POSIX_LUAJIT_PATHS", ())
+    monkeypatch.setattr(pob_worker.ctypes.util, "find_library", lambda _name: None)
+    monkeypatch.setattr(pob_worker.ctypes, "CDLL", load)
+
+    assert pob_worker.find_luajit_library(src) == (str(bundled) if loads else None)
+
+
 def test_find_local_pob2_builds_reads_xdg_documents_and_flatpak(monkeypatch, tmp_path: Path):
     monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))

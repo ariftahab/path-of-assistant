@@ -98,6 +98,7 @@ export default function ItemEquipPanel({
   return (
     <ComparisonCard
       comparison={comparison}
+      rawText={rawText}
       pendingTimedOut={timedOut}
       isEquipping={equipping || busy}
       equipError={error}

@@ -681,6 +681,31 @@ def test_pasted_item_without_a_build_gets_no_card(store, monkeypatch):
     assert cards == [] and "PASTED ITEM SWAPPED" not in prompt
 
 
+def test_pasted_item_without_a_build_is_judged_for_other_builds(store, monkeypatch):
+    """Keep or sell needs no character. Another session's build must not slip in as "your build"."""
+    store.create_session(loaded_build={"title": "Other", "url": "pob2-local://y", "variants": [{"items": RINGS}]})
+    monkeypatch.setattr(main_mod.pob_engine, "item_mods", lambda text: {
+        "ok": True, "rarity": "RARE", "type": "Ring", "weapon": False, "tags": ["ring"],
+        "explicits": ["+110 to maximum Life"],
+        "mods": [{"id": "L", "type": "Prefix", "group": "Life", "level": 60, "lines": ["+(100-119) to maximum Life"]}],
+    })
+    published = []
+    monkeypatch.setattr(main_mod.overlay_hub, "record_comparison", lambda *a, **k: published.append(a))
+    _, prompt, cards = _post_with_item(store, monkeypatch, TWO_RING_RESULT, build=False)
+    assert cards[0]["comparison"]["item_value"]["mods"][0]["tier"] == 1
+    assert cards[0]["comparison"]["equipped"] is None
+    assert "PASTED ITEM FOR OTHER BUILDS" in prompt and '"tier": 1' in prompt
+    assert "PASTED ITEM SWAPPED" not in prompt and "NOT CALCULATED" not in prompt
+    assert published == []
+
+
+def test_compare_without_a_build_ignores_other_sessions(store):
+    store.create_session(loaded_build={"title": "Other", "url": "pob2-local://y", "variants": [{"items": RINGS}]})
+    res = TestClient(main_mod.app).post("/api/overlay/compare-item", json={"raw_text": RING, "without_build": True})
+    comparison = res.json()["comparison"]
+    assert comparison["session_id"] is None and comparison["equipped"] is None
+
+
 def test_a_card_still_in_translation_is_not_saved_as_waiting(store):
     card = {"raw_text": RING, "comparison": {"deltas": {}, "character_pending": True}}
     saved = agent._cards_to_store([card])[0]["comparison"]

@@ -942,6 +942,11 @@ export default function OverlayHUD() {
           {pobOff?.dps ? (
             <span className="shrink-0 font-mono text-[10.5px] font-semibold text-[#f3cf88]">
               · {fmtCompact(pobOff.dps)}
+              {pobOff.dps_without_barrage ? (
+                <span className="font-normal text-[#b49f99]" title={`${t("stats.no_barrage")}. ${t("stats.no_barrage_hint")}`}>
+                  {" "}/ {fmtCompact(pobOff.dps_without_barrage)}
+                </span>
+              ) : null}
             </span>
           ) : null}
         </div>
@@ -1029,6 +1034,7 @@ export default function OverlayHUD() {
     return (
       <ComparisonCard
         comparison={comparison}
+        rawText={comparisonRaw}
         pendingTimedOut={pendingTimedOut}
         isEquipping={isEquipping}
         equipError={equipError}
@@ -1155,6 +1161,11 @@ export default function OverlayHUD() {
           {pobOff?.dps ? (
             <span className="font-semibold text-[#f3cf88]">
               DPS {fmtCompact(pobOff.dps)}
+              {pobOff.dps_without_barrage ? (
+                <span className="font-normal text-[#b49f99]" title={t("stats.no_barrage_hint")}>
+                  {" "}({t("stats.no_barrage")} {fmtCompact(pobOff.dps_without_barrage)})
+                </span>
+              ) : null}
             </span>
           ) : (
             <span className="text-[#8a7671]">{t("overlay.no_build")}</span>

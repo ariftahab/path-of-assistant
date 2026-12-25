@@ -1,0 +1,149 @@
+"""Support gem advice: measured swaps instead of guesses from the gem text."""
+
+import pytest
+
+from app import support_advice as advice
+from app.agent import BASE_SYSTEM_PROMPT, _describe_agy_tool
+from app.pob_engine import PobEngine, find_pob2_install
+
+
+def _gem(name, family=None, tier=1, effects=("Supported Skills deal more Damage",), **extra):
+    return {"id": name, "name": name, "support": True, "tier": tier, "family": [family or name], "effects": list(effects), **extra}
+
+
+GEMS = [
+    {"id": "LA", "name": "Lightning Arrow", "support": False, "types": ["Attack"]},
+    {"id": "Mark", "name": "Voltaic Mark", "support": False, "types": ["Attack"]},
+    _gem("Speed I", "Speed"),
+    _gem("Speed II", "Speed", tier=4),
+    _gem("Penetration", tier=2),
+    _gem("More Damage", tier=3),
+    _gem("Freeze"),
+    _gem("Hit and Run", effects=["Supported Skills become usable after you have moved 10 metres"]),
+    _gem("Special", tier=0),
+    _gem("Heavy"),
+    _gem("Lineage", lineage=True),
+    _gem("Spell Only", require=["Spell"]),
+]
+MORE = {"Speed I": 1.11, "Speed II": 1.15, "Penetration": 1.05, "More Damage": 1.2, "Hit and Run": 1.4, "Special": 1.3, "Heavy": 1.5}
+
+
+class FakePob:
+    """Multiplies the damage of the supports in the skill; Heavy needs more Strength than there is."""
+
+    def __init__(self, supports=("Speed I", "Freeze")):
+        self.gems = ["Lightning Arrow", *supports]
+        self.tried = []
+
+    def _stats(self, gems):
+        dps = 1000.0
+        for name in gems[1:]:
+            dps *= MORE.get(name, 1)
+        return {"CombinedDPS": dps, "Str": 10, "ReqStr": 50 if "Heavy" in gems else 5, "SpiritUnreserved": 0}
+
+    def skill_details(self, _xml):
+        def entry(index, names, stats, main=False):
+            gems = [{"name": n, "support": i > 0, "enabled": True} for i, n in enumerate(names)]
+            return {"index": index, "main": main, "enabled": True, "gems": gems, "stats": stats}
+
+        return [entry(1, self.gems, self._stats(self.gems), main=True), entry(2, ["Voltaic Mark", "Freeze"], {})]
+
+    def try_supports(self, _xml, group, variants, _budget):
+        assert group == 1
+        results = []
+        for variant in variants:
+            gems = [*self.gems, None]
+            for change in variant:
+                gems[change["index"] - 1] = change.get("gem")
+            names = [g for g in gems if g]
+            self.tried.append(names)
+            results.append(self._stats(names))
+        return {"base": self._stats(self.gems), "results": results}
+
+
+@pytest.fixture(autouse=True)
+def _gems(monkeypatch):
+    monkeypatch.setattr(advice, "load_gems", lambda: GEMS)
+
+
+def test_the_measured_best_swap_wins_and_a_utility_support_stays():
+    pob = FakePob()
+    out = advice.support_advice("<x/>", pob)
+    skill = out["skills"][0]
+    assert [(s["take_out"], s["put_in"], s["gain_percent"]) for s in skill["swaps"]] == [("Speed I", "More Damage", 8.1)]
+    assert skill["after_all_swaps"]["dps"] == 1200
+    current = {s["name"]: s for s in skill["current_supports"]}
+    assert current["Speed I"]["dps_percent"] == 11.0 and current["Freeze"]["utility"] is True
+
+
+def test_a_support_worth_less_than_the_current_one_is_never_a_swap():
+    """The answer that started this: penetration for attack speed looked better on paper and lost 8% DPS."""
+    out = advice.support_advice("<x/>", FakePob(("Speed II", "Freeze")), max_tier=2)
+    skill = out["skills"][0]
+    assert skill["swaps"] == [] and "after_all_swaps" not in skill
+    assert [g["name"] for g in skill["if_a_support_socket_is_free"]] == ["Penetration"]
+
+
+def test_conditional_special_unwearable_and_unfitting_supports_are_kept_apart():
+    pob = FakePob()
+    skill = advice.support_advice("<x/>", pob)["skills"][0]
+    assert [g["name"] for g in skill["only_under_a_condition"]] == ["Hit and Run"]
+    assert [g["name"] for g in skill["not_from_uncut_gems"]] == ["Special"]
+    assert "Heavy" not in str(skill)  # breaks its Strength requirement
+    tried = {name for names in pob.tried for name in names}
+    assert not tried & {"Lineage", "Spell Only"}
+    # Two tiers of one support never sit in the same skill
+    assert not any({"Speed I", "Speed II"} <= set(names) for names in pob.tried)
+
+
+@pytest.mark.parametrize(
+    "text, conditional",
+    [
+        ("Supported Skills deal 20% more Damage / 30% more Movement Speed penalty while using Supported Skills", False),
+        ("Supported Skills Penetrate 30% of Enemy Elemental Resistances", False),
+        ("Supported Skills deal 25% more Elemental Damage / Supported Skills cannot inflict Elemental Ailments", True),
+        ("20% more Attack Damage to enemies within 1 metre of you", True),
+        ("more Damage while on Low Life", True),
+    ],
+)
+def test_conditions_are_read_from_the_text(text, conditional):
+    assert advice._is_conditional({"effects": [text]}) is conditional
+
+
+def test_skills_that_deal_no_damage_unknown_skills_and_no_pob2_are_said_plainly(monkeypatch):
+    out = advice.support_advice("<x/>", FakePob(), skill="voltaic")
+    assert out["skills"] == [] and out["not_measured"] == ["Voltaic Mark"]
+    unknown = advice.support_advice("<x/>", FakePob(), skill="Fireball")
+    assert unknown["error"] == "unknown_skill" and unknown["skills"] == ["Lightning Arrow", "Voltaic Mark"]
+    monkeypatch.setattr(advice, "load_gems", lambda: None)
+    assert advice.support_advice("<x/>", FakePob())["ok"] is False
+
+
+def test_the_agent_must_measure_supports():
+    assert "support-gems --id" in BASE_SYSTEM_PROMPT and "NEVER recommend a support for damage from its text" in BASE_SYSTEM_PROMPT
+    assert "support gems" in _describe_agy_tool("run_command", {"command": "x poe2_tool.py support-gems --id a"})
+
+
+@pytest.mark.skipif(find_pob2_install() is None, reason="Path of Building 2 is not installed")
+def test_real_pob2_measures_a_support_and_puts_the_build_back():
+    gem = '<Gem enabled="true" level="{}" quality="0" nameSpec="{}"/>'
+    xml = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n<PathOfBuilding2>'
+        '<Build level="50" className="Sorceress" ascendClassName="None" targetVersion="0_1" mainSocketGroup="1"/><Items/>'
+        '<Skills activeSkillSet="1"><SkillSet id="1"><Skill enabled="true" mainActiveSkill="1">'
+        + gem.format(10, "Spark") + gem.format(1, "Fork")
+        + "</Skill></SkillSet></Skills><Tree/><Config/></PathOfBuilding2>"
+    )
+    engine = PobEngine()
+    try:
+        gems = {g["name"]: g["id"] for g in engine.all_gems() or [] if g["support"]}
+        extra = [{"index": 3, "gem": gems["Lightning Attunement"]}]
+        out = engine.try_supports(xml, 1, [[], extra, [{"index": 1, "gem": gems["Fork"]}], []], 20)
+        assert out is not None
+        same, more, skill_itself, again = out["results"]
+        assert same["CombinedDPS"] == again["CombinedDPS"] == out["base"]["CombinedDPS"] > 0
+        assert more["CombinedDPS"] > same["CombinedDPS"]
+        assert skill_itself is None
+        assert [g["name"] for g in engine.skill_details(xml)[0]["gems"]] == ["Spark", "Fork"]
+    finally:
+        engine.shutdown()

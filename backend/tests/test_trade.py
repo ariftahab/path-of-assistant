@@ -188,6 +188,15 @@ def test_resolve_stat_fuzzy_pseudo_and_ids():
     assert "error" in resolve_stat("completely unknown modifier", DATA["stats"])
 
 
+@pytest.mark.parametrize("item_class, category", [
+    ("Staves", "weapon.staff"), ("Quarterstaves", "weapon.warstaff"), ("Foci", "armour.focus"),
+])
+def test_resolve_category_knows_the_games_irregular_plurals(item_class, category):
+    """The item class line of a Ctrl+C copy."""
+    filters = [{"filters": [{"id": "category", "option": {"options": [{"id": category, "text": "x"}]}}]}]
+    assert resolve_category(item_class, filters) == category
+
+
 def test_resolve_category_and_items():
     assert resolve_category("two hand sword", DATA["filters"]) == "weapon.twosword"
     assert resolve_category("Two-Handed Sword", DATA["filters"]) == "weapon.twosword"

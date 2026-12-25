@@ -5,9 +5,12 @@ import { OverlayComparisonResult } from "@/lib/api";
 import { useI18n, useLocalizedGameTexts } from "@/lib/i18n";
 import { type MessageKey, statLabel } from "@/lib/translate";
 import { RuneSocketPip } from "./ItemHoverCard";
+import ItemValueSection from "./ItemValueSection";
 
 interface ComparisonCardProps {
   comparison: OverlayComparisonResult;
+  /** The copied text of the item. */
+  rawText: string;
   /** The background translation never reported back. */
   pendingTimedOut: boolean;
   isEquipping: boolean;
@@ -63,6 +66,7 @@ function verdictStyle(verdict: OverlayComparisonResult["verdict"]): {
 /** Item comparison against the equipped gear: shared by the overlay and the main app. */
 export default function ComparisonCard({
   comparison,
+  rawText,
   pendingTimedOut,
   isEquipping,
   equipError,
@@ -83,6 +87,8 @@ export default function ComparisonCard({
   const translation = comparison.translation;
   const characterPending = !character && Boolean(comparison.character_pending);
   const characterMissing = comparison.character_unavailable;
+  // Nothing to equip it on: the card is only about the item itself
+  const itemOnly = characterMissing?.code === "no_build" && Boolean(comparison.item_value);
   const defDeltas = comparison.deltas.defences || {};
   const hiDeltas = comparison.deltas.highlights || {};
   const applied = comparison.applied;
@@ -95,12 +101,16 @@ export default function ComparisonCard({
   const eqFilled = eqRunes.length > 0 ? eqRunes.length : eqRuneMods.length;
   const eqSockets = Math.max(comparison.equipped?.sockets ?? 0, eqFilled);
   const { candidate, equipped } = comparison;
+  const valueLines = (comparison.item_value?.mods || []).flatMap((m) => m.lines);
   const { locName, locStat } = useLocalizedGameTexts(
     [candidate.name, candidate.base_type, candidate.item_class, equipped?.name, applied?.replaced, ...eqRunes].filter(
       (name): name is string => Boolean(name)
     ),
-    [...(candidate.mods || []), ...candRuneMods, ...eqRuneMods]
+    [...(candidate.mods || []), ...candRuneMods, ...eqRuneMods, ...valueLines]
   );
+  // Mods listed with their tier further down are not listed twice
+  const tiered = new Set(valueLines.map(locStat));
+  const otherMods = (candidate.mods || []).filter((mod) => !tiered.has(locStat(mod)));
   const slotLabel = ts(comparison.matched_slot_label || "");
   // "Equipped" needs PoB2's result for exactly the slot shown (for rings: the one selected)
   const canEquip =
@@ -114,7 +124,7 @@ export default function ComparisonCard({
     <div className="space-y-2.5">
       {/* Verdict + Slot Selector */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
+        <div className={itemOnly ? "hidden" : "flex items-center gap-2"}>
           <span
             className={`rounded border px-2 py-0.5 font-mono text-[11px] font-bold tracking-wider ${vStyle.cls}`}
           >
@@ -123,7 +133,7 @@ export default function ComparisonCard({
           <span className="text-[11px] text-[#a69590]">{t("cmp.versus", { slot: slotLabel })}</span>
         </div>
 
-        <div className="flex items-center gap-1">
+        <div className="ml-auto flex items-center gap-1">
           {comparison.available_slots.length > 1 &&
             comparison.available_slots.map((s) => (
               <button
@@ -237,6 +247,14 @@ export default function ComparisonCard({
                   ({t("cmp.was", { n: num(Math.round(character.dps_before)) })})
                 </span>
               </div>
+              {character.dps_after_without_barrage !== undefined && character.dps_before_without_barrage !== undefined && (
+                <div className="font-mono text-xs text-[#c9b8a8]" title={t("stats.no_barrage_hint")}>
+                  {t("stats.no_barrage")}: {num(Math.round(character.dps_after_without_barrage))}
+                  <span className="ml-1.5 text-[#8e7a74]">
+                    ({t("cmp.was", { n: num(Math.round(character.dps_before_without_barrage)) })})
+                  </span>
+                </div>
+              )}
             </div>
             {character.dps_pct !== null && (
               <div
@@ -383,7 +401,7 @@ export default function ComparisonCard({
       ) : null}
 
       {/* Why there is no PoB2 character DPS (display only) */}
-      {!characterShown && !characterPending && characterMissing && (
+      {!itemOnly && !characterShown && !characterPending && characterMissing && (
         <div
           className="rounded-lg border border-[#3a2a22] bg-[#120a0b] p-2.5 text-[11px] leading-snug text-[#b49f99]"
           data-reason={characterMissing.code}
@@ -478,10 +496,10 @@ export default function ComparisonCard({
       )}
 
       {/* Candidate Key Mods */}
-      {comparison.candidate.mods && comparison.candidate.mods.length > 0 && (
+      {otherMods.length > 0 && (
         <div className="max-h-28 overflow-y-auto rounded-lg border border-[#2a1719] bg-[#0c0607] px-2.5 py-2">
           <ul className="space-y-0.5 text-[11px] text-[#9eb4e8]">
-            {comparison.candidate.mods.slice(0, 8).map((mod, idx) => (
+            {otherMods.slice(0, 8).map((mod, idx) => (
               <li key={idx} className="leading-snug">
                 {locStat(mod)}
               </li>
@@ -489,6 +507,9 @@ export default function ComparisonCard({
           </ul>
         </div>
       )}
+
+      {/* Mod tiers and whether another build could use the item */}
+      {comparison.item_value && <ItemValueSection value={comparison.item_value} rawText={rawText} />}
 
       {/* "Equipped": update the session build without a PoB2 re-import */}
       {applied && (
@@ -527,6 +548,7 @@ export default function ComparisonCard({
       )}
 
       {/* 1-Click Ask AI CTA */}
+{!itemOnly && (
       <button
         type="button"
         onClick={onAskAI}
@@ -536,6 +558,7 @@ export default function ComparisonCard({
         <Sparkles className="h-3.5 w-3.5" />
         {t("cmp.ask_ai")}
       </button>
+)}
     </div>
   );
 }

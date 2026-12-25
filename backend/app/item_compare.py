@@ -524,6 +524,15 @@ def _paperdoll_slot_in_use(pob_slot: Any) -> str | None:
 _REQUIREMENT_LINE_RE = re.compile(r"^(?:Str|Dex|Int|Level): \d+\b")
 
 
+# A smaller gap than this between the DPS with and without Barrage is not worth a second number
+BARRAGE_MIN_SHARE = 0.02
+
+
+def barrage_matters(dps: float | None, without: float | None) -> bool:
+    """Whether ``without`` (the DPS with Barrage off) is a real number clearly below ``dps``."""
+    return bool(dps and without and without < dps * (1 - BARRAGE_MIN_SHARE))
+
+
 def character_impact_from_pob(
     pob_calc: dict[str, Any] | None, matched_slot: str | None
 ) -> dict[str, Any] | None:
@@ -567,6 +576,12 @@ def character_impact_from_pob(
     }
     if dps_before and dps_after is not None and dps_before > 0:
         impact["dps_pct"] = round((dps_after - dps_before) / dps_before * 100.0, 1)
+    # PoB2's DPS counts Barrage on every shot; these are the shots it does not empower
+    off = pob_calc.get("without_barrage") or {}
+    off_before, off_after = off.get("before"), (off.get("after") or {}).get(chosen.get("slot"))
+    if off_after is not None and (barrage_matters(dps_before, off_before) or barrage_matters(dps_after, off_after)):
+        impact["dps_before_without_barrage"] = round(float(off_before or 0), 1)
+        impact["dps_after_without_barrage"] = round(float(off_after), 1)
 
     for key, label in (("Life", "life"), ("EnergyShield", "energy_shield"), ("TotalEHP", "ehp")):
         b, a = _num(base, key), _num(after, key)

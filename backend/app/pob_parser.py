@@ -1169,6 +1169,26 @@ def main_skill_of(loaded_build: dict[str, Any] | None) -> str:
         return ""
 
 
+def _add_dps_without_barrage(xml_text: str, parsed: dict[str, Any]) -> None:
+    """Add ``offence.dps_without_barrage`` when PoB2's DPS counts Barrage's repeats on every shot."""
+    from app.item_compare import barrage_matters
+    from app.pob_engine import pob_engine
+
+    offence = (parsed.get("pob_stats") or {}).get("offence") or {}
+    if not offence.get("dps"):
+        return
+    off = pob_engine.dps_without_barrage(xml_text)
+    if off and off.get("dps_stat") == offence.get("dps_source") and barrage_matters(offence["dps"], off.get("dps")):
+        offence["dps_without_barrage"] = round(float(off["dps"]), 1)
+
+
+def _parse_import(xml_text: str, source_url: str, prefer: str = "") -> tuple[str, dict[str, Any]]:
+    """What every PoB2 import goes through: a main skill that deals damage, and its DPS without Barrage."""
+    xml_text, parsed = _with_damage_skill(xml_text, source_url, prefer)
+    _add_dps_without_barrage(xml_text, parsed)
+    return xml_text, parsed
+
+
 def _with_damage_skill(xml_text: str, source_url: str, prefer: str = "") -> tuple[str, dict[str, Any]]:
     """Parse an import; when its main skill deals no damage, let PoB2 calculate with one that does:
     ``prefer`` (the skill used before) or else the one that deals the most.
@@ -1220,7 +1240,7 @@ async def import_local_pob2_xml(file_path: str | None = None, prefer_skill: str 
         chosen = match
 
     xml_text = Path(chosen["path"]).read_text(encoding="utf-8", errors="replace")
-    xml_text, parsed = await asyncio.to_thread(_with_damage_skill, xml_text, f"pob2-local://{chosen['name']}", prefer_skill)
+    xml_text, parsed = await asyncio.to_thread(_parse_import, xml_text, f"pob2-local://{chosen['name']}", prefer_skill)
     parsed["local_file"] = chosen["path"]
     # Snapshot the XML so PoB2 calcs match this import even after the file is re-saved
     parsed["pob_xml_path"] = cache_build_xml(xml_text)
@@ -1275,6 +1295,7 @@ async def rebuild_build_from_xml(xml_text: str, previous: dict[str, Any]) -> dic
     for key in _CARRIED_BUILD_KEYS:
         if previous.get(key):
             parsed[key] = previous[key]
+    await asyncio.to_thread(_add_dps_without_barrage, xml_text, parsed)
     parsed["pob_xml_path"] = cache_build_xml(xml_text)
 
     missing = reuse_icons(parsed, previous)
@@ -1291,7 +1312,7 @@ async def rebuild_build_from_xml(xml_text: str, previous: dict[str, Any]) -> dic
 
 async def import_pob2_build(code_or_url: str) -> dict[str, Any]:
     raw_code, source_url = await _resolve_raw_code(code_or_url)
-    xml_text, parsed = await asyncio.to_thread(_with_damage_skill, decode_pob_xml(raw_code), source_url)
+    xml_text, parsed = await asyncio.to_thread(_parse_import, decode_pob_xml(raw_code), source_url)
     parsed["pob_xml_path"] = cache_build_xml(xml_text)
     await _enrich_pob_icons(parsed)
     return parsed
