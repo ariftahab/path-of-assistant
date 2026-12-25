@@ -1,7 +1,7 @@
 /* Video showcase (see showcase.css). Each node is a plain link to its mp4, so it also works without this file. */
 (function () {
   var SVG = "http://www.w3.org/2000/svg";
-  var HEIGHTS = [0, 15, 4, 18, 6, 16, 2]; // px, the zigzag of a passive tree path
+  var HEIGHTS = [0, 15, 4, 18, 6, 16, 2, 13]; // px, the zigzag of a passive tree path
 
   document.querySelectorAll("[data-showcase]").forEach(function (root) {
     var video = root.querySelector("video");

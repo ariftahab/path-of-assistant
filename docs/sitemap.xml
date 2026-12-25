@@ -5,7 +5,7 @@
 >
   <url>
     <loc>https://pathofassistant.ariftahab.dev/</loc>
-    <lastmod>2026-12-24</lastmod>
+    <lastmod>2026-12-25</lastmod>
     <changefreq>weekly</changefreq>
     <priority>1.0</priority>
     <video:video>
@@ -22,6 +22,14 @@
       <video:description>See which slots hold you back, which mods to look for and how much you gain.</video:description>
       <video:content_loc>https://pathofassistant.ariftahab.dev/assets/videos/gear-ratings.mp4</video:content_loc>
       <video:duration>36</video:duration>
+      <video:family_friendly>yes</video:family_friendly>
+    </video:video>
+    <video:video>
+      <video:thumbnail_loc>https://pathofassistant.ariftahab.dev/assets/videos/gems-runes.jpg</video:thumbnail_loc>
+      <video:title>New gem or rune? (Path of Exile 2)</video:title>
+      <video:description>Your own Path of Building 2 tries it first. Here, one support gem swap adds 21% DPS to Freezing Salvo.</video:description>
+      <video:content_loc>https://pathofassistant.ariftahab.dev/assets/videos/gems-runes.mp4</video:content_loc>
+      <video:duration>38</video:duration>
       <video:family_friendly>yes</video:family_friendly>
     </video:video>
     <video:video>
@@ -73,7 +81,7 @@
   </url>
   <url>
     <loc>https://pathofassistant.ariftahab.dev/pob2-ai/</loc>
-    <lastmod>2026-12-24</lastmod>
+    <lastmod>2026-12-25</lastmod>
     <changefreq>weekly</changefreq>
     <priority>0.9</priority>
   </url>
