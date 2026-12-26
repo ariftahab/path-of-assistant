@@ -21,7 +21,8 @@ _MOVE_SPEED_WEIGHT = 1.0
 _TARGET_MODS = 4
 _MAX_PER_TYPE = 3
 _CANDIDATES_KEPT = 15
-_TRADE_MODS = 3
+# An item with every mod of the target is rare: the search takes any that has most of them, at a slightly lower roll
+_LOOSE_MATCH = {"min_matches": 3, "roll_share": 0.8}
 _MIN_GAIN = 3.0
 _LOOKAHEAD_LEVELS = 5
 # Waiting is only worth it when it clearly beats buying now
@@ -144,9 +145,9 @@ def _advice(level: int, best_now: float | None, later: tuple[list[dict[str, Any]
 
 
 def trade_spec(item_type: str, mods: list[dict[str, Any]], level: int) -> dict[str, Any]:
-    """Trade search for the most helpful mods at the lowest roll of the target tier."""
+    """Trade search for items with most of the target's mods, around the lowest roll of their tier."""
     stats = []
-    for mod in mods[:_TRADE_MODS]:
+    for mod in mods:
         for line in mod["lines"]:
             lowest = RANGE.sub(lambda m: m[1] + str(min((m[2], m[3]), key=lambda v: abs(float(v)))), line)
             numbers = [float(n) for n in re.findall(r"\d+(?:\.\d+)?", lowest)]
@@ -155,7 +156,7 @@ def trade_spec(item_type: str, mods: list[dict[str, Any]], level: int) -> dict[s
                 # The trade site compares "Adds # to #" by the average of the two
                 stat["min"] = (numbers[0] + numbers[1]) / 2
             stats.append(stat)
-    return {"category": item_type, "rarity": "nonunique", "max_level": level, "stats": stats}
+    return {"category": item_type, "rarity": "nonunique", "max_level": level, "stats": stats, **_LOOSE_MATCH}
 
 
 def find_upgrades(audit: dict[str, Any], try_mods: TryMods, only: str | None = None) -> list[dict[str, Any]]:

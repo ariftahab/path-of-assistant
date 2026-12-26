@@ -963,9 +963,10 @@ export interface ItemUpgrade {
   mods: { type: "Prefix" | "Suffix"; lines: string[]; gain: number }[];
   compare: { label: string; now: number; target: number }[];
   advice: { action: "now" | "wait"; level: number; text: string };
+  /** Items with most of the mods above */
   trade_url: string | null;
-  /** "pob2_weighted": ranked by PoB2's weights for this build; "mod_filters": the first three mods */
-  trade_link_type?: "pob2_weighted" | "mod_filters" | null;
+  /** Ranked by PoB2's weights for this build; the trade site wants a login for it */
+  weighted_trade_url?: string | null;
 }
 
 async function postItemCheck(path: string, body: object) {

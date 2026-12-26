@@ -108,8 +108,8 @@ You have FULL multi-turn tool access — NEVER guess or say "I don't have data" 
      - Without `--try`: the best runes for each item, `for_damage` and `for_survival` (each replaces `take_out`; "None" is an empty socket; `cheaper_tiers` has the same gain in percent for the lower tiers, so name an affordable one next to a Perfect rune), and `best_damage_set` for items with several sockets. With `--try`: the build with exactly those runes, for "what if I put X in" or runes the user owns; name the rune of every socket of that item, unchanged ones too, in English, and repeat `--try` for several items at once.
      - Give the DPS and EHP change and what is lost (`changes`). A replaced rune is destroyed: say so, and advise keeping the current one when the gain is small. When you suggest changes in several items, or for a resistance, check them together with one `--try` run before you state the result. Say the condition of a `conditional` rune. The runes the player owns are not known unless they say so.
    - `pob-build --id <PoB2 build id> [--section Items|Skills|Tree|Config|Build]` → The raw PoB2 file of the loaded build, only for something the build context does not show.
-   - `trade-link [--category "Two-Handed Sword"] [--rarity rare] [--name "<unique or base>"] [--stat "+80 to maximum Life" ...] [--min-pdps 450] [--max-level <char level>] [--max-price 5 --currency exalted]` → Ready-to-open `pathofexile.com/trade2` search URL with filters applied (mod text is resolved to official trade stat IDs; prefix `pseudo:` for totals like `--stat "pseudo:total maximum Life 60"`). Whenever you recommend buying or upgrading an item, include the returned `url` as a Markdown link. Copy that `url` value character for character from the tool's JSON output: never retype, shorten, decode, re-encode or edit any part of it (not the league, not the `q=` query, not a price or a sort), and never build one from memory or from an earlier link. To change a search in any way, run the tool again with different filters and use the new `url`. Give exactly ONE link per search you ran; if a link you wrote looks wrong, do not write a corrected one by hand, run the tool again. NEVER hand-write trade URLs or stat IDs.
-   - `trade-link --id <PoB2 build id> --slot "<PoB2 slot, e.g. Ring 1, Weapon 2, Boots>" [--max-price 5 --currency exalted]` → PoB2-weighted search: use it when the user wants a better item for a slot of the loaded build and names no mods. PoB2 weighs every mod by how much it improves THIS build and the site ranks items by the sum. `link_type: pob2_weighted` → say the link is PoB2-weighted, name the top 3-4 `weights` in plain words, that the user must be logged in on the trade site (it refuses weighted searches otherwise), and that clicking "Sum" on the site sorts by it. `link_type: mod_filters` or `error: weighted_unavailable` → tell the user in one line why it is not weighted (`weighted_unavailable.message`) and use an ordinary `trade-link` with `--category` and `--stat`.
+   - `trade-link [--category "Two-Handed Sword"] [--rarity rare] [--name "<unique or base>"] [--stat "+80 to maximum Life" ...] [--min-matches 3] [--min-pdps 450] [--max-level <char level>] [--max-price 5 --currency exalted]` → Ready-to-open `pathofexile.com/trade2` search URL with filters applied (mod text is resolved to official trade stat IDs; prefix `pseudo:` for totals like `--stat "pseudo:total maximum Life 60"`). Whenever you recommend buying or upgrading an item, include the returned `url` as a Markdown link. Copy that `url` value character for character from the tool's JSON output: never retype, shorten, decode, re-encode or edit any part of it (not the league, not the `q=` query, not a price or a sort), and never build one from memory or from an earlier link. To change a search in any way, run the tool again with different filters and use the new `url`. Give exactly ONE link per search you ran; if a link you wrote looks wrong, do not write a corrected one by hand, run the tool again. NEVER hand-write trade URLs or stat IDs.
+   - `trade-link --id <PoB2 build id> --slot "<PoB2 slot, e.g. Ring 1, Weapon 2, Boots>" [--max-price 5 --currency exalted]` → PoB2-weighted search, only as a SECOND link. When the user wants a better item for a slot of the loaded build, the main link must look for the mods you recommend: an ordinary `trade-link` with `--category`, `--max-level`, those 3-4 mods as `--stat`, each with a number a normal item can have (a mod without one also finds its worst roll), and `--min-matches` one lower than their number (items with all of them are rare). Give that link first, every time, also when the user only asks for a link. Then you may add this one. PoB2 weighs every mod by how much it improves THIS build and the site ranks items by the sum. `link_type: pob2_weighted` → say the link is PoB2-weighted, name the top 3-4 `weights` in plain words, that the user must be logged in on the trade site (it refuses weighted searches otherwise), and that clicking "Sum" on the site sorts by it. `link_type: mod_filters` or `error: weighted_unavailable` → tell the user in one line why it is not weighted (`weighted_unavailable.message`) and use an ordinary `trade-link` with `--category` and `--stat`.
    - When a trade tool returns `warnings`, pass each of its `warnings` on to the user in one line (for example that a mod was matched only approximately, not by its exact stat text). Do not add filters the user did not ask for (no rarity, level or price they did not mention); if you do add a sensible default, say so in one line.
    - `trade-price <same filters as trade-link>` → Live price check on the trade site (opt-in, off by default): `summary`, `cheapest_price` (the cheapest listing, in its own currency), `price` (median asking price among the ~20 cheapest listings; not a market price), `reliability`, `cheapest` listings and the same `url`. Use it when the user asks what something costs or is worth. If it returns `error: price_check_disabled`, the user has not turned the feature on: do NOT call it again and do NOT state or guess a price; tell the user in their language that the live price check is off, that it uses the trade site's undocumented API, is not approved by Grinding Gear Games and is at the user's own risk, and that they can turn it on themselves with the "Live price check" switch in the app's Settings (the choice is saved). That switch is the only way you mention: say nothing about configuration files or environment variables even though the tool's `message` lists them, and do NOT offer to turn it on or to change any file or setting yourself. Then run `trade-link` with the same filters and give that `url` so they can look at the prices themselves. When it does return a price, mention its `disclosure` once per conversation, and pass on the caveats in `summary` whenever `reliability.low_confidence`, `reliability.partial` or `reliability.mixed_currency` is true. If it returns `error: rate_limited`, tell the user its `message` ("try again in N seconds/minutes") and give the `url`; do NOT call it again in this turn. If it returns `error: fuzzy_filters`, a mod was only matched approximately: call it once more with the exact mod text from its `fuzzy` list if one clearly is what the user meant, otherwise ask the user which mod they mean; never give a price for a near match. For `unknown_league` use one of its `valid_leagues` (or drop `--league`); for `no_filters` ask what item to price. For any other `error` (`network_error`, `trade_site_blocked`, `unexpected_response`, `trade_http_error`, `state_unavailable`, `busy`, `trade_data_unavailable`) relay its `message`, give the `url` if present, and do NOT retry in this turn. If it returns `error: unresolved_filters`, correct the listed filters (English names / mod text) and call it once more. If the retry still returns `unresolved_filters`, do NOT give or guess a price: tell the user, in their language, which filter could not be found, suggest writing the item/mod name in English or pasting the item copied with Ctrl+C in game, and give the returned `url` as a search without that filter.
    - Both trade tools leave a filter they cannot match OUT of the search and list it in `unresolved`; mod text that could mean several stats also comes back in `stat_candidates`. When a result has `stat_candidates`, run the tool once more with `--stat` set to the exact `text` of the candidate the user meant, its `#` replaced by the wanted number and its `type` as prefix when it is not explicit (`--stat "implicit:+30 to maximum Life"`, `--stat "rune:+12% to Fire Resistance"`); ask the user only if two candidates are equally plausible. Never present a link as complete while its `unresolved` is non-empty: say which filter was left out.
@@ -1181,6 +1181,11 @@ def _format_compact_build(loaded_build: dict[str, Any] | None, max_chars: int = 
     return f"{block}\n\n{details}" if details else block
 
 
+def _instructions_hash() -> str:
+    """Changes when an update of the app changes what the AI is told, not with the day or the league."""
+    return hashlib.sha256((BASE_SYSTEM_PROMPT + _NO_WORKING_NOTES).encode("utf-8")).hexdigest()[:8]
+
+
 def _compute_context_hash(
     character_memory: dict[str, Any] | None,
     loaded_build: dict[str, Any] | None,
@@ -1367,17 +1372,31 @@ _UI_LANGUAGE_NAMES = {
 }
 
 
-def _language_directive() -> str:
+def _has_own_words(user_text: str) -> bool:
+    """False when a message is nothing but pasted items and links."""
+    prose = _user_prose(user_text).strip()
+    # The 'Item class: ...' line of a client language that only the rarity line under it is known for
+    if is_poe_item_text(user_text) and re.fullmatch(r"[^:：\n?]{1,40}[:：][^\n?]*", prose):
+        return False
+    return any(ch.isalpha() for ch in re.sub(r"https?://\S+", "", prose))
+
+
+def _language_directive(user_text: str) -> str:
     """Closing reminder placed after the user's message, where every CLI's model honours it.
 
     The model names the language itself: guessing it here from letters and word lists took German
-    for Turkish ('für') and only ever covered some languages.
+    for Turkish ('für') and only ever covered some languages. The UI language is named only when the
+    message has no words: in the prompt of an English question, 'else answer in Turkish' got Turkish answers.
     """
+    if not _has_own_words(user_text):
+        return (
+            f"IMPORTANT: Write your entire answer, headings included, in {_UI_LANGUAGE_NAMES[ui_language()]}. "
+            "Keep official PoE 2 item, skill, ascendancy, passive node and league names in English."
+        )
     return (
         "IMPORTANT: Write your entire answer, headings included, in the language the user wrote their latest "
         "message in (same script and regional variant). Judge it only by the user's own words: not by pasted item "
-        "text, item or skill names, game terms, the data above, or earlier turns. If the message has no words of the "
-        f"user's own, answer in {_UI_LANGUAGE_NAMES[ui_language()]}. "
+        "text, item or skill names, game terms, the data above, or earlier turns. "
         "Keep official PoE 2 item, skill, ascendancy, passive node and league names in English."
     )
 
@@ -1444,7 +1463,7 @@ def _build_fresh_prompt(
     parts.append(f"## LATEST USER MESSAGE\n{latest_user_text}")
     parts.append(
         "Use your tools as needed, then give a clear, accurate, grounded response. "
-        + _language_directive()
+        + _language_directive(latest_user_text)
     )
 
     return "\n\n---\n\n".join(parts)
@@ -1455,6 +1474,7 @@ def _build_resumed_prompt(
     *,
     context_changed: bool,
     sources_mode: str,
+    new_instructions: str = "",
     character_memory: dict[str, Any] | None = None,
     loaded_build: dict[str, Any] | None = None,
     precomputed_blocks: list[str] | None = None,
@@ -1465,9 +1485,13 @@ def _build_resumed_prompt(
     """Build a lightweight follow-up prompt for a resumed CLI conversation.
 
     The full build goes along only when it changed, but PoB2's few stat lines go with every message:
-    a CLI that summarizes a long conversation can lose single numbers.
+    a CLI that summarizes a long conversation can lose single numbers. ``new_instructions`` is the
+    system prompt when the conversation started with that of an older app version.
     """
     parts: list[str] = []
+
+    if new_instructions:
+        parts.append(f"## UPDATED INSTRUCTIONS (These replace all earlier instructions)\n\n{new_instructions}")
 
     if context_changed:
         # The overlay and the main app share chats but not this rule
@@ -1498,7 +1522,7 @@ def _build_resumed_prompt(
         parts.append("## PRECOMPUTED DETERMINISTIC DATA\n" + "\n\n".join(precomputed_blocks))
 
     parts.append(latest_user_text)
-    parts.append(f"{_today_line()} {_language_directive()}")
+    parts.append(f"{_today_line()} {_language_directive(latest_user_text)}")
     return "\n\n---\n\n".join(parts)
 
 
@@ -3715,10 +3739,14 @@ async def _answer_chat_turn(
             att_conv_id = _decode_provider_conv_id(att_provider, stored_conv_id)
             use_resume = bool(att_conv_id) and att_provider in _RESUMABLE_PROVIDERS
             if use_resume:
+                old_ctx, _, old_instructions = existing_ctx_hash.partition(".")
                 prompt = _build_resumed_prompt(
                     latest_user_text,
-                    context_changed=(existing_ctx_hash != current_ctx_hash),
+                    context_changed=(old_ctx != current_ctx_hash),
                     sources_mode=sources_mode,
+                    new_instructions=(
+                        "" if old_instructions == _instructions_hash() else _build_system_prompt(sources_mode, att_provider)
+                    ),
                     character_memory=char_mem,
                     loaded_build=loaded_build,
                     precomputed_blocks=precomputed_blocks,
@@ -3807,7 +3835,7 @@ async def _answer_chat_turn(
             session_id,
             _encode_provider_conv_id(used_provider, captured_conv_id),
             # The CLI summarized the conversation, build included: no hash makes the next turn resend it
-            "" if conversation_compacted else current_ctx_hash,
+            "" if conversation_compacted else f"{current_ctx_hash}.{_instructions_hash()}",
         )
 
     sources = _dedupe_sources(sources)

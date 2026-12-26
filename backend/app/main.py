@@ -623,14 +623,17 @@ async def item_upgrade_endpoint(req: ItemUpgradeRequest):
         return {"upgrade": None}
     upgrade = found[0]
     spec = upgrade.pop("trade_spec")
-    link = await slot_trade_link(
-        build_xml, upgrade["pob_slot"], {"max_level": spec["max_level"]}, spec, build_trade_search_link
+    # The main link looks for the mods the card shows. PoB2's weighted search ranks every helpful mod, so its
+    # results can look nothing like the card, and it needs a login: it is the second link
+    by_mods = await build_trade_search_link(spec)
+    weighted = await slot_trade_link(
+        build_xml, upgrade["pob_slot"], {"max_level": spec["max_level"]}, None, build_trade_search_link
     )
     # A search that lost a filter would show items that do not fit: better no link
-    upgrade["trade_url"] = None if link.get("unresolved") else link.get("url")
-    # "pob2_weighted", or "mod_filters" (the first mods above) with the reason PoB2 could not weigh the slot
-    upgrade["trade_link_type"] = link.get("link_type") if upgrade["trade_url"] else None
-    upgrade["weighted_unavailable"] = link.get("weighted_unavailable")
+    upgrade["trade_url"], upgrade["weighted_trade_url"] = (
+        None if link.get("unresolved") else link.get("url") for link in (by_mods, weighted)
+    )
+    upgrade["weighted_unavailable"] = weighted.get("weighted_unavailable")
     return {"upgrade": upgrade}
 
 

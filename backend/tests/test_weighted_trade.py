@@ -249,14 +249,38 @@ def test_item_upgrade_endpoint_says_which_link_it_gives(monkeypatch):
         with TestClient(main_mod.app) as client:
             return client.post("/api/item-upgrade", json={"session_id": "s1", "slot": "leftRing"}).json()["upgrade"]
 
+    monkeypatch.setattr(main_mod, "find_upgrades", lambda *a: [{
+        "slot": "leftRing", "pob_slot": "Ring 1", "mods": [],
+        "trade_spec": {"category": "ring", "max_level": 20, "stats": [{"text": "+100 to maximum Life"}], "roll_share": 0.8},
+    }])
     upgrade = ask()
-    assert upgrade["trade_link_type"] == "pob2_weighted" and upgrade["weighted_unavailable"] is None
-    query = json.loads(parse_qs(urlsplit(upgrade["trade_url"]).query)["q"][0])["query"]
+    assert upgrade["weighted_unavailable"] is None and "trade_spec" not in upgrade
+    # The main link asks for the mods of the card, the second one is PoB2's
+    main_query = json.loads(parse_qs(urlsplit(upgrade["trade_url"]).query)["q"][0])
+    assert main_query["query"]["stats"][0]["filters"] == [{"id": LIFE, "disabled": False, "value": {"min": 80}}]
+    assert main_query["sort"] == {"price": "asc"}
+    query = json.loads(parse_qs(urlsplit(upgrade["weighted_trade_url"]).query)["q"][0])["query"]
     assert query["stats"][0]["type"] == "weight" and query["filters"]["req_filters"]["filters"]["lvl"] == {"max": 20}
     monkeypatch.setattr(pob_engine, "trade_weights", lambda *a: None)
     upgrade = ask()
     assert upgrade["weighted_unavailable"]["code"] == "engine_error"
-    assert upgrade["trade_link_type"] == ("mod_filters" if upgrade["trade_url"] else None)
+    assert upgrade["trade_url"] and upgrade["weighted_trade_url"] is None
+
+
+def test_min_matches_asks_for_most_of_the_mods():
+    stats = ["+100 to maximum Life", "+30% to Fire Resistance", {"text": "+50 to Spirit"}]
+    spec = {"category": "ring", "stats": stats, "min_matches": 2, "roll_share": 0.8}
+    out = build_trade_query(spec, DATA)
+    assert out["unresolved"] == [] and _trade_url_is_tool_shaped(out["url"])
+    group, = out["query"]["query"]["stats"]
+    assert group["type"] == "count" and group["value"] == {"min": 2}
+    assert [(f["id"], f["value"]["min"]) for f in group["filters"]] == [
+        (LIFE, 80), (FIRE, 24), (SPIRIT_A, 40), (SPIRIT_B, 40),
+    ]
+    # Nothing to choose from: all of them are asked for
+    few = build_trade_query({**spec, "stats": stats[:2]}, DATA)["query"]["query"]["stats"]
+    assert [g["type"] for g in few] == ["and"]
+    assert build_trade_query({**spec, "min_matches": "x"}, DATA)["unresolved"] == ["min_matches: 'x'"]
 
 
 # --- the real PoB2 -----------------------------------------------------------------------------

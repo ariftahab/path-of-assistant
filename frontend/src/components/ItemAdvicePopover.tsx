@@ -49,7 +49,6 @@ function ReplaceCard({ upgrade }: { upgrade: ItemUpgrade }) {
   });
   const { locStat } = useLocalizedGameTexts([], [...upgrade.mods.flatMap((mod) => mod.lines), ...adviceLines]);
   const adviceText = ts(upgrade.advice.text, joinedLines(locStat));
-  const linkKind = t(upgrade.trade_link_type === "pob2_weighted" ? "trade.pob2_weighted" : "trade.by_mods");
   return (
     <Card title={t("advice.replace")} tone="border-[#3f6b47]">
       <div className="mb-0.5 text-[#a5928c]">
@@ -83,7 +82,7 @@ function ReplaceCard({ upgrade }: { upgrade: ItemUpgrade }) {
             onClick={(e) => void openTradeLink(e, upgrade.trade_url ?? undefined)}
             target="_blank"
             rel="noopener noreferrer"
-            title={linkKind}
+            title={t("trade.by_mods")}
             className="inline-flex items-center gap-1.5 rounded-md border border-[#6b5230] px-3 py-1.5 font-medium text-[#ecc987] transition hover:border-[#dfba78]"
           >
             {t("advice.find")}
@@ -97,7 +96,22 @@ function ReplaceCard({ upgrade }: { upgrade: ItemUpgrade }) {
           {upgrade.advice.action === "wait" ? t("advice.wait", { n: upgrade.advice.level ?? "" }) : t("advice.buy")}
         </span>
       </div>
-      {upgrade.trade_url && <div className="mt-1.5 text-xs text-[#a5928c]">{linkKind}</div>}
+      {upgrade.trade_url && <div className="mt-1.5 text-xs text-[#a5928c]">{t("trade.by_mods")}</div>}
+      {upgrade.weighted_trade_url && (
+        <div className="mt-2.5 border-t border-[#33211b] pt-2 text-xs text-[#a5928c]">
+          <a
+            href={upgrade.weighted_trade_url}
+            onClick={(e) => void openTradeLink(e, upgrade.weighted_trade_url ?? undefined)}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="mb-0.5 inline-flex items-center gap-1 text-[#ecc987] underline-offset-2 hover:underline"
+          >
+            {t("advice.find_weighted")}
+            <ExternalLink className="h-3 w-3" />
+          </a>
+          <div>{t("trade.pob2_weighted")}</div>
+        </div>
+      )}
       {upgrade.advice.action === "wait" && <div className="mt-1.5 text-xs text-[#a5928c]">{adviceText}</div>}
     </Card>
   );

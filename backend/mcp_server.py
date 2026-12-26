@@ -893,7 +893,8 @@ _TRADE_LINK_DESCRIPTION = (
     "Path of Building 2 weighs every mod by how much it improves that build and the link ranks items by the sum (`weights`, "
     "most helpful first); other filters such as `max_price` still apply. `link_type` is `pob2_weighted`, or `mod_filters` "
     "when PoB2 could not weigh the slot (`weighted_unavailable` says why) and only the filters you gave are used: tell the "
-    "user which one they got."
+    "user which one they got. The weighted search needs a trade site login and can show items without the mods you "
+    "recommended, so give it as a second link: the main one names those mods in `stats` with `min_matches`."
 )
 
 _TRADE_PRICE_DESCRIPTION = (
@@ -955,7 +956,11 @@ def _trade_tool(name: str, title: str, description: str, runner: Any, *, weighte
         ] = None,
         stats: Annotated[
             list[TradeStat] | None,
-            Field(description="Modifier filters (all must match). Use exact mod text; see `stat_candidates` in the result when one is left out."),
+            Field(description="Modifier filters (all must match, unless `min_matches` is given). Use exact mod text; see `stat_candidates` in the result when one is left out."),
+        ] = None,
+        min_matches: Annotated[
+            int | None,
+            Field(ge=1, description="At least this many of `stats` must match instead of all. For an upgrade with 4 wanted mods use 3: few items have all."),
         ] = None,
         min_pdps: Annotated[float | None, Field(description="Minimum physical DPS (weapons).")] = None,
         max_pdps: Annotated[float | None, Field(description="Maximum physical DPS (weapons).")] = None,
@@ -1025,7 +1030,7 @@ def _trade_tool(name: str, title: str, description: str, runner: Any, *, weighte
 _TRADE_SPEC_KEYS = (
     "category", "rarity", "item_name", "base_type",
     *(f"{bound}_{key}" for key in EQUIPMENT_FILTERS for bound in ("min", "max")),
-    "max_level", "min_item_level", "corrupted", "max_price", "price_currency", "status", "league",
+    "min_matches", "max_level", "min_item_level", "corrupted", "max_price", "price_currency", "status", "league",
 )
 
 

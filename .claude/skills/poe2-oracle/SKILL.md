@@ -83,7 +83,8 @@ Run from the `backend/` directory using the project's virtual environment Python
   - **A mod is never guessed.** Shorthand is used only when it can mean one stat (`"fire res 30"`, `"movement speed 30%"`, `"life 80"`). Anything that could mean several (`"physical damage"`, `"life"`, `"crit chance"`) is left **out** of the link, named in `unresolved`, and `stat_candidates` lists `{requested, candidates: [{id, text, type}]}`. Run the command again with the exact `text` (or `id`) of the candidate that is meant, or ask the user which one; never hand over a link while `unresolved` is not empty without saying what is missing.
   - `resolved_stats[].same_text_stats`: the trade site lists a few mods under several IDs (`# to Spirit`, `#% increased Spirit`, `#% increased Critical Hit Chance`, `# to all Attributes`); the link then accepts an item with any one of them. Nothing to fix.
   - Numeric filters: `--min-`/`--max-` for `pdps`, `edps`, `dps`, `aps`, `crit`, `armour`, `evasion`, `energy-shield`, `spirit`, `block`, `rune-sockets`; plus `--max-level`, `--min-item-level`, `--max-price` (not negative). `--league` ignores case.
-- **PoB2-weighted search for one slot** (needs Path of Building 2; still only a link): PoB2 weighs every mod by how much it improves that build and the site ranks items by the sum.
+- `--min-matches 3`: at least 3 of the `--stat` mods instead of all. Use it for the main link of an upgrade suggestion (3-4 mods, one fewer required): items with every wanted mod are rare.
+- **PoB2-weighted search for one slot**, as a second link next to that one (needs Path of Building 2; still only a link): PoB2 weighs every mod by how much it improves that build and the site ranks items by the sum.
   ```bash
   python scripts/poe2_tool.py trade-link --id <build id> --slot "Ring 1" --max-price 5 --currency exalted
   ```

@@ -26,7 +26,7 @@ Usage (from backend/):
       Which passives to take next (--mode next: N new points) or to swap (respec: refund up to N and spend them again),
       measured with the installed Path of Building 2. --session asks the running app and shows it on the passive tree.
   python scripts/poe2_tool.py trade-link [--category ...] [--rarity ...] [--name ...] [--stat "+80 to maximum Life" ...]
-                                         [--min-pdps N] [--max-pdps N] [--max-level N] [--max-price N --currency exalted] [--league ...]
+                                         [--min-pdps N] [--max-pdps N] [--min-matches N] [--max-level N] [--max-price N --currency exalted] [--league ...]
       --stat takes exact mod text; a type prefix picks the mod source: "pseudo:+60 total maximum Life",
       "implicit:+30 to maximum Life", "rune:+12% to Fire Resistance" (also fractured, crafted, enchant, desecrated, sanctum, skill).
       Text that could mean several trade stats is left out of the link and listed in `stat_candidates`: run it again
@@ -209,6 +209,7 @@ def main() -> None:
         p_trade.add_argument("--max-level", type=int, default=None, help="Max required character level")
         p_trade.add_argument("--min-item-level", type=int, default=None)
         p_trade.add_argument("--corrupted", choices=["yes", "no"], default=None)
+        p_trade.add_argument("--min-matches", type=int, default=None, help="At least N of the --stat mods instead of all")
         p_trade.add_argument("--max-price", type=float, default=None)
         p_trade.add_argument("--currency", dest="price_currency", default=None, help="exalted (default), divine, chaos...")
         p_trade.add_argument(

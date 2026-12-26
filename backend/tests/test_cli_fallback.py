@@ -150,7 +150,7 @@ def test_prompt_uses_each_clis_own_tool_names():
 def test_the_model_judges_the_answer_language_and_the_message_does_not_change_the_directive(monkeypatch):
     """German 'für' was once taken for Turkish: no guess about the language may reach the prompt."""
     monkeypatch.setattr(agent, "ui_language", lambda: "en")
-    directive = agent._language_directive()
+    directive = agent._language_directive("any words")
     for text in ("Kannst du mir gute neue Dagger für ca. 30 ex rausuchen?", "bu yay iyi mi", "このヘルメットは強いですか？"):
         fresh = agent._build_fresh_prompt([{"role": "user", "content": text}], "wiki_only", provider="claude")
         resumed = agent._build_resumed_prompt(text, context_changed=False, sources_mode="full")
@@ -161,7 +161,16 @@ def test_the_model_judges_the_answer_language_and_the_message_does_not_change_th
 def test_ui_language_answers_a_message_without_words_and_words_the_apps_own_note(monkeypatch):
     assert set(agent._UI_LANGUAGE_NAMES) == set(agent._MALFORMED_TRADE_LINK_NOTES) == set(get_args(UiLanguage))
     monkeypatch.setattr(agent, "ui_language", lambda: "de")
-    assert "answer in German" in agent._language_directive()
+    # Only pasted items or a link: the UI language, whatever language the item is in
+    item = "Item Class: Boots\nRarity: Rare\nWoe Stride\nCovered Sabatons\n--------\nItem Level: 40\n--------\n30% increased Movement Speed"
+    german = item.replace("Item Class: Boots", "Gegenstandsklasse: Stiefel").replace("Rarity: Rare", "Seltenheit: Selten")
+    for text in ("", "  ?", item, f"{item}\n{item}", german, "https://pobb.in/abc"):
+        directive = agent._language_directive(text)
+        assert "headings included, in German." in directive and "latest message" not in directive, text
+    # The user's own words decide, and the UI language is not even mentioned (it pulled English chats into Turkish)
+    for text in ("is this good?", f"is this good?\n{item}", f"{item}\n\nshould I wear it", "https://pobb.in/abc what now"):
+        directive = agent._language_directive(text)
+        assert "the user wrote their latest message in" in directive and "German" not in directive, text
     for lang in agent._MALFORMED_TRADE_LINK_NOTES:
         assert "2" in agent._malformed_trade_link_note(2, lang)
 

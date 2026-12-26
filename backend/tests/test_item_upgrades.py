@@ -98,6 +98,7 @@ def test_trade_search_asks_for_the_lowest_roll():
     mods = [_mod("Prefix", 1, "A", "Adds (6-9) to (11-16) Physical Damage"), _mod("Suffix", 1, "B", "+(16-20)% to Fire Resistance")]
     spec = trade_spec("Bow", mods, 32)
     assert spec["category"] == "Bow" and spec["max_level"] == 32
+    assert spec["min_matches"] == 3 and spec["roll_share"] == 0.8
     assert spec["stats"] == [{"text": "Adds 6 to 11 Physical Damage", "min": 8.5}, {"text": "+16% to Fire Resistance"}]
 
 

@@ -1,3 +1,4 @@
+import asyncio
 import time
 from pathlib import Path
 
@@ -242,3 +243,50 @@ def test_guide_reaches_new_and_resumed_prompts():
     assert "GUIDE BLOCK" not in same
     hashes = {_compute_context_hash({}, None, "wiki_only", guide_block=g) for g in ("", "Act 1", "Act 2")}
     assert len(hashes) == 3
+
+
+def test_an_open_chat_gets_the_instructions_of_a_new_app_version_once(monkeypatch):
+    before = agent._instructions_hash()
+    assert "UPDATED INSTRUCTIONS" not in _build_resumed_prompt("hi", context_changed=False, sources_mode="full")
+    system = agent._build_system_prompt("full", "claude")
+    told = _build_resumed_prompt("hi", context_changed=False, sources_mode="full", new_instructions=system)
+    assert told.startswith("## UPDATED INSTRUCTIONS") and system in told and "UPDATED BUILD" not in told
+    # A new day or league is no new version
+    monkeypatch.setattr(agent, "_today_line", lambda: "Today is another day.")
+    assert agent._instructions_hash() == before
+    monkeypatch.setattr(agent, "BASE_SYSTEM_PROMPT", agent.BASE_SYSTEM_PROMPT + "new rule")
+    assert agent._instructions_hash() != before
+
+
+def test_a_chat_is_told_the_new_instructions_on_its_next_message_only(monkeypatch, tmp_path):
+    store = SessionStore(db_path=tmp_path / "s.db")
+    monkeypatch.setattr(agent, "session_store", store)
+    sid = store.create_session(title="t")["id"]
+    prompts = []
+
+    async def turn(provider, bin_path, model, prompt, timeout_seconds, conversation_id=None, image_paths=None):
+        prompts.append((conversation_id, prompt))
+        yield {"type": "token", "text": "ok"}
+        yield {"type": "_turn_result", "conversation_id": "c1", "response": "ok", "streamed_any_delta": True}
+
+    monkeypatch.setattr(agent, "_run_cli_turn", turn)
+    attempt = {"provider": "claude", "cli_bin": "claude", "bin_path": "claude", "model": "", "route_reason": ""}
+    monkeypatch.setattr(agent, "_plan_cli_attempts", lambda *a, **k: ([dict(attempt)], []))
+
+    def ask():
+        async def run():
+            async for _ in agent.stream_poe2_chat([{"role": "user", "content": "hi"}], session_id=sid):
+                pass
+        asyncio.run(run())
+
+    ask()
+    ask()
+    assert [c for c, _ in prompts] == [None, "c1"] and "UPDATED INSTRUCTIONS" not in prompts[1][1]
+    monkeypatch.setattr(agent, "BASE_SYSTEM_PROMPT", agent.BASE_SYSTEM_PROMPT + "NEW RULE")
+    ask()
+    ask()
+    assert "NEW RULE" in prompts[2][1] and "NEW RULE" not in prompts[3][1]
+    # A chat of a version that did not store this yet
+    store.set_agy_state(sid, "claude:c1", "0123456789abcdef")
+    ask()
+    assert "NEW RULE" in prompts[4][1]

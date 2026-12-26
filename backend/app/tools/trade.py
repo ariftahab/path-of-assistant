@@ -767,6 +767,9 @@ def build_trade_query(spec: dict[str, Any], data: dict[str, Any]) -> dict[str, A
     ``app.weighted_trade``) puts a "weight" group in front of the others and sorts by it; ``weights``
     in the result lists the mods it uses.
 
+    ``spec["min_matches"]`` asks for at least that many of the ``stats`` instead of all of them, and
+    ``spec["roll_share"]`` (made by ``app.item_upgrades``) lowers their minimums, e.g. 0.8 for 80%.
+
     ``query.stats`` is a list of groups: one "and" group with the ordinary mod filters, then
     one "count" group (at least 1) for each mod the trade site lists under several stat IDs.
     """
@@ -963,6 +966,8 @@ def build_trade_query(spec: dict[str, Any], data: dict[str, Any]) -> dict[str, A
     stat_candidates: list[dict[str, Any]] = []
     # One 'count' group (at least 1 of N) per mod the trade site lists under several IDs.
     either_groups: list[dict[str, Any]] = []
+    min_matches = amount("min_matches")
+    roll_share = spec.get("roll_share") or 1
     raw_stats = spec.get("stats")
     if raw_stats is None:
         raw_stats = []
@@ -1038,6 +1043,8 @@ def build_trade_query(spec: dict[str, Any], data: dict[str, Any]) -> dict[str, A
                 min_value = first_number(text.partition(" ")[2])
             else:
                 min_value = first_number(english or lookup, hit["text"])
+        if roll_share != 1 and min_value is not None and min_value > 0:
+            min_value = _num(round(min_value * roll_share, 1))
         value = _range(min_value, max_value)
         ids = hit.get("ids") or [hit["id"]]
         members = [{"id": sid, "disabled": False, **({"value": value} if value else {})} for sid in ids]
@@ -1077,6 +1084,10 @@ def build_trade_query(spec: dict[str, Any], data: dict[str, Any]) -> dict[str, A
     if not query["stats"][0]["filters"]:
         query["stats"] = []
     query["stats"].extend(either_groups)
+    if min_matches and len(resolved_stats) > min_matches:
+        # One group for all mods: the stats of a mod that the site lists several times count as they are
+        members = [member for group in query["stats"] for member in group["filters"]]
+        query["stats"] = [{"type": "count", "value": {"min": max(1, int(min_matches))}, "filters": members, "disabled": False}]
     weights: list[dict[str, Any]] = []
     weighted_sum = spec.get("weighted_sum")
     if weighted_sum:
