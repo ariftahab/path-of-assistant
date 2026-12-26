@@ -7,6 +7,7 @@ from app.agent import (
     _build_resumed_prompt,
     _compute_context_hash,
     _extract_attached_pasted_items,
+    _format_character_memory,
     _format_compact_build,
 )
 from app.sessions import SessionStore
@@ -215,3 +216,71 @@ Item Level: 80
     assert pasted[0]["dps"]["physical_dps"] == 180.0
     assert len(remaining) == 1
     assert remaining[0]["name"] == "Lightning Arrow"
+
+
+def _make_heavy_endgame_memory(notes: str) -> dict:
+    return {
+        "class_name": "Witch",
+        "ascendancy": "Lich",
+        "level_or_stage": "Lv 92",
+        "main_skills": [f"Endgame Skill {i}" for i in range(12)],
+        "passive_nodes": [f"Endgame Notable {i}" for i in range(25)],
+        "equipped_items": [
+            {
+                "name": f"Mirrored Endgame Piece {i}",
+                "rarity": "Rare",
+                "mods": [
+                    f"+{120 + i} to maximum Energy Shield and maximum Life",
+                    f"+{40 + i}% to Fire and Lightning Resistance",
+                    f"+{30 + i}% increased Spell and Chaos Damage",
+                    f"{20 + i}% increased Cast Speed on Hits",
+                    f"+{15 + i}% increased Effect of Socketed Augment Items",
+                ],
+            }
+            for i in range(15)
+        ],
+        "notes": notes,
+    }
+
+
+def test_character_memory_keeps_notes_before_items_when_over_budget():
+    long_note = ("Goal line: cap Chaos Res and switch to Low Life.\n" * 30)[:1480] + "END_NOTE_MARKER_1500"
+    mem = _make_heavy_endgame_memory(long_note)
+
+    block = _format_character_memory(mem)
+    assert len(block) <= 4000
+    assert "- **Notes:**" in block
+    assert "- **Equipped Items:**" in block
+    assert block.index("- **Notes:**") < block.index("- **Equipped Items:**")
+    assert "END_NOTE_MARKER_1500" in block
+
+    over_cap_note = "X" * 1995 + "KEEP!" + "DROP!" * 100
+    capped_block = _format_character_memory(_make_heavy_endgame_memory(over_cap_note))
+    assert len(capped_block) <= 4000
+    assert "KEEP!" in capped_block
+    assert "DROP!" not in capped_block
+
+
+def test_context_hash_changes_when_notes_change_on_full_endgame_memory():
+    build = _make_huge_build()
+    mem_a = _make_heavy_endgame_memory("First plan: buy Atziri's Disdain")
+    mem_b = _make_heavy_endgame_memory("Updated plan: buy Darkness Enthroned")
+
+    assert _compute_context_hash(mem_a, build, "wiki_only") != _compute_context_hash(
+        mem_b, build, "wiki_only"
+    )
+
+
+def test_resumed_prompt_includes_updated_notes_when_context_changed():
+    build = _make_huge_build()
+    long_note = ("A" * 1480) + "END_NOTE_MARKER_1500"
+    mem = _make_heavy_endgame_memory(long_note)
+
+    resumed = _build_resumed_prompt(
+        "check my plan",
+        context_changed=True,
+        sources_mode="wiki_only",
+        character_memory=mem,
+        loaded_build=build,
+    )
+    assert "END_NOTE_MARKER_1500" in resumed

@@ -428,3 +428,177 @@ def test_a_sync_during_a_wiki_outage_keeps_the_pictures(tmp_path, monkeypatch):
         assert [it["icon_url"] for it in variant["items"]] == ["charm.png", ""]
         assert variant["skills"][0]["icon_url"] == "spark.png"
         assert variant["skills"][0]["supports"][0]["icon_url"] == "gem.png"
+
+
+def _make_sync_build(
+    *,
+    level: int = 33,
+    guide_notes: str = "",
+    item_name: str = "Starter Wand",
+    skill_name: str = "Essence Drain",
+) -> dict:
+    return {
+        "url": "pob2-local://Lich",
+        "title": f"Lich (Lv {level})",
+        "class_name": "Witch",
+        "ascendancy": "Lich",
+        "level": level,
+        "guide_notes": guide_notes,
+        "variants": [
+            {
+                "items": [
+                    {
+                        "slot": "mainHand",
+                        "name": item_name,
+                        "item_class": "Wand",
+                        "rarity": "Rare",
+                        "icon_url": "",
+                        "modifiers": ["+2 to Level of all Spell Skills"],
+                    }
+                ],
+                "swap_items": [],
+                "skills": [{"name": skill_name, "icon_url": "", "supports": []}],
+                "passives": {
+                    "keystones": [{"name": "Chaos Inoculation"}],
+                    "notables": [{"name": "Pure Energy"}],
+                },
+            }
+        ],
+    }
+
+
+def _patch_sync(tmp_path, monkeypatch, build: dict) -> SessionStore:
+    async def fake_sync(file_path=None, prefer_skill=""):
+        return build
+
+    store = SessionStore(db_path=tmp_path / "sessions.db")
+    monkeypatch.setattr(main_mod, "session_store", store)
+    monkeypatch.setattr(main_mod, "import_local_pob2_xml", fake_sync)
+    return store
+
+
+def test_sync_local_preserves_custom_memory_notes_when_pob_notes_empty(tmp_path, monkeypatch):
+    refreshed = _make_sync_build(
+        level=45, guide_notes="", item_name="Endgame Wand", skill_name="Dark Effigy"
+    )
+    store = _patch_sync(tmp_path, monkeypatch, refreshed)
+    initial = _make_sync_build(level=33, guide_notes="")
+    session = store.create_session(
+        title="Lich — Character",
+        env_key=initial["url"],
+        env_title=initial["title"],
+        loaded_build=initial,
+        character_memory={
+            **main_mod._character_memory_from_build(initial),
+            "notes": "Save for Atziri's Disdain",
+        },
+    )
+
+    resp = TestClient(main_mod.app).post("/api/pob/sync-local", json={"session_id": session["id"]})
+    assert resp.status_code == 200, resp.text
+    mem = resp.json()["session"]["character_memory"]
+    assert mem["notes"] == "Save for Atziri's Disdain"
+    assert mem["level_or_stage"] == "Lv 45"
+    assert mem["main_skills"] == ["Dark Effigy"]
+    assert mem["equipped_items"][0]["name"] == "Endgame Wand"
+
+    persisted = store.get_session(session["id"], include_messages=False)
+    assert persisted is not None
+    assert persisted["character_memory"]["notes"] == "Save for Atziri's Disdain"
+
+
+def test_sync_local_preserves_custom_memory_notes_when_pob_notes_nonempty(tmp_path, monkeypatch):
+    refreshed = _make_sync_build(level=50, guide_notes="Different PoB note")
+    store = _patch_sync(tmp_path, monkeypatch, refreshed)
+    initial = _make_sync_build(level=40, guide_notes="Old PoB note")
+    session = store.create_session(
+        title="Lich — Character",
+        env_key=initial["url"],
+        env_title=initial["title"],
+        loaded_build=initial,
+        character_memory={
+            **main_mod._character_memory_from_build(initial),
+            "notes": "My custom upgrade plan",
+        },
+    )
+
+    resp = TestClient(main_mod.app).post("/api/pob/sync-local", json={"session_id": session["id"]})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["session"]["character_memory"]["notes"] == "My custom upgrade plan"
+    persisted = store.get_session(session["id"], include_messages=False)
+    assert persisted is not None
+    assert persisted["character_memory"]["notes"] == "My custom upgrade plan"
+
+
+def test_sync_local_updates_notes_from_pob_when_not_customized(tmp_path, monkeypatch):
+    client = TestClient(main_mod.app)
+
+    # (a) Open session with empty memory notes picks up new PoB2 <Notes>
+    build_a = _make_sync_build(level=30, guide_notes="Act 3 PoB note")
+    store = _patch_sync(tmp_path / "a", monkeypatch, build_a)
+    session_a = store.create_session(
+        title="Lich — Character",
+        env_key=build_a["url"],
+        env_title="Lich (Lv 25)",
+        loaded_build=_make_sync_build(level=25, guide_notes=""),
+        character_memory={**main_mod._character_memory_from_build(build_a), "notes": ""},
+    )
+    resp_a = client.post("/api/pob/sync-local", json={"session_id": session_a["id"]})
+    assert resp_a.status_code == 200, resp_a.text
+    assert resp_a.json()["session"]["character_memory"]["notes"] == "Act 3 PoB note"
+
+    # (b) Open session whose notes still match previous PoB2 <Notes> updates cleanly
+    build_b = _make_sync_build(level=60, guide_notes="Endgame PoB note")
+    store_b = _patch_sync(tmp_path / "b", monkeypatch, build_b)
+    prev_b = _make_sync_build(level=30, guide_notes="Act 3 PoB note")
+    session_b = store_b.create_session(
+        title="Lich — Character",
+        env_key=prev_b["url"],
+        env_title=prev_b["title"],
+        loaded_build=prev_b,
+        character_memory=main_mod._character_memory_from_build(prev_b),
+    )
+    resp_b = client.post("/api/pob/sync-local", json={"session_id": session_b["id"]})
+    assert resp_b.status_code == 200, resp_b.text
+    assert resp_b.json()["session"]["character_memory"]["notes"] == "Endgame PoB note"
+
+    # (c) Fallback other-session branch hydrates loaded_build so unmodified PoB2 notes still update
+    build_c = _make_sync_build(level=75, guide_notes="Low Life PoB note")
+    store_c = _patch_sync(tmp_path / "c", monkeypatch, build_c)
+    prev_c = _make_sync_build(level=60, guide_notes="Endgame PoB note")
+    target_c = store_c.create_session(
+        title="Lich — Character",
+        env_key=prev_c["url"],
+        env_title=prev_c["title"],
+        loaded_build=prev_c,
+        character_memory=main_mod._character_memory_from_build(prev_c),
+    )
+    general_c = store_c.create_session(title="General")
+    store_c.append_message(general_c["id"], "user", "keep this chat separate")
+    resp_c = client.post("/api/pob/sync-local", json={"session_id": general_c["id"]})
+    assert resp_c.status_code == 200, resp_c.text
+    assert resp_c.json()["session"]["id"] == target_c["id"]
+    assert resp_c.json()["session"]["character_memory"]["notes"] == "Low Life PoB note"
+
+
+def test_sync_local_fallback_branch_preserves_custom_memory_notes(tmp_path, monkeypatch):
+    refreshed = _make_sync_build(level=75, guide_notes="PoB note")
+    store = _patch_sync(tmp_path, monkeypatch, refreshed)
+    initial = _make_sync_build(level=60, guide_notes="Old PoB note")
+    target = store.create_session(
+        title="Lich — Character",
+        env_key=initial["url"],
+        env_title=initial["title"],
+        loaded_build=initial,
+        character_memory={
+            **main_mod._character_memory_from_build(initial),
+            "notes": "Keep my custom Lich notes",
+        },
+    )
+    general = store.create_session(title="General")
+    store.append_message(general["id"], "user", "unrelated chat")
+
+    resp = TestClient(main_mod.app).post("/api/pob/sync-local", json={"session_id": general["id"]})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["session"]["id"] == target["id"]
+    assert resp.json()["session"]["character_memory"]["notes"] == "Keep my custom Lich notes"

@@ -492,6 +492,10 @@ def _format_character_memory(mem: dict[str, Any] | None, max_chars: int = 4000) 
     if identity_parts:
         lines.append("- **Character:** " + " / ".join(str(p) for p in identity_parts))
 
+    notes = str(mem.get("notes") or "").strip()
+    if notes:
+        lines.append(f"- **Notes:** {notes[:2000]}")
+
     skills = mem.get("main_skills") or []
     if skills:
         lines.append("- **Main Skills:** " + ", ".join(str(s) for s in skills[:12]))
@@ -519,13 +523,10 @@ def _format_character_memory(mem: dict[str, Any] | None, max_chars: int = 4000) 
             else:
                 lines.append(f"  - {it}")
 
-    notes = str(mem.get("notes") or "").strip()
-    if notes:
-        lines.append(f"- **Notes:** {notes[:800]}")
-
     block = "\n".join(lines)
     if len(block) > max_chars:
-        block = block[: max_chars - 20].rstrip() + "\n... [memory trimmed]"
+        suffix = "\n... [memory trimmed]"
+        block = block[: max_chars - len(suffix)].rstrip() + suffix
     return block
 
 

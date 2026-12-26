@@ -881,8 +881,19 @@ def _session_for_synced_build(session_id: str | None, build: dict) -> dict | Non
             return current
     other = next((s for s in session_store.list_sessions() if s["env_key"] == env_key), None)
     if other and not _session_local_changes(other["id"]):
-        return other
+        return session_store.get_session(other["id"], include_messages=False, include_build=True)
     return None
+
+
+def _merge_synced_memory(existing: dict[str, Any], incoming: dict[str, Any]) -> dict[str, Any]:
+    """Merge refreshed PoB2 memory while keeping custom Build Memory notes written by the user."""
+    prev_mem = existing.get("character_memory") or {}
+    prev_notes = str(prev_mem.get("notes") or "")
+    prev_pob_notes = str((existing.get("loaded_build") or {}).get("guide_notes") or "")
+    merged = {**prev_mem, **incoming}
+    if prev_notes.strip() and prev_notes.strip() != prev_pob_notes.strip():
+        merged["notes"] = prev_notes
+    return merged
 
 
 _AUTOMATIC_TITLE = re.compile(r"(.+) — (Character|New Chat|Chat 1)")
@@ -925,7 +936,7 @@ async def sync_local_pob_endpoint(req: SyncLocalPoBRequest):
     replaced_local_changes = 0
     existing = _session_for_synced_build(req.session_id, build)
     if existing:
-        merged_mem = {**existing["character_memory"], **mem}
+        merged_mem = _merge_synced_memory(existing, mem)
         # The build saved in PoB2 replaces items equipped from the overlay: the fresh import
         # carries no ``local_changes``, so storing it clears them.
         replaced_local_changes = len(_session_local_changes(existing["id"]))
