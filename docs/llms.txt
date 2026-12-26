@@ -5,10 +5,10 @@
 - Website: https://pathofassistant.ariftahab.dev/
 - Free Browser PoE 2 Ctrl+C Item DPS Calculator: https://pathofassistant.ariftahab.dev/dps-calculator/
 - Path of Building 2 (PoB2) AI Companion Guide: https://pathofassistant.ariftahab.dev/pob2-ai/
-- Path of Exile 2 MCP Server (17 Deterministic Tools): https://pathofassistant.ariftahab.dev/mcp/
+- Path of Exile 2 MCP Server (18 Deterministic Tools): https://pathofassistant.ariftahab.dev/mcp/
 - 1-Minute Live Demo (YouTube): https://www.youtube.com/watch?v=Gkoc9WLpJpE
 - GitHub Repository: https://github.com/ariftahab/path-of-assistant
-- Latest Release (v1.8.6 — Traditional Chinese & macOS Support): https://github.com/ariftahab/path-of-assistant/releases/tag/v1.8.6
+- Latest Release: https://github.com/ariftahab/path-of-assistant/releases/latest
 - In-Game Overlay (Windows): https://pathofassistant.ariftahab.dev/#overlay
 - In-Game Overlay Demo (YouTube, 36s): https://www.youtube.com/watch?v=wi0swacoKSk
 - Glama MCP Server Directory Listing: https://glama.ai/mcp/servers/ariftahab/path-of-assistant
@@ -28,7 +28,7 @@ Path of Assistant (also known as PoE 2 Assistant) is a free, open-source, single
 - **Deterministic Local PoE 2 Engines:** Exact BFS shortest-path passive tree routing, `Ctrl+C` in-game item DPS & resistance parser, and live `poe2wiki.net` MediaWiki/Cargo API queries.
 - **Zero Paid API Keys (9 Local CLIs):** Powered by the user's chosen local CLI runtime (`agy`, `codex`, `claude`, `opencode`, `cursor`, `copilot`, `qwen`, `amp`, or `goose`).
 - **In-Game Overlay (Windows, `backend/overlay_app.py`):** Always-on-top HUD over Path of Exile 2. `Ctrl+C` any item for an instant upgrade/sidegrade/downgrade verdict against equipped PoB2 gear, one-click "Should I equip this?" AI answer, and a rebindable show/hide key (default `"`) held only while the game or overlay is focused. Never reads game memory, injects code, or sends game input; reads only copied item text and Client.txt. After equipping an item in game the user can press "Equipped" on the card or tell the assistant so; the session's build is updated through PoB2's own calculation as a local change (PoB2's save file is not written; changes can be undone or replaced by a PoB2 refresh). When PoB2 character DPS is unavailable the card states the reason. The clipboard is read only while the PoE 2 window is in the foreground.
-- **Standalone MCP Server (`backend/mcp_server.py`):** Exposes all 17 deterministic PoE 2 tools over `stdio` for Antigravity, Claude Desktop, Claude Code, Cursor, and Codex (visual UI panels like Passive Tree Canvas, Paperdoll, and Drag-to-Chat are exclusive to the Full Hybrid Workspace).
+- **Standalone MCP Server (`backend/mcp_server.py`):** Exposes all 18 deterministic PoE 2 tools over `stdio` for Antigravity, Claude Desktop, Claude Code, Cursor, and Codex (visual UI panels like Passive Tree Canvas, Paperdoll, and Drag-to-Chat are exclusive to the Full Hybrid Workspace).
 - **1-Prompt Agent Setup:** Ships with `SETUP.md`, `mcp-setup.md`, `AGENTS.md`, `CLAUDE.md`, and cross-agent skills so coding agents can install either the Full Hybrid Workspace, MCP Server mode, or both automatically.
 
 ## Safety & ToS Compliance

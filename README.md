@@ -26,6 +26,10 @@
   &nbsp;·&nbsp;
   <a href="https://pathofassistant.ariftahab.dev/#workspace">Videos</a>
   &nbsp;·&nbsp;
+  <a href="https://pathofassistant.ariftahab.dev/dps-calculator/">Weapon DPS Calculator</a>
+  &nbsp;·&nbsp;
+  <a href="https://pathofassistant.ariftahab.dev/pob2-ai/">How It Uses PoB2</a>
+  &nbsp;·&nbsp;
   <a href="mcp-setup.md">MCP Server</a>
   &nbsp;·&nbsp;
   <a href="LOCAL-AI-GUIDE.md">100% Local AI Guide</a>

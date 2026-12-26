@@ -3,10 +3,10 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>PoE 2 Item DPS Calculator (Ctrl+C Paste &amp; Compare) — Path of Assistant</title>
+  <title>PoE 2 Weapon DPS Calculator: paste an item, compare two</title>
   <meta
     name="description"
-    content="Free browser-based Path of Exile 2 (PoE 2) Ctrl+C Item DPS Calculator. Paste any weapon, bow, crossbow, quarterstaff, or armour directly from PoE 2 or trade to calculate exact pDPS, eDPS, cDPS, Total DPS, resistances, and side-by-side gear upgrades."
+    content="Copy a weapon in Path of Exile 2 with Ctrl+C, paste it here and get its physical, elemental and total DPS. Paste a second one to compare them. Runs in your browser, no login."
   />
   <meta name="author" content="Arif Taha" />
   <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />
@@ -528,7 +528,7 @@
 
     <div class="page-hero">
       <div class="eyebrow">100% Browser-Side &bull; Deterministic PoE 2 Math &bull; ToS-Safe</div>
-      <h1>Path of Exile 2 Ctrl+C Item DPS &amp; Upgrade Calculator</h1>
+      <h1>Path of Exile 2 weapon DPS calculator</h1>
       <p class="lead">
         Hover any item in <strong>Path of Exile 2</strong> or on the official trade site, press
         <span class="inline-code">Ctrl+C</span>, and paste it below. Instantly compute exact
@@ -632,6 +632,74 @@
           <p>
             Cleanly strips <span class="inline-code">{ Prefix / Suffix Modifier }</span> advanced mod headers from
             <span class="inline-code">Ctrl+Alt+C</span> copies and handles both English and Turkish PoE 2 item tooltips.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <section class="block">
+      <h2 class="section-title">A worked example: two bows</h2>
+      <p class="section-sub">
+        These are the two example bows from the button above. For each damage type, take the middle of the range and
+        multiply it by attacks per second. Add the results together and you have the weapon's DPS.
+      </p>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Line on the item</th>
+              <th>Gale Volley (1.25 attacks per second)</th>
+              <th>Tempest Fletch (1.38 attacks per second)</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Physical</strong></td>
+              <td>64-126: average 95 &times; 1.25 = 118.75</td>
+              <td>88-168: average 128 &times; 1.38 = 176.64</td>
+            </tr>
+            <tr>
+              <td><strong>Cold</strong></td>
+              <td>None</td>
+              <td>24-48: average 36 &times; 1.38 = 49.68</td>
+            </tr>
+            <tr>
+              <td><strong>Lightning</strong></td>
+              <td>18-74: average 46 &times; 1.25 = 57.50</td>
+              <td>12-98: average 55 &times; 1.38 = 75.90</td>
+            </tr>
+            <tr>
+              <td><strong>Total DPS</strong></td>
+              <td><strong>176.25</strong></td>
+              <td><strong>302.22</strong> (71.5% more)</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="block">
+      <h2 class="section-title">Before you buy the bigger number</h2>
+      <div class="grid-3">
+        <div class="card">
+          <h3>Quality and local mods are already in</h3>
+          <p>
+            When a damage line says <span class="inline-code">(augmented)</span>, the game has already added the weapon's
+            quality and its own damage mods. Don't add "118% increased Physical Damage" on top a second time.
+          </p>
+        </div>
+        <div class="card">
+          <h3>Critical hits are not in the total</h3>
+          <p>
+            Weapon DPS here is damage per hit times attack speed. The calculator shows critical hit chance next to it, but
+            leaves it out of the total, because its value depends on the critical damage your build has.
+          </p>
+        </div>
+        <div class="card">
+          <h3>Weapon DPS is not character DPS</h3>
+          <p>
+            A bow with less total DPS can still win if your passives and supports scale its damage type. To see that, the
+            item has to be tested on your own build. <a href="../pob2-ai/">Here is how the app does it with Path of Building 2</a>.
           </p>
         </div>
       </div>

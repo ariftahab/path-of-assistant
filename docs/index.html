@@ -3,24 +3,20 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Path of Assistant — Free PoE 2 AI Build Analyzer, PoB2 Companion &amp; MCP Server</title>
+  <title>Path of Assistant: is that PoE 2 item an upgrade for your build?</title>
   <meta
     name="description"
-    content="Free open-source Path of Exile 2 (PoE 2) AI Build Analyzer, Path of Building 2 (PoB2) companion, browser Ctrl+C Item DPS Calculator, and standalone MCP Server. 100% ToS-safe, local-first, zero paid API keys."
-  />
-  <meta
-    name="keywords"
-    content="Path of Assistant, PoE 2 AI build analyzer, Path of Building 2 AI, PoB2 companion, PoE 2 MCP server, Path of Exile 2 MCP, PoE 2 item DPS calculator, PoE 2 Ctrl+C DPS, PoE 2 passive tree, Mobalytics PoE 2, ToS-safe PoE 2 assistant, local AI CLI"
+    content="Free, open-source app for Path of Exile 2. Import your Path of Building 2 character, press Ctrl+C on an item in game and see how it changes your DPS before you equip it."
   />
   <meta name="author" content="Arif Taha" />
   <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />
   <link rel="canonical" href="https://pathofassistant.ariftahab.dev/" />
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="Path of Assistant" />
-  <meta property="og:title" content="Path of Assistant — Free PoE 2 AI Build Analyzer, PoB2 Companion &amp; MCP Server" />
+  <meta property="og:title" content="Path of Assistant: is that PoE 2 item an upgrade for your build?" />
   <meta
     property="og:description"
-    content="Local-first Path of Exile 2 AI build analyzer with Path of Building 2 Act-penalty sync, browser Ctrl+C Item DPS Calculator, Equipment Paperdoll, Passive Tree, and standalone MCP Server."
+    content="Press Ctrl+C on an item in Path of Exile 2 and see how it changes your own character's DPS. Free, open source, works with Path of Building 2."
   />
   <meta property="og:image" content="https://pathofassistant.ariftahab.dev/assets/share-card.jpg" />
   <meta property="og:image:width" content="1200" />
@@ -33,10 +29,10 @@
   <meta property="og:video:width" content="1920" />
   <meta property="og:video:height" content="1080" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="Path of Assistant — Free PoE 2 AI Build Analyzer, PoB2 Companion &amp; MCP Server" />
+  <meta name="twitter:title" content="Path of Assistant: is that PoE 2 item an upgrade for your build?" />
   <meta
     name="twitter:description"
-    content="Free open-source Path of Exile 2 AI build analyzer &amp; PoB2 companion with passive tree, browser Ctrl+C Item DPS Calculator, and 17-tool MCP Server."
+    content="Press Ctrl+C on an item in Path of Exile 2 and see how it changes your own character's DPS. Free, open source, works with Path of Building 2."
   />
   <meta name="twitter:image" content="https://pathofassistant.ariftahab.dev/assets/share-card.jpg" />
   <script type="application/ld+json">
@@ -82,8 +78,8 @@
           "price": "0",
           "priceCurrency": "USD"
         },
-        "softwareVersion": "1.8.6",
-        "dateModified": "2026-12-21",
+        "softwareVersion": "1.10.1",
+        "dateModified": "2026-12-26",
         "softwareHelp": "https://github.com/ariftahab/path-of-assistant/blob/main/SETUP.md",
         "downloadUrl": "https://github.com/ariftahab/path-of-assistant/releases/latest/download/PathOfAssistant-Setup.exe",
         "sameAs": [
@@ -104,7 +100,7 @@
           "Mobalytics Path of Exile 2 build guide inspector",
           "Deterministic Ctrl+C item DPS and resistance parser",
           "Windows in-game overlay for Path of Exile 2: Ctrl+C item compare against equipped PoB2 gear, one-click AI equip advice, and a rebindable show/hide key with no Alt+Tab",
-          "Model Context Protocol (MCP) stdio server exposing all 17 deterministic PoE 2 tools",
+          "Model Context Protocol (MCP) stdio server exposing all 18 deterministic PoE 2 tools",
           "Zero paid API keys — works with 9 local AI CLIs (agy, codex, claude, opencode, cursor, copilot, qwen, amp, goose)"
         ]
       },
@@ -290,7 +286,7 @@
             "name": "Can I use Path of Assistant as an MCP server?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Yes. Path of Assistant ships with backend/mcp_server.py (stdio) exposing all 17 deterministic PoE 2 tools (passive tree search & BFS pathing, poe2wiki.net MediaWiki/Cargo queries, Ctrl+C item DPS parser, PoB2 share-code/local XML import, and Mobalytics parser) for Antigravity, Claude Desktop, Claude Code, Cursor, and Codex. Visual UI panels (Passive Tree Canvas, Equipment Paperdoll, Skills Grid, Drag-to-Chat, Build Environments) are only available in the Full Hybrid Workspace."
+              "text": "Yes. Path of Assistant ships with backend/mcp_server.py (stdio) exposing all 18 deterministic PoE 2 tools (passive tree search & BFS pathing, poe2wiki.net MediaWiki/Cargo queries, Ctrl+C item DPS parser, PoB2 share-code/local XML import, and Mobalytics parser) for Antigravity, Claude Desktop, Claude Code, Cursor, and Codex. Visual UI panels (Passive Tree Canvas, Equipment Paperdoll, Skills Grid, Drag-to-Chat, Build Environments) are only available in the Full Hybrid Workspace."
             }
           }
         ]
@@ -1530,9 +1526,9 @@
   <main>
     <section class="hero" id="overview">
       <div class="container">
-        <h1>Path of Assistant — Free PoE 2 AI Build Analyzer, PoB2 Companion &amp; MCP Server</h1>
+        <h1>Is that item an upgrade for your PoE 2 build?</h1>
         <p class="hero-sub">
-          Inspect your gear, linked support gems, and passive skill tree alongside an AI build strategist that reads Path of Building 2's datamined stats and Mobalytics build guides directly — 100% ToS-safe with zero paid API keys.
+          Path of Assistant imports your Path of Building 2 character. Press Ctrl+C on an item in game to see how it changes your DPS, then ask the AI what to upgrade next. Free and open source.
         </p>
 
         <div class="hero-actions">
@@ -2136,7 +2132,7 @@
           <details class="faq-item">
             <summary>Can I install Path of Assistant as an MCP server?</summary>
             <p>
-              Yes. Follow <a href="https://github.com/ariftahab/path-of-assistant/blob/main/mcp-setup.md" target="_blank" rel="noopener noreferrer" style="color: var(--gold); text-decoration: underline;"><code>mcp-setup.md</code></a> to register <code>backend/mcp_server.py</code> (<code>stdio</code>) in Antigravity, Claude Desktop, Claude Code, Cursor, or Codex. All 17 deterministic PoE 2 tools work in MCP mode, while the visual workspace panels (Passive Tree Canvas, Equipment Paperdoll, Skills Grid, Drag-to-Chat, Build Environments) remain exclusive to the Full Hybrid Workspace.
+              Yes. Follow <a href="https://github.com/ariftahab/path-of-assistant/blob/main/mcp-setup.md" target="_blank" rel="noopener noreferrer" style="color: var(--gold); text-decoration: underline;"><code>mcp-setup.md</code></a> to register <code>backend/mcp_server.py</code> (<code>stdio</code>) in Antigravity, Claude Desktop, Claude Code, Cursor, or Codex. All 18 deterministic PoE 2 tools work in MCP mode, while the visual workspace panels (Passive Tree Canvas, Equipment Paperdoll, Skills Grid, Drag-to-Chat, Build Environments) remain exclusive to the Full Hybrid Workspace.
             </p>
           </details>
         </div>
