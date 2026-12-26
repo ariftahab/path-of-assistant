@@ -215,3 +215,30 @@ Item Level: 80
     assert pasted[0]["dps"]["physical_dps"] == 180.0
     assert len(remaining) == 1
     assert remaining[0]["name"] == "Lightning Arrow"
+
+
+def test_memory_notes_survive_a_full_endgame_character():
+    mod = "Adds 120 to 210 Lightning Damage to Attacks with this"
+    mem = {
+        "class_name": "Monk", "main_skills": ["Ice Strike"] * 6, "passive_nodes": ["Some Notable Name"] * 25,
+        "equipped_items": [{"name": "Item Name Here", "rarity": "Rare", "mods": [mod] * 5}] * 15,
+        "notes": "START " + "n" * 1980 + " END",
+    }
+    block = agent._format_character_memory(mem)
+    assert "START" in block and " END" in block
+    assert block.index("**Notes:**") < block.index("**Equipped Items:**")
+    assert "[notes trimmed]" not in block
+    assert "[notes trimmed]" in agent._format_character_memory({"notes": "n" * 2001})
+
+
+def test_guide_reaches_new_and_resumed_prompts():
+    history = [{"role": "user", "content": "hi"}]
+    assert "GUIDE BLOCK" in agent._build_fresh_prompt(history, "wiki_only", guide_block="GUIDE BLOCK")
+    changed = agent._build_resumed_prompt("hi", context_changed=True, sources_mode="wiki_only", guide_block="GUIDE BLOCK")
+    assert "GUIDE BLOCK" in changed
+    removed = agent._build_resumed_prompt("hi", context_changed=True, sources_mode="wiki_only")
+    assert "No build guide is attached now" in removed
+    same = agent._build_resumed_prompt("hi", context_changed=False, sources_mode="wiki_only", guide_block="GUIDE BLOCK")
+    assert "GUIDE BLOCK" not in same
+    hashes = {_compute_context_hash({}, None, "wiki_only", guide_block=g) for g in ("", "Act 1", "Act 2")}
+    assert len(hashes) == 3

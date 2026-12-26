@@ -10,6 +10,7 @@ from typing import Any
 
 DB_PATH = Path(__file__).resolve().parent.parent / "data" / "sessions.db"
 CLI_USAGE_WINDOW_S = 7 * 24 * 3600
+MAX_SAVED_RATINGS = 50
 
 
 def default_character_memory() -> dict[str, Any]:
@@ -126,6 +127,11 @@ class SessionStore:
             # Squire companion gear saved per environment (or per General session)
             conn.execute(
                 "CREATE TABLE IF NOT EXISTS squire_inventories (owner TEXT PRIMARY KEY, gear_json TEXT NOT NULL)"
+            )
+            # Item ratings of the last builds, by a hash of everything they depend on
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS item_ratings "
+                "(key TEXT PRIMARY KEY, ratings_json TEXT NOT NULL)"
             )
             # One row per answered AI request. No token counts: the CLIs report them in ways that
             # cannot be added up (agy per conversation, some without cached input, some not at all).
@@ -358,6 +364,24 @@ class SessionStore:
                     "INSERT OR REPLACE INTO build_guides (owner, guide_json) VALUES (?, ?)",
                     (owner, json.dumps(guide, ensure_ascii=False)),
                 )
+
+    def get_item_ratings(self, key: str) -> dict[str, Any] | None:
+        with self._connect() as conn:
+            row = conn.execute("SELECT ratings_json FROM item_ratings WHERE key = ?", (key,)).fetchone()
+        return json.loads(row["ratings_json"]) if row else None
+
+    def save_item_ratings(self, key: str, ratings: dict[str, Any]) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO item_ratings VALUES (?, ?)",
+                (key, json.dumps(ratings, ensure_ascii=False)),
+            )
+            # A replaced row gets a new rowid, so the highest ones are the newest
+            conn.execute(
+                "DELETE FROM item_ratings WHERE rowid NOT IN "
+                "(SELECT rowid FROM item_ratings ORDER BY rowid DESC LIMIT ?)",
+                (MAX_SAVED_RATINGS,),
+            )
 
     def get_squire_gear(self, session: dict[str, Any]) -> dict[str, dict[str, Any]]:
         with self._connect() as conn:

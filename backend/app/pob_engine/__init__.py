@@ -130,6 +130,20 @@ def find_pob2_install() -> Path | None:
     return None
 
 
+def installed_pob2_stamp() -> str:
+    """Changes when PoB2 is updated or another install is used ("" without one)."""
+    install = find_pob2_install()
+    if install is None:
+        return ""
+    stamps = []
+    for name in ("manifest.xml", "changelog.txt", "Launch.lua"):  # not every port ships all of them
+        try:
+            stamps.append(str((install / name).stat().st_mtime_ns))
+        except OSError:
+            stamps.append("")
+    return "|".join([str(install), *stamps])
+
+
 def has_luajit_runtime(install_dir: Path | None = None) -> bool:
     """True when LuaJIT can be loaded for ``install_dir`` on this OS."""
     if sys.platform == "win32":

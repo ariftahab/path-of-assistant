@@ -1,12 +1,16 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { BookmarkCheck, Plus, Save, Trash2, X } from "lucide-react";
-import { CharacterMemory } from "@/lib/api";
+import { BookmarkCheck, BookOpen, Plus, Save, Trash2, X } from "lucide-react";
+import { BuildGuide, CharacterMemory, getBuildGuide } from "@/lib/api";
 import { useI18n, useLocalizedGameTexts } from "@/lib/i18n";
+
+// The AI reads this many characters (MEMORY_NOTES_MAX_CHARS in backend/app/agent.py)
+const NOTES_MAX = 2000;
 
 interface BuildMemoryModalProps {
   isOpen: boolean;
+  sessionId: string | null;
   sessionTitle: string;
   memory: CharacterMemory;
   onClose: () => void;
@@ -15,6 +19,7 @@ interface BuildMemoryModalProps {
 
 export default function BuildMemoryModal({
   isOpen,
+  sessionId,
   sessionTitle,
   memory,
   onClose,
@@ -31,6 +36,7 @@ export default function BuildMemoryModal({
   const [items, setItems] = useState(memory.equipped_items || []);
   const [notes, setNotes] = useState(memory.notes || "");
   const [saving, setSaving] = useState(false);
+  const [guide, setGuide] = useState<BuildGuide | null>(null);
   const { locName } = useLocalizedGameTexts(
     [...passiveNodes, ...items.flatMap((item) => [item.name, item.base_type])].filter(
       (name): name is string => Boolean(name)
@@ -49,6 +55,18 @@ export default function BuildMemoryModal({
     setItems(memory.equipped_items || []);
     setNotes(memory.notes || "");
   }, [isOpen, sessionTitle, memory]);
+
+  useEffect(() => {
+    setGuide(null);
+    if (!isOpen || !sessionId) return;
+    let current = true;
+    getBuildGuide(sessionId, 0)
+      .then((found) => current && setGuide(found))
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
+  }, [isOpen, sessionId]);
 
   if (!isOpen) return null;
 
@@ -108,6 +126,17 @@ export default function BuildMemoryModal({
         </div>
 
         <div className="flex-1 space-y-4 overflow-y-auto p-5 text-xs">
+          {guide && (
+            <div className="flex items-start gap-2 rounded border border-[#5c4527]/60 bg-[#19120b] px-3 py-2">
+              <BookOpen className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#dfba78]" />
+              <div className="min-w-0">
+                <div className="break-words font-semibold text-[#dfba78]">
+                  {[...new Set([guide.name, guide.stages[guide.stage]])].filter(Boolean).join(" · ")}
+                </div>
+                <div className="text-[#b8a5a1]">{t("memory.guide")}</div>
+              </div>
+            </div>
+          )}
           <div>
             <label className="mb-1 block text-[#b8a5a1]">{t("memory.session")}</label>
             <input
@@ -252,11 +281,15 @@ export default function BuildMemoryModal({
           <div>
             <label className="mb-1 block text-[#b8a5a1]">
               {t("memory.notes")}
+              <span className={`float-right ${notes.length > NOTES_MAX ? "text-[#f2a7a7]" : "text-[#7c6a66]"}`}>
+                {notes.length} / {NOTES_MAX}
+              </span>
             </label>
             <textarea
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               rows={3}
+              maxLength={NOTES_MAX}
               placeholder={t("memory.notes_placeholder")}
               className="w-full rounded border border-[#3a1e20] bg-[#070506] p-2.5 text-[#f3e9dc] placeholder:text-[#695552] focus:border-[#9a2c2c] focus:outline-none"
             />

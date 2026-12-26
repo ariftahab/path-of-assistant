@@ -2767,6 +2767,7 @@ export default function ChatInterface() {
 
       <BuildMemoryModal
         isOpen={memoryModalOpen}
+        sessionId={activeSessionId}
         sessionTitle={activeTitle}
         memory={activeMemory}
         onClose={() => setMemoryModalOpen(false)}

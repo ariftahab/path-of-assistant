@@ -27,7 +27,14 @@ from pydantic import BaseModel, Field, field_validator, model_validator, Validat
 
 from app.agent import active_quota_cooldowns, stream_poe2_chat
 from app.app_settings import apply_saved_cli_choices, router as app_settings_router
-from app.build_guide import MAX_UPLOAD_BYTES, build_level, guide_view, parse_guide, suggest_stage
+from app.build_guide import (
+    MAX_UPLOAD_BYTES,
+    build_level,
+    format_guide_context,
+    guide_view,
+    parse_guide,
+    suggest_stage,
+)
 from app.cache import cache
 from app.cli_models import list_cli_models
 from app.cli_quota import cli_quota
@@ -54,7 +61,7 @@ from app.passive_respec import MAX_POINTS, passive_respec, remember_for_chat
 from app.mobalytics_parser import fetch_and_parse_mobalytics_build
 from app.overlay_state import overlay_hub
 from app.passive_tree import get_passive_tree
-from app.pob_engine import pob_engine
+from app.pob_engine import installed_pob2_stamp, pob_engine
 from app.pob_parser import (
     POB_SLOT_MAP,
     cache_build_xml,
@@ -575,12 +582,33 @@ async def _audit_items(build_xml: str) -> dict[str, Any]:
     return audit
 
 
+def _ratings_key(build_xml: str) -> str:
+    """Ratings depend on the build, on how this app version rates and on what the installed PoB2 calculates."""
+    parts = (app.version, installed_pob2_stamp(), build_xml)
+    return hashlib.sha256("\0".join(parts).encode("utf-8")).hexdigest()
+
+
 @app.post("/api/item-ratings")
 async def item_ratings_endpoint(req: ItemRatingsRequest):
     """Rate every equipped item of a session's PoB2 build with the user's installed PoB2."""
     build_xml = _session_build_xml(req.session_id)
+    key = _ratings_key(build_xml)
     audit = await _audit_items(build_xml)
-    return await asyncio.to_thread(rate_equipped_items, audit, functools.partial(pob_engine.try_mods, build_xml))
+    rated = await asyncio.to_thread(rate_equipped_items, audit, functools.partial(pob_engine.try_mods, build_xml))
+    session_store.save_item_ratings(key, rated)
+    return rated
+
+
+@app.get("/api/item-ratings")
+async def saved_item_ratings_endpoint(session_id: str = Query(..., max_length=100)):
+    """The ratings already made for this exact build, without starting PoB2; ``items`` is null when there are none."""
+    try:
+        build_xml = _session_build_xml(session_id)
+    except HTTPException as exc:
+        if exc.status_code == 400:  # a chat without a PoB2 build simply has no ratings
+            return {"items": None}
+        raise
+    return session_store.get_item_ratings(_ratings_key(build_xml)) or {"items": None}
 
 
 @app.post("/api/item-upgrade")
@@ -851,6 +879,15 @@ def _character_memory_from_build(build: dict) -> dict:
     }
 
 
+def _notes_after_sync(notes: str, old_build: dict | None, new_build: dict) -> str:
+    """Build Memory notes after Refresh PoB2: notes the player wrote stay, a copy of PoB2's own notes follows PoB2."""
+    notes = notes or ""
+    copied = str((old_build or {}).get("guide_notes") or "")
+    if notes.strip() and notes.strip() != copied.strip():
+        return notes
+    return new_build.get("guide_notes") or ""
+
+
 def _keep_known_icons(build: dict, session_id: str | None) -> None:
     """Pictures the wiki did not deliver come from the open chat, else from the newest chat on this build."""
     newest = next((s["id"] for s in session_store.list_sessions() if s["env_key"] == build["url"]), None)
@@ -925,7 +962,13 @@ async def sync_local_pob_endpoint(req: SyncLocalPoBRequest):
     replaced_local_changes = 0
     existing = _session_for_synced_build(req.session_id, build)
     if existing:
-        merged_mem = {**existing["character_memory"], **mem}
+        # A session found by its build key was read from the list, which leaves the build out
+        old = session_store.get_session(existing["id"], include_messages=False, include_build=True) or {}
+        merged_mem = {
+            **existing["character_memory"],
+            **mem,
+            "notes": _notes_after_sync(existing["character_memory"].get("notes"), old.get("loaded_build"), build),
+        }
         # The build saved in PoB2 replaces items equipped from the overlay: the fresh import
         # carries no ``local_changes``, so storing it clears them.
         replaced_local_changes = len(_session_local_changes(existing["id"]))
@@ -1117,6 +1160,9 @@ async def chat_endpoint(req: ChatRequest, request: Request):
     squire_build = (session or {}).get("loaded_build") or chat_build
     squire_gear = merge_squire_gear(squire_build, raw_squire)
     squire_skills = merge_squire_skills(squire_build, raw_squire)
+    # The page sends the open variant but not its level
+    guide_build = {"level": (squire_build or {}).get("level"), **(chat_build or squire_build or {})}
+    guide_block = format_guide_context(session_store.get_guide(session), guide_build) if session else ""
 
     async def events():
         async for event in stream_poe2_chat(
@@ -1132,6 +1178,7 @@ async def chat_endpoint(req: ChatRequest, request: Request):
             game_state=overlay_hub.poll_client_log(),
             squire_gear=squire_gear,
             squire_skills=squire_skills,
+            guide_block=guide_block,
         ):
             yield event
 

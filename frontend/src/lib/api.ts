@@ -989,6 +989,12 @@ export async function rateEquippedItems(sessionId: string): Promise<ItemRating[]
   return (await postItemCheck("/api/item-ratings", { session_id: sessionId })).items;
 }
 
+/** The ratings already made for the session's current build, or null when it has not been rated. */
+export async function getSavedItemRatings(sessionId: string): Promise<ItemRating[] | null> {
+  const res = await fetch(`${API_BASE}/api/item-ratings?session_id=${encodeURIComponent(sessionId)}`);
+  return res.ok ? (await res.json()).items ?? null : null;
+}
+
 /** Click handler that opens trade site links in the default browser, also when the app runs in another one. */
 export async function openTradeLink(e: { preventDefault: () => void }, url: string | undefined) {
   if (!url?.startsWith("https://www.pathofexile.com/trade2/")) return;

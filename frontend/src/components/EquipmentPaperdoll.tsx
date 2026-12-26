@@ -14,6 +14,7 @@ import {
   deleteSquireItem,
   getBuildGuide,
   getSquireGear,
+  getSavedItemRatings,
   rateEquippedItems,
   resetSquireGear,
   setBuildGuideStage,
@@ -187,6 +188,11 @@ function SlotBox({
     </div>
   );
 }
+
+const bySlotName = (rated: ItemRating[]) => Object.fromEntries(rated.map((r) => [r.slot, r]));
+
+// Ratings PoB2 is still working on, by the items they are for: switching tabs unmounts the paperdoll
+const runningRatings = new WeakMap<MobalyticsItem[], Promise<ItemRating[]>>();
 
 export default function EquipmentPaperdoll({
   items,
@@ -379,22 +385,13 @@ export default function EquipmentPaperdoll({
     setHoveredBox(box ?? null);
   };
 
-  // Ratings belong to one build: forget them (and any answer still on its way) when it changes
-  useEffect(() => {
-    requestRef.current += 1;
-    setRatings(NO_RATINGS);
-    setRating(false);
-    setRatingError(null);
-  }, [items, sessionId]);
-
-  const rateItems = async () => {
-    if (!sessionId) return;
+  const showRatings = useCallback(async (running: Promise<ItemRating[]>) => {
     const request = ++requestRef.current;
     setRating(true);
     setRatingError(null);
     try {
-      const rated = await rateEquippedItems(sessionId);
-      if (request === requestRef.current) setRatings(Object.fromEntries(rated.map((r) => [r.slot, r])));
+      const rated = await running;
+      if (request === requestRef.current) setRatings(bySlotName(rated));
     } catch (err) {
       if (request === requestRef.current) {
         setRatingError(errorText("err.rate", err));
@@ -402,6 +399,32 @@ export default function EquipmentPaperdoll({
     } finally {
       if (request === requestRef.current) setRating(false);
     }
+  }, []);
+
+  // Ratings belong to one build: when it changes (or this tab opens again) show the ones made for it, if any
+  useEffect(() => {
+    const request = ++requestRef.current;
+    setRatings(NO_RATINGS);
+    setRating(false);
+    setRatingError(null);
+    if (!sessionId) return;
+    const running = runningRatings.get(items);
+    if (running) {
+      void showRatings(running);
+      return;
+    }
+    getSavedItemRatings(sessionId)
+      .then((saved) => {
+        if (saved && request === requestRef.current) setRatings(bySlotName(saved));
+      })
+      .catch(() => {});
+  }, [items, sessionId, showRatings]);
+
+  const rateItems = () => {
+    if (!sessionId) return;
+    const running = rateEquippedItems(sessionId).finally(() => runningRatings.delete(items));
+    runningRatings.set(items, running);
+    void showRatings(running);
   };
 
   const bySlot: Record<string, MobalyticsItem> = {};
@@ -467,7 +490,7 @@ export default function EquipmentPaperdoll({
         <span>{t("equip.hint")}</span>
         <button
           type="button"
-          onClick={() => void rateItems()}
+          onClick={rateItems}
           disabled={rating || !sessionId}
           className="inline-flex items-center gap-1 rounded border border-[#5c4527] bg-[#18110a] px-2 py-0.5 text-[11px] font-medium text-[#dfba78] transition hover:border-[#dfba78] disabled:opacity-50"
           title={t("equip.rate_tip")}

@@ -462,7 +462,11 @@ def _dedupe_sources(sources: list[dict[str, str]]) -> list[dict[str, str]]:
     return out
 
 
-def _format_character_memory(mem: dict[str, Any] | None, max_chars: int = 4000) -> str:
+# The Build Memory window stops typing at the same length (NOTES_MAX in BuildMemoryModal.tsx)
+MEMORY_NOTES_MAX_CHARS = 2000
+
+
+def _format_character_memory(mem: dict[str, Any] | None, max_chars: int = 5200) -> str:
     if not mem:
         return ""
     has_any = any(
@@ -492,6 +496,12 @@ def _format_character_memory(mem: dict[str, Any] | None, max_chars: int = 4000) 
     if identity_parts:
         lines.append("- **Character:** " + " / ".join(str(p) for p in identity_parts))
 
+    # Before the long lists: the player wrote these, and the end of the block is what gets trimmed
+    notes = str(mem.get("notes") or "").strip()
+    if notes:
+        cut = " ... [notes trimmed]" if len(notes) > MEMORY_NOTES_MAX_CHARS else ""
+        lines.append(f"- **Notes:** {notes[:MEMORY_NOTES_MAX_CHARS]}{cut}")
+
     skills = mem.get("main_skills") or []
     if skills:
         lines.append("- **Main Skills:** " + ", ".join(str(s) for s in skills[:12]))
@@ -518,10 +528,6 @@ def _format_character_memory(mem: dict[str, Any] | None, max_chars: int = 4000) 
                 lines.append(f"  - {name} ({rarity}){dps_str}{mods_str}")
             else:
                 lines.append(f"  - {it}")
-
-    notes = str(mem.get("notes") or "").strip()
-    if notes:
-        lines.append(f"- **Notes:** {notes[:800]}")
 
     block = "\n".join(lines)
     if len(block) > max_chars:
@@ -1181,6 +1187,7 @@ def _compute_context_hash(
     sources_mode: str,
     squire_gear: dict[str, Any] | None = None,
     squire_skills: list[dict[str, Any]] | None = None,
+    guide_block: str = "",
 ) -> str:
     payload = {
         "sources_mode": sources_mode,
@@ -1190,6 +1197,8 @@ def _compute_context_hash(
     squire_block = format_squire_context(squire_gear, loaded_build, squire_skills)
     if squire_block:
         payload["squire"] = squire_block
+    if guide_block:
+        payload["guide"] = guide_block
     raw = json.dumps(payload, sort_keys=True, ensure_ascii=False)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
 
@@ -1404,6 +1413,7 @@ def _build_fresh_prompt(
     provider: str = "agy",
     squire_gear: dict[str, Any] | None = None,
     squire_skills: list[dict[str, Any]] | None = None,
+    guide_block: str = "",
 ) -> str:
     """Build a full initial/fallback prompt with priority budgeting. Never truncates system prompt or latest user message."""
     latest_user_text = str(history[-1].get("content") or "")
@@ -1420,6 +1430,9 @@ def _build_fresh_prompt(
     squire_block = format_squire_context(squire_gear, loaded_build, squire_skills)
     if squire_block:
         parts.append(squire_block)
+
+    if guide_block:
+        parts.append(guide_block)
 
     prior_history = _format_recent_history(history)
     if prior_history:
@@ -1447,6 +1460,7 @@ def _build_resumed_prompt(
     precomputed_blocks: list[str] | None = None,
     squire_gear: dict[str, Any] | None = None,
     squire_skills: list[dict[str, Any]] | None = None,
+    guide_block: str = "",
 ) -> str:
     """Build a lightweight follow-up prompt for a resumed CLI conversation.
 
@@ -1468,6 +1482,8 @@ def _build_resumed_prompt(
         squire_block = format_squire_context(squire_gear, loaded_build, squire_skills)
         if squire_block:
             delta_sections.append(squire_block)
+        # The CLI still remembers a guide that was removed since
+        delta_sections.append(guide_block or "No build guide is attached now: disregard any guide from earlier messages.")
         if delta_sections:
             parts.append(
                 "## UPDATED BUILD / CHARACTER CONTEXT (Supersedes earlier build data)\n\n"
@@ -3366,6 +3382,7 @@ async def stream_poe2_chat(
     game_state: dict[str, Any] | None = None,
     squire_gear: dict[str, Any] | None = None,
     squire_skills: list[dict[str, Any]] | None = None,
+    guide_block: str = "",
 ) -> AsyncGenerator[dict[str, Any], None]:
     """Answer one chat turn, saving the reply with the thinking steps shown above it."""
     # Filled as the events pass, so the reply saved at the end carries every step shown so far
@@ -3375,7 +3392,7 @@ async def stream_poe2_chat(
         _answer_chat_turn(
             history, mode, sources_mode, session_id, attached_elements, loaded_build,
             images, api_base_url, compare_items, game_state,
-            squire_gear=squire_gear, squire_skills=squire_skills, statuses=statuses,
+            squire_gear=squire_gear, squire_skills=squire_skills, guide_block=guide_block, statuses=statuses,
         )
     ) as events:
         async for event in events:
@@ -3399,6 +3416,7 @@ async def _answer_chat_turn(
     *,
     squire_gear: dict[str, Any] | None = None,
     squire_skills: list[dict[str, Any]] | None = None,
+    guide_block: str = "",
     statuses: list[str],
 ) -> AsyncGenerator[dict[str, Any], None]:
     """Run the configured local CLI (`agy`, `codex`, `claude`, `opencode`, `cursor`, `copilot`, `qwen`, `amp`, or `goose`) with deterministic PoE 2 context & Build Memory."""
@@ -3656,6 +3674,7 @@ async def _answer_chat_turn(
             sources_mode,
             squire_gear=squire_gear,
             squire_skills=squire_skills,
+            guide_block=guide_block,
         )
         usage_out = {
             "input_tokens": 0,
@@ -3679,6 +3698,7 @@ async def _answer_chat_turn(
                 provider=for_provider,
                 squire_gear=squire_gear,
                 squire_skills=squire_skills,
+                guide_block=guide_block,
             )
 
         for idx, attempt in enumerate(attempts):
@@ -3704,6 +3724,7 @@ async def _answer_chat_turn(
                     precomputed_blocks=precomputed_blocks,
                     squire_gear=squire_gear,
                     squire_skills=squire_skills,
+                    guide_block=guide_block,
                 )
             else:
                 prompt = _fresh_prompt(att_provider)
