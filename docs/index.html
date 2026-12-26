@@ -3,20 +3,20 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Path of Assistant: is that PoE 2 item an upgrade for your build?</title>
+  <title>Path of Assistant: AI chatbot for your PoE 2 build</title>
   <meta
     name="description"
-    content="Free, open-source app for Path of Exile 2. Import your Path of Building 2 character, press Ctrl+C on an item in game and see how it changes your DPS before you equip it."
+    content="Free, open-source AI chatbot for Path of Exile 2. Import your Path of Building 2 character and ask about gear, skills, passives or game mechanics. It answers with your build's real numbers."
   />
   <meta name="author" content="Arif Taha" />
   <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />
   <link rel="canonical" href="https://pathofassistant.ariftahab.dev/" />
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="Path of Assistant" />
-  <meta property="og:title" content="Path of Assistant: is that PoE 2 item an upgrade for your build?" />
+  <meta property="og:title" content="Path of Assistant: AI chatbot for your PoE 2 build" />
   <meta
     property="og:description"
-    content="Press Ctrl+C on an item in Path of Exile 2 and see how it changes your own character's DPS. Free, open source, works with Path of Building 2."
+    content="Ask an AI that knows your Path of Exile 2 character about gear, skills, passives or game mechanics. Free, open source, works with Path of Building 2."
   />
   <meta property="og:image" content="https://pathofassistant.ariftahab.dev/assets/share-card.jpg" />
   <meta property="og:image:width" content="1200" />
@@ -29,10 +29,10 @@
   <meta property="og:video:width" content="1920" />
   <meta property="og:video:height" content="1080" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="Path of Assistant: is that PoE 2 item an upgrade for your build?" />
+  <meta name="twitter:title" content="Path of Assistant: AI chatbot for your PoE 2 build" />
   <meta
     name="twitter:description"
-    content="Press Ctrl+C on an item in Path of Exile 2 and see how it changes your own character's DPS. Free, open source, works with Path of Building 2."
+    content="Ask an AI that knows your Path of Exile 2 character about gear, skills, passives or game mechanics. Free, open source, works with Path of Building 2."
   />
   <meta name="twitter:image" content="https://pathofassistant.ariftahab.dev/assets/share-card.jpg" />
   <script type="application/ld+json">
@@ -72,7 +72,7 @@
           "TypeScript"
         ],
         "license": "https://github.com/ariftahab/path-of-assistant/blob/main/LICENSE",
-        "description": "Open-source, local-first Path of Exile 2 build guide workspace and Path of Building 2 (PoB2) companion with interactive passive tree, Equipment Paperdoll, Skills Grid, Ctrl+C item DPS parser, and local AI CLI support.",
+        "description": "Free, open-source AI chatbot for Path of Exile 2 that knows your character. Import a Path of Building 2 (PoB2) build and ask about gear, skills, passives and game mechanics; answers use PoB2's numbers and the PoE 2 wiki. Includes an in-game overlay, a passive tree and item comparison.",
         "offers": {
           "@type": "Offer",
           "price": "0",
@@ -97,7 +97,7 @@
           "Authoritative PoB2 PlayerStat and Config extraction including Act resistance penalties",
           "Visual Equipment Paperdoll and 3-column Skills and Support Gems grid with poe2wiki.net artwork",
           "Interactive Path of Exile 2 Passive Skill Tree with BFS shortest-path routing",
-          "Mobalytics Path of Exile 2 build guide inspector",
+          "Mobalytics Path of Exile 2 build guide files (.zip) checked against your gear",
           "Deterministic Ctrl+C item DPS and resistance parser",
           "Windows in-game overlay for Path of Exile 2: Ctrl+C item compare against equipped PoB2 gear, one-click AI equip advice, and a rebindable show/hide key with no Alt+Tab",
           "Model Context Protocol (MCP) stdio server exposing all 18 deterministic PoE 2 tools",
@@ -262,7 +262,7 @@
             "name": "Can I import Path of Exile 2 build guides from Mobalytics or Path of Building 2?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "Yes. You can paste a Mobalytics PoE 2 build guide URL or a raw Path of Building 2 share code, or use 1-click Refresh PoB2 to sync directly from your local Path of Building 2 Builds folder."
+              "text": "Yes. Paste a pobb.in link or a Path of Building 2 share code, or use 1-click Refresh PoB2 to sync directly from your local Path of Building 2 Builds folder. For a Mobalytics guide, download its .zip and add it in the Equipment tab: the app compares the guide with your gear and skills, and the AI can tell you what is still missing. Pasting a Mobalytics link only works while Mobalytics allows automated requests, which it currently blocks."
             }
           },
           {
@@ -1526,9 +1526,9 @@
   <main>
     <section class="hero" id="overview">
       <div class="container">
-        <h1>Is that item an upgrade for your PoE 2 build?</h1>
+        <h1>Ask AI anything about your PoE 2 build</h1>
         <p class="hero-sub">
-          Path of Assistant imports your Path of Building 2 character. Press Ctrl+C on an item in game to see how it changes your DPS, then ask the AI what to upgrade next. Free and open source.
+          Path of Assistant is an AI chatbot that knows your character. Import your build from Path of Building 2, then ask about your gear, skills, passives or how a mechanic works. It answers with your build's real numbers and the PoE 2 wiki. Free and open source.
         </p>
 
         <div class="hero-actions">
@@ -1620,25 +1620,25 @@
 
         <div class="showcase" id="workspace" data-showcase>
           <div class="showcase-player">
-            <video controls playsinline preload="none" width="1920" height="1080" poster="assets/videos/item-check.jpg" src="assets/videos/item-check.mp4" aria-label="Is that drop an upgrade?"></video>
-            <button type="button" class="showcase-play" aria-label="Play video: Is that drop an upgrade?" hidden>
+            <video controls playsinline preload="none" width="1920" height="1080" poster="assets/videos/gems-runes.jpg" src="assets/videos/gems-runes.mp4" aria-label="Which support gem should you swap?"></video>
+            <button type="button" class="showcase-play" aria-label="Play video: Which support gem should you swap?" hidden>
               <span><svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="6,4 20,12 6,20"/></svg></span>
             </button>
           </div>
           <nav class="showcase-path" aria-label="Choose a video">
             <ul class="showcase-nodes">
-              <li><a href="assets/videos/item-check.mp4" data-video="item-check" data-poster="assets/videos/item-check.jpg" data-title="Is that drop an upgrade?" data-text="Press Ctrl+C on an item and see what it does to your DPS before you wear it.">Check a drop</a></li>
-              <li><a href="assets/videos/gear-ratings.mp4" data-video="gear-ratings" data-poster="assets/videos/gear-ratings.jpg" data-title="What should you upgrade first?" data-text="See which slots hold you back, which mods to look for and how much you gain.">Rate your gear</a></li>
-              <li><a href="assets/videos/gems-runes.mp4" data-video="gems-runes" data-poster="assets/videos/gems-runes.jpg" data-title="New gem or rune?" data-text="Your own Path of Building 2 tries it first. Here, one support gem swap adds 21% DPS to Freezing Salvo.">Test gems &amp; runes</a></li>
-              <li><a href="assets/videos/passive-points.mp4" data-video="passive-points" data-poster="assets/videos/passive-points.jpg" data-title="Where should your next passive points go?" data-text="Path of Building 2 tries the passives on your own build. Here, 5 points add 24% DPS.">Spend points</a></li>
-              <li><a href="assets/videos/trade-search.mp4" data-video="trade-search" data-poster="assets/videos/trade-search.jpg" data-title="What do you want to buy?" data-text="Describe the item in plain English and open the official trade site with the filters set.">Find it on trade</a></li>
+              <li><a href="assets/videos/gems-runes.mp4" data-video="gems-runes" data-poster="assets/videos/gems-runes.jpg" data-title="Which support gem should you swap?" data-text="Ask the AI. It tries the gems in your own Path of Building 2 and answers with the numbers. Here, one swap adds 21% DPS to Freezing Salvo.">Ask the AI</a></li>
               <li><a href="assets/videos/overlay.mp4" data-video="overlay" data-poster="assets/videos/overlay.jpg" data-title="Should you equip this?" data-text="Ask the AI on top of Path of Exile 2, without Alt+Tab. The overlay runs on Windows.">Ask in game</a></li>
+              <li><a href="assets/videos/passive-points.mp4" data-video="passive-points" data-poster="assets/videos/passive-points.jpg" data-title="Where should your next passive points go?" data-text="Path of Building 2 tries the passives on your own build. Here, 5 points add 24% DPS.">Spend points</a></li>
+              <li><a href="assets/videos/gear-ratings.mp4" data-video="gear-ratings" data-poster="assets/videos/gear-ratings.jpg" data-title="What should you upgrade first?" data-text="See which slots hold you back, which mods to look for and how much you gain.">Rate your gear</a></li>
+              <li><a href="assets/videos/item-check.mp4" data-video="item-check" data-poster="assets/videos/item-check.jpg" data-title="Is that drop an upgrade?" data-text="Press Ctrl+C on an item and see what it does to your DPS before you wear it.">Check a drop</a></li>
+              <li><a href="assets/videos/trade-search.mp4" data-video="trade-search" data-poster="assets/videos/trade-search.jpg" data-title="What do you want to buy?" data-text="Describe the item in plain English and open the official trade site with the filters set.">Find it on trade</a></li>
               <li><a href="assets/videos/languages.mp4" data-video="languages" data-poster="assets/videos/languages.jpg" data-title="Not playing in English?" data-text="Use the app, read items and get answers in 10 languages.">Your language</a></li>
             </ul>
           </nav>
           <div class="showcase-caption" aria-live="polite">
-            <h2>Is that drop an upgrade?</h2>
-            <p>Press Ctrl+C on an item and see what it does to your DPS before you wear it.</p>
+            <h2>Which support gem should you swap?</h2>
+            <p>Ask the AI. It tries the gems in your own Path of Building 2 and answers with the numbers. Here, one swap adds 21% DPS to Freezing Salvo.</p>
           </div>
         </div>
       </div>
@@ -1721,7 +1721,7 @@
             <ul>
               <li><strong>Passive Tree Graph Engine:</strong> Full PoE 2 v1.0 graph with exact BFS shortest-path point cost and summed route stats.</li>
               <li><strong>Ctrl+C Item DPS Parser:</strong> Copy any item in-game or from trade to calculate exact pDPS, eDPS, Total DPS, Crit, and resistances before comparing upgrades.</li>
-              <li><strong>Mobalytics Build Inspector:</strong> Paste any <code>mobalytics.gg/poe-2/builds/...</code> URL to inspect gear, gems, passives, and guide notes side by side.</li>
+              <li><strong>Mobalytics Guides:</strong> Add the <code>.zip</code> you download from a Mobalytics guide to see which of its gear, skills and supports you still need. The AI knows the guide too.</li>
               <li><strong>Isolated Build Environments:</strong> Each character or guide keeps its own SQLite session, Build Memory, and chat history.</li>
             </ul>
           </div>
@@ -1832,7 +1832,7 @@
             <ul>
               <li><strong>Offline Passive Tree Routing:</strong> Search keystones, notables, and ascendancies, calculate the shortest route with exact point costs and summed stats, or find high-value nodes near your current path.</li>
               <li><strong>Live <code>poe2wiki.net</code> Lookups:</strong> Pull up-to-date PoE 2 mechanics, items, and skill gems directly from the official wiki instead of relying on outdated model memory.</li>
-              <li><strong>Path of Building 2 &amp; Mobalytics Imports:</strong> Load characters from a PoB2 share code, <code>pobb.in</code> link, local saved PoB2 build file, or Mobalytics guide — with authoritative PoB2 DPS, EHP, and Act-adjusted resistances.</li>
+              <li><strong>Path of Building 2 &amp; Mobalytics Imports:</strong> Load characters from a PoB2 share code, <code>pobb.in</code> link, or local saved PoB2 build file — with authoritative PoB2 DPS, EHP, and Act-adjusted resistances — then add a Mobalytics guide <code>.zip</code> to follow.</li>
               <li><strong>Instant <code>Ctrl+C</code> Item DPS Analysis:</strong> Paste any item straight from the game or trade site to compute exact pDPS, eDPS, Total DPS, crit, defences, and resistances.</li>
             </ul>
             <div style="margin-top: 18px;">
@@ -1853,7 +1853,7 @@
               Because MCP runs inside your AI app's chat window, the interactive visual workspace is only available in the <strong>Full Hybrid Workspace</strong>:
             </p>
             <ul>
-              <li><strong>No visual panels:</strong> No interactive Passive Tree map, Equipment Paperdoll with item artwork, Skills &amp; Support Gems grid, or Mobalytics visual switcher.</li>
+              <li><strong>No visual panels:</strong> No interactive Passive Tree map, Equipment Paperdoll with item artwork, or Skills &amp; Support Gems grid.</li>
               <li><strong>No drag-to-chat or pop-up modals:</strong> Paste <code>Ctrl+C</code> items directly into chat or ask your AI to re-read your saved PoB2 build instead.</li>
               <li><strong>No Build Environments sidebar:</strong> Chat history and model selection stay inside your AI app.</li>
             </ul>
@@ -2111,7 +2111,7 @@
           <details class="faq-item">
             <summary>Can I import Path of Exile 2 build guides from Mobalytics or Path of Building 2?</summary>
             <p>
-              Yes. Paste any Mobalytics PoE 2 build guide URL or a raw PoB2 share code, or click Refresh PoB2 to sync directly from your local Path of Building 2 Builds folder while preserving your chat history.
+              Yes. Paste a <code>pobb.in</code> link or a PoB2 share code, or click Refresh PoB2 to sync directly from your local Path of Building 2 Builds folder while preserving your chat history. For a Mobalytics guide, download its <code>.zip</code> and add it in the Equipment tab: the app compares the guide with your gear and skills, and the AI can tell you what is still missing. Pasting a Mobalytics link only works while Mobalytics allows automated requests, which it currently blocks.
             </p>
           </details>
 

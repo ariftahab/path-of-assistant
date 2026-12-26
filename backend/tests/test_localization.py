@@ -176,6 +176,7 @@ def test_ui_message_table_covers_the_texts_the_server_sends():
     from app.item_parser import NOT_AN_ITEM_MESSAGE
     from app.item_ratings import _IMPACT_STATS, _RATINGS
     from app.item_upgrades import _COMPARE_STATS, _advice
+    from app.mobalytics_parser import MOBALYTICS_BLOCKED_MESSAGE
     from app.pob_parser import POB_SLOT_MAP, POB_SWAP_SLOT_MAP
     from app.app_settings import PRICE_CHECK_RISK_NOTE
     from app.updater import RESTART_MESSAGE
@@ -201,7 +202,7 @@ def test_ui_message_table_covers_the_texts_the_server_sends():
         *(name for _, name in _RATINGS), *(stat[1] for stat in _IMPACT_STATS), *(stat[1] for stat in _COMPARE_STATS),
         "Move speed", "Equipped", "Unmatched",
         *(text for code, text in CHARACTER_UNAVAILABLE_MESSAGES.items() if code != "luajit_not_installed"),
-        PRICE_CHECK_RISK_NOTE, RESTART_MESSAGE, NOT_AN_ITEM_MESSAGE,
+        PRICE_CHECK_RISK_NOTE, RESTART_MESSAGE, NOT_AN_ITEM_MESSAGE, MOBALYTICS_BLOCKED_MESSAGE,
         _advice(50, None, None)["text"],
     }
     missing = [text for text in sorted(sent) if not any(p.fullmatch(text) for p in patterns)]

@@ -1,6 +1,6 @@
 # Path of Assistant (PoE 2 Assistant)
 
-> Open-source, local-first Path of Exile 2 build guide workspace, Path of Building 2 (PoB2) companion, and standalone MCP server with zero paid LLM API keys required.
+> Free, open-source AI chatbot for Path of Exile 2 that knows the player's character: import a Path of Building 2 (PoB2) build and ask about gear, skills, passives and game mechanics. Runs locally with no paid LLM API keys; also available as a standalone MCP server.
 
 - Website: https://pathofassistant.ariftahab.dev/
 - Free Browser PoE 2 Ctrl+C Item DPS Calculator: https://pathofassistant.ariftahab.dev/dps-calculator/
@@ -24,7 +24,7 @@ Path of Assistant (also known as PoE 2 Assistant) is a free, open-source, single
 ### Core Capabilities
 - **Authoritative Path of Building 2 (PoB2) Sync:** Imports PoB2 share codes, `pobb.in` links, and local PoB2 XML files with 1-click refresh. Reads PoB2's datamined `<PlayerStat>` and active `<Config>` values directly (DPS, Life, Energy Shield, Spirit, EHP, and resistances including the active Act resistance penalty and overcap).
 - **Visual Build Workspace:** Equipment Paperdoll with real `poe2wiki.net` item artwork, 3-column Skills & Support Gems grid, and an interactive Path of Exile 2 v1.0 Passive Skill Tree canvas. Any item, skill, gem, or passive node can be clicked or dragged directly into chat.
-- **Mobalytics Build Guide Inspector:** Imports `mobalytics.gg/poe-2/builds/...` build guides directly over HTTP with zero API keys required.
+- **Mobalytics Build Guides:** Reads the `.zip` a Mobalytics guide exports (or a `.build` file) and compares its gear, skills and supports with the character; the AI sees the chosen stage. Links to `mobalytics.gg/poe-2/builds/...` can be read only while Mobalytics allows automated requests, which it currently blocks.
 - **Deterministic Local PoE 2 Engines:** Exact BFS shortest-path passive tree routing, `Ctrl+C` in-game item DPS & resistance parser, and live `poe2wiki.net` MediaWiki/Cargo API queries.
 - **Zero Paid API Keys (9 Local CLIs):** Powered by the user's chosen local CLI runtime (`agy`, `codex`, `claude`, `opencode`, `cursor`, `copilot`, `qwen`, `amp`, or `goose`).
 - **In-Game Overlay (Windows, `backend/overlay_app.py`):** Always-on-top HUD over Path of Exile 2. `Ctrl+C` any item for an instant upgrade/sidegrade/downgrade verdict against equipped PoB2 gear, one-click "Should I equip this?" AI answer, and a rebindable show/hide key (default `"`) held only while the game or overlay is focused. Never reads game memory, injects code, or sends game input; reads only copied item text and Client.txt. After equipping an item in game the user can press "Equipped" on the card or tell the assistant so; the session's build is updated through PoB2's own calculation as a local change (PoB2's save file is not written; changes can be undone or replaced by a PoB2 refresh). When PoB2 character DPS is unavailable the card states the reason. The clipboard is read only while the PoE 2 window is in the foreground.

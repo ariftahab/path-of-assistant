@@ -4,7 +4,7 @@
 
 # Path of Assistant
 
-**Local-first Path of Exile 2 build workspace, Path of Building 2 companion & AI mechanics advisor.**
+**The AI chatbot for Path of Exile 2 that knows your build. Import it from Path of Building 2 and ask anything.**
 100% ToS-safe · Zero paid LLM API keys · Powered by 9 local AI CLIs + deterministic PoE 2 engines.
 
 <p>
@@ -166,8 +166,8 @@ Or follow [`SETUP.md`](SETUP.md) manually (Windows, macOS, Linux) or [`mcp-setup
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <strong>Visual Workspace &amp; Mobalytics Inspector</strong><br />
-      Equipment Paperdoll with visual rune sockets &amp; real <code>poe2wiki.net</code> artwork, 3-column Skills Grid, Passive Tree canvas, Mobalytics build inspector, and isolated SQLite Build Environments with persistent memory.
+      <strong>Visual Workspace</strong><br />
+      Equipment Paperdoll with visual rune sockets &amp; real <code>poe2wiki.net</code> artwork, 3-column Skills Grid, Passive Tree canvas, and isolated SQLite Build Environments with persistent memory.
     </td>
     <td width="50%" valign="top">
       <strong>Deterministic Local PoE 2 Engines</strong><br />
@@ -286,7 +286,8 @@ path-of-assistant/
 
 - **[Path of Building Community (PoE 2)](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2)** — Passive Skill Tree data (`tree.json`), PoB2 XML/share-code format, and headless calculation engine.
 - **[PoE 2 Wiki (`poe2wiki.net`)](https://www.poe2wiki.net)** — Community-maintained MediaWiki & Cargo API and item/gem artwork.
-- **[pobb.in](https://pobb.in)** & **[Mobalytics](https://mobalytics.gg/poe-2)** — Supported build link sources.
+- **[pobb.in](https://pobb.in)** — Supported build link source.
+- **[Mobalytics](https://mobalytics.gg/poe-2)** — Build guides, added as the `.zip` the site exports. Its links can be read only while Mobalytics allows automated requests, which it currently blocks.
 
 <p align="center">
   <br />

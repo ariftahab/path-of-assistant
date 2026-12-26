@@ -58,7 +58,7 @@ from app.item_translate import (
 from app.item_upgrades import find_upgrades
 from app.item_value import assess_item, price_spec
 from app.passive_respec import MAX_POINTS, passive_respec, remember_for_chat
-from app.mobalytics_parser import fetch_and_parse_mobalytics_build
+from app.mobalytics_parser import MobalyticsBlockedError, fetch_and_parse_mobalytics_build
 from app.overlay_state import overlay_hub
 from app.passive_tree import get_passive_tree
 from app.pob_engine import installed_pob2_stamp, pob_engine
@@ -1032,6 +1032,8 @@ async def parse_mobalytics_endpoint(req: ParseMobalyticsRequest):
         build = await fetch_and_parse_mobalytics_build(req.url)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    except MobalyticsBlockedError as exc:  # word for word: the UI translates this message
+        raise HTTPException(status_code=502, detail=str(exc))
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Could not read the Mobalytics page: {exc}")
 
