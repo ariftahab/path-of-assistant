@@ -3,7 +3,7 @@
 > Free, open-source AI chatbot for Path of Exile 2 that knows the player's character: import a Path of Building 2 (PoB2) build and ask about gear, skills, passives and game mechanics. Runs locally with no paid LLM API keys; also available as a standalone MCP server.
 
 - Website: https://pathofassistant.ariftahab.dev/
-- Free Browser PoE 2 Ctrl+C Item DPS Calculator: https://pathofassistant.ariftahab.dev/dps-calculator/
+- Free Browser PoE 2 Weapon DPS Calculator (Ctrl+C paste, DPS at 20% quality, 10 game languages): https://pathofassistant.ariftahab.dev/dps-calculator/
 - Path of Building 2 (PoB2) AI Companion Guide: https://pathofassistant.ariftahab.dev/pob2-ai/
 - Path of Exile 2 MCP Server (18 Deterministic Tools): https://pathofassistant.ariftahab.dev/mcp/
 - 1-Minute Live Demo (YouTube): https://www.youtube.com/watch?v=Gkoc9WLpJpE
