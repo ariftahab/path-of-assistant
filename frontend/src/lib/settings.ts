@@ -35,12 +35,18 @@ export interface ApiKeySetting {
   base_url: string;
 }
 
+export interface OpenAiEndpointSetting {
+  vision_enabled: boolean;
+  num_ctx: number;
+}
+
 export interface AppSettings {
   cli: CliSetting;
   trade_price_check: PriceCheckSetting;
   open_in_app_window: boolean;
   /** One entry per CLI; absent until the server restarts after an update */
   api_keys?: Record<string, ApiKeySetting>;
+  openai_endpoint?: OpenAiEndpointSetting;
   ui_language?: UiLanguage;
 }
 
@@ -306,3 +312,9 @@ export const setApiKey = (cli: string, key: string | null, baseUrl: string) =>
 
 export const setCliModel = (cli: string, model: string) =>
   saveSettings({ cli_model: { cli, model } });
+
+export const setOllamaVision = (enabled: boolean) =>
+  saveSettings({ ollama_vision_enabled: enabled });
+
+export const setOllamaNumCtx = (numCtx: number) =>
+  saveSettings({ ollama_num_ctx: numCtx });

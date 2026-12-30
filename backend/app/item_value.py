@@ -207,10 +207,23 @@ def assess_item(item: dict[str, Any] | None) -> dict[str, Any] | None:
 
 
 # ---------------------------------------------------------------------------------------------
-# Price check (only after a click, and only while the user has the live price check on)
+# Price check (only when the user asks for one, and only while the live price check is on)
 # ---------------------------------------------------------------------------------------------
 _PRICE_SHARE = 0.9
-_MAX_PRICE_MODS = 4
+# A roll in the lowest quarter of its tiers adds nothing to the price
+_WORTHLESS_QUALITY = 0.25
+_DEFENCES = {
+    "armour": "min_armour", "evasion_rating": "min_evasion", "energy_shield": "min_energy_shield",
+    "runic_ward": "min_runic_ward", "spirit": "min_spirit",
+}
+# Mods the totals of a weapon or armour piece already count: another mix with the same total is worth the same
+_IN_DPS = re.compile(r"^adds \d+ to \d+ \w+ damage$|increased (?:physical damage|attack speed)$")
+_DEFENCE = r"(?:armour|evasion(?: rating)?|(?:maximum )?energy shield|(?:maximum )?runic ward|spirit)"
+_IN_DEFENCES = re.compile(rf"^(?:\+\d+ to|\d+% increased) {_DEFENCE}(?:(?:, | and |, and ){_DEFENCE})*$")
+# Rolls of a unique where a higher number is worse, or may be
+_HIGHER_IS_WORSE = re.compile(r"\breduced\b|\bless\b|^-|^lose\b", re.IGNORECASE)
+# Text that stays one argument in any shell: no quotes, $, backtick or backslash. An item can come from a stranger
+_SHELL_SAFE = re.compile(r"[\w +%.,:'()/-]+")
 
 
 def _loosened(line: str) -> str:
@@ -218,32 +231,78 @@ def _loosened(line: str) -> str:
     return re.sub(r"\d+", lambda n: str(math.floor(int(n[0]) * _PRICE_SHARE)) if int(n[0]) >= 10 else n[0], line)
 
 
-def price_spec(item: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any] | None:
-    """A trade search for items like this one: the mods that suit its best build, or an attack weapon's DPS.
-
-    ``parsed`` is the item parser's result for the same (English) text.
-    """
-    if _is_unique(item):
-        name = parsed.get("name")
-        return {"item_name": name, "rarity": "unique"} if name else None
-    category = parsed.get("item_class")
-    if not category:
-        return None
-    spec: dict[str, Any] = {"category": category, "rarity": "nonunique"}
+def _totals(item: dict[str, Any], parsed: dict[str, Any]) -> tuple[dict[str, int], re.Pattern[str] | None]:
+    """The DPS or defences to ask for, and the mods they already count."""
     if _kind(item) == "weapon":
         dps = parsed.get("dps") or {}
         total = float(dps.get("total_dps") or 0)
+        found = {"min_dps": total}
         for key, name in (("physical_dps", "min_pdps"), ("elemental_dps", "min_edps")):
             if total and float(dps.get(key) or 0) >= total * 0.8:
-                return {**spec, name: math.floor(float(dps[key]) * _PRICE_SHARE)}
-        if total:
-            return {**spec, "min_dps": math.floor(total * _PRICE_SHARE)}
-    value = assess_item(item)
-    if not value:
+                found = {name: float(dps[key])}
+        counted = _IN_DPS
+    else:
+        defences = parsed.get("defences") or {}
+        found = {name: float(defences.get(key) or 0) for key, name in _DEFENCES.items()}
+        counted = _IN_DEFENCES
+    totals = {name: math.floor(value * _PRICE_SHARE) for name, value in found.items() if value}
+    return totals, counted if totals else None
+
+
+def price_spec(item: dict[str, Any], parsed: dict[str, Any]) -> dict[str, Any] | None:
+    """A trade search for items at least as good as this one, for ``trade_price.price_similar``.
+
+    Every mod somebody would pay for is in it, the most valuable first: a search for one or two of them finds the
+    worst item that happens to have them. ``parsed`` is the item parser's result for the same (English) text.
+    """
+    name, category, base = parsed.get("name"), parsed.get("item_class"), parsed.get("base_type")
+    spec: dict[str, Any] = {
+        "similar": True, "status": "securable", "corrupted": "corrupted" in (parsed.get("properties") or {}),
+    }
+    lines = list(item.get("explicits") or [])
+    if _is_unique(item):
+        # As rolled: 10% can be most of a unique's range, and a top roll is often worth several times an average one
+        rolls = [line for line in lines if re.search(r"\d", line) and not _HIGHER_IS_WORSE.search(line)]
+        named = {"item_name": name, "rarity": "unique", **({"base_type": base} if base and base != name else {})}
+        return {**spec, **named, **({"stats": rolls} if rolls else {})} if name else None
+    if not category or not (lines or _kind(item) == "weapon"):
         return None
-    mods = _judged_mods(item)
-    builds = (*value["fits"], "any")
-    wanted = [(max(m["use"].get(b, 0.0) for b in builds), m) for m in mods if m["share"]]
-    wanted = sorted((w for w in wanted if w[0]), key=lambda w: -w[0])[:_MAX_PRICE_MODS]
-    stats = [_loosened(line) for _, m in wanted for line in m["lines"]]
-    return {**spec, "stats": stats} if stats else None
+
+    totals, counted = _totals(item, parsed)
+    spec = {**spec, "category": category, "rarity": "nonunique", **totals}
+    if not totals and str(item.get("rarity") or "").upper() == "RARE" and base:
+        spec["base_type"] = base  # Its implicit; a magic item's base cannot be told from its name
+    builds = (assess_item(item) or {}).get("fits")
+    ranked = []
+    for mod in _judged_mods(item):
+        wanted = [ln for ln in mod["lines"] if not _FILLER.search(ln.lower()) and not (counted and counted.search(ln.lower()))]
+        # The main mod of another build counts too: +1 to Minion Skills sells a ring with Life and resistances
+        worth = max(
+            (w for build, w in mod["use"].items() if not builds or mod["main"] or build in (*builds, "any")), default=0.0
+        )
+        if wanted:
+            ranked.append(((worth, mod["main"], mod["good"], 1.0 if mod["quality"] is None else mod["quality"]), wanted))
+    paid_for = [entry for entry in ranked if entry[0][-1] > _WORTHLESS_QUALITY]
+    # Never down to a single mod: that finds the worst item that has it
+    ranked = sorted(paid_for if totals or len(paid_for) > 1 else ranked, key=lambda entry: entry[0], reverse=True)
+    stats = [_loosened(line) for _, wanted in ranked for line in wanted]
+    return {**spec, **({"stats": stats} if stats else {})} if stats or totals else None
+
+
+def price_arguments(spec: dict[str, Any]) -> str:
+    """``price_spec`` as the arguments of ``poe2_tool.py trade-price``, for the model to run in a shell.
+
+    A mod with a character that could end the argument is left out; a name with one gives "".
+    """
+    if not all(_SHELL_SAFE.fullmatch(value) for value in spec.values() if isinstance(value, str)):
+        return ""
+    out = ["--similar"]
+    for key, value in spec.items():
+        flag = {"item_name": "name", "base_type": "base"}.get(key, key.replace("_", "-"))
+        if key == "corrupted":
+            out.append(f"--corrupted {'yes' if value else 'no'}")
+        elif key == "stats":
+            out += [f'--stat "{line}"' for line in value if _SHELL_SAFE.fullmatch(line)]
+        elif key != "similar":
+            out.append(f'--{flag} "{value}"' if isinstance(value, str) else f"--{flag} {value}")
+    return " ".join(out)

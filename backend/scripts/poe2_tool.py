@@ -78,7 +78,7 @@ from app.item_trial import try_item
 from app.skill_trial import spirit_skills, try_skill
 from app.support_advice import MAX_TIER, support_advice
 from app.tools.trade import EQUIPMENT_FILTERS, STAT_TYPE_ALIASES, STAT_TYPES, build_trade_search_link
-from app.tools.trade_price import price_check
+from app.tools.trade_price import price_check, price_similar
 from app.build_check import build_check
 from app.build_mechanics import explain_conditions
 from app.tools.wiki import (
@@ -276,6 +276,11 @@ def main() -> None:
             help="securable = instant buyout only; available (default) = buyout + in person",
         )
 
+    p_tp.add_argument(
+        "--similar", action="store_true",
+        help="The --stat mods are ALL those of one item, the most valuable first: finds items at least as good, and "
+        "searches again with the best mods only when hardly any is for sale",
+    )
     p_tr.add_argument("--id", dest="build_id", default=None, help="PoB2 build id: weigh the mods of --slot for this build")
     p_tr.add_argument(
         "--resistances-optional", action="store_true",
@@ -440,7 +445,7 @@ def main() -> None:
             if key in spec:
                 spec[key] = [split_stat_type(raw) for raw in spec[key]]
         if args.cmd == "trade-price":
-            out = asyncio.run(price_check(spec))
+            out = asyncio.run((price_similar if spec.pop("similar", False) else price_check)(spec))
         elif args.build_id and args.slot:
             try:
                 out = asyncio.run(build_trade_link(args.build_id, args.slot, spec, build_trade_search_link))

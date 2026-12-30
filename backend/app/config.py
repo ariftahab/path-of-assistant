@@ -14,6 +14,7 @@ CliProvider = Literal[
     "qwen",
     "amp",
     "goose",
+    "ollama",
 ]
 
 
@@ -88,6 +89,17 @@ class Settings(BaseSettings):
     goose_auto_model: str = ""
     goose_deep_model: str = ""
 
+    # Built-in Ollama / OpenAI-compatible HTTP provider (no bridge CLI needed).
+    # Works with Ollama (native /api/chat with num_ctx) and any OpenAI-compatible endpoint.
+    ollama_base_url: str = "http://127.0.0.1:11434/v1"
+    ollama_api_key: str = ""
+    ollama_fast_model: str = "qwen3:4b"
+    ollama_auto_model: str = "qwen3:8b"
+    ollama_deep_model: str = "qwen3:14b"
+    ollama_num_ctx: int = 32768
+    ollama_vision_enabled: bool = False
+    ollama_timeout_seconds: int = 180
+
     # Optional external services
     redis_url: str = ""
     tavily_api_key: str = ""
@@ -141,6 +153,7 @@ class Settings(BaseSettings):
             "qwen": self.qwen_bin,
             "amp": self.amp_bin,
             "goose": self.goose_bin,
+            "ollama": "",
         }[provider]
 
     def active_cli_models(self) -> dict[str, str]:
@@ -157,6 +170,7 @@ class Settings(BaseSettings):
             "qwen": (self.qwen_fast_model, self.qwen_auto_model, self.qwen_deep_model),
             "amp": (self.amp_fast_model, self.amp_auto_model, self.amp_deep_model),
             "goose": (self.goose_fast_model, self.goose_auto_model, self.goose_deep_model),
+            "ollama": (self.ollama_fast_model, self.ollama_auto_model, self.ollama_deep_model),
         }
         fast, auto, deep = model_map[provider]
         return {"fast": fast, "auto": auto, "deep": deep}
@@ -167,6 +181,8 @@ class Settings(BaseSettings):
     def cli_timeout_for(self, provider: str) -> int:
         if provider == "agy":
             return self.agy_timeout_seconds
+        if provider == "ollama":
+            return self.ollama_timeout_seconds
         return self.cli_timeout_seconds
 
 

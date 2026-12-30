@@ -111,11 +111,18 @@ export default function ItemValueSection({ value, rawText }: ItemValueSectionPro
                 n: price.price.listings,
               })}
               {price.reliability?.low_confidence && (
-                <span className="block text-amber-200">{t("value.price_unsure")}</span>
+                <span className="block text-amber-200">
+                  {t(price.better_from ? "value.price_rough" : "value.price_unsure")}
+                </span>
               )}
             </>
           ) : (
             t("value.price_none")
+          )}
+          {price.better_from && (
+            <span className="block">
+              {t("value.price_better", { price: amount(price.better_from.amount, price.better_from.currency) })}
+            </span>
           )}
           <span className="block text-[10px] text-[#8a7671]">{t("value.price_note")}</span>
         </div>

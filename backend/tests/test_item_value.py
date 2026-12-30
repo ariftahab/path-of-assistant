@@ -4,8 +4,8 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 
-from app import main
-from app.item_value import assess_item, price_spec
+from app import agent, main
+from app.item_value import assess_item, price_arguments, price_spec
 from app.pob_engine import PobEngine, find_pob2_install, pob_engine
 
 
@@ -117,7 +117,46 @@ def test_price_search_asks_for_the_mods_that_fit_a_bit_below_their_rolls():
     assert spec["category"] == "Staves"
     assert spec["rarity"] == "nonunique"
     # The skill level stays: +4 is another item
-    assert spec["stats"][:2] == ["58% more Spell Damage", "+5 to Level of all Spell Skills"]
+    assert set(spec["stats"][:2]) == {"58% more Spell Damage", "+5 to Level of all Spell Skills"}
+    assert spec["corrupted"] is False
+
+
+AMULET_MODS = [
+    *_family("Suffix", "Minion", *(f"+{n} to Level of all Minion Skills" for n in (3, 2, 1))),
+    *_family("Prefix", "Spirit", "+(47-50) to Spirit", "+(43-46) to Spirit", "+(38-42) to Spirit", "+(34-37) to Spirit", "+(30-33) to Spirit"),
+    *_family("Suffix", "Lightning", "+(41-45)% to Lightning Resistance", "+(36-40)% to Lightning Resistance"),
+    *_family("Prefix", "Mana", *(f"+({n}-{n + 9}) to maximum Mana" for n in range(150, 0, -10))),
+]
+
+
+def test_price_search_keeps_middling_tiers_of_mods_buyers_pay_for():
+    # +35 Spirit and +1 Minion Skills are not top tiers, yet they are the price of this amulet; +13 Mana is not
+    item = _item(["+35 to Spirit", "+1 to Level of all Minion Skills", "+40% to Lightning Resistance", "+13 to maximum Mana"],
+                 mods=AMULET_MODS, type="Amulet", weapon=False, tags=["amulet"])
+    spec = price_spec(item, {"item_class": "Amulets", "base_type": "Solar Amulet", "properties": {"corrupted": True}})
+    assert spec["stats"] == ["+1 to Level of all Minion Skills", "+31 to Spirit", "+36% to Lightning Resistance"]
+    assert spec["base_type"] == "Solar Amulet" and spec["corrupted"] is True
+    assert price_arguments(spec) == (
+        '--similar --status "securable" --corrupted yes --category "Amulets" --rarity "nonunique" --base "Solar Amulet" '
+        '--stat "+1 to Level of all Minion Skills" --stat "+31 to Spirit" --stat "+36% to Lightning Resistance"'
+    )
+
+
+@pytest.mark.parametrize("bad", ['+5 to Strength" ; calc "', "+5 to $(calc)", "+5 to `calc`", "+5 to Strength\\", "+5 to\nStrength", "+5 to \u201dx"])
+def test_item_text_cannot_leave_its_argument_in_the_shell(bad):
+    # The model runs these arguments as they are, and the item text may come from someone else
+    spec = {"category": "Rings", "stats": [bad, "+60 to maximum Life"]}
+    assert price_arguments(spec) == '--similar --category "Rings" --stat "+60 to maximum Life"'
+    assert price_arguments({"item_name": bad, "rarity": "unique"}) == ""
+
+
+def test_price_search_of_armour_asks_for_its_defences_as_totals():
+    item = _item(["+44 to maximum Energy Shield", "141% increased Evasion and Energy Shield", "+90 to maximum Life",
+                  "35% reduced Attribute Requirements"], mods=[], type="Gloves", weapon=False, tags=["gloves"], rarity="RARE")
+    spec = price_spec(item, {"item_class": "Gloves", "base_type": "Silk Gloves", "defences": {"evasion_rating": 210.0, "energy_shield": 72.0}})
+    assert (spec["min_evasion"], spec["min_energy_shield"]) == (189, 64)
+    # Another base with the same defences is as good, and the defence mods are in the totals
+    assert "base_type" not in spec and spec["stats"] == ["+81 to maximum Life"]
 
 
 def test_price_search_of_an_attack_weapon_uses_its_dps():
@@ -128,9 +167,12 @@ def test_price_search_of_an_attack_weapon_uses_its_dps():
     assert "stats" not in spec
 
 
-def test_price_search_of_a_unique_uses_its_name():
-    spec = price_spec(_item(["x"], rarity="UNIQUE"), {"name": "Greentusk", "base_type": "Arced Blade", "item_class": "Bows"})
-    assert spec == {"item_name": "Greentusk", "rarity": "unique"}
+def test_price_search_of_a_unique_uses_its_name_and_rolls():
+    item = _item(["280% increased Amount Recovered", "51% reduced maximum Charges", "Feral"], rarity="UNIQUE")
+    spec = price_spec(item, {"name": "Greentusk", "base_type": "Arced Blade", "item_class": "Bows"})
+    assert (spec["item_name"], spec["base_type"], spec["rarity"]) == ("Greentusk", "Arced Blade", "unique")
+    # The roll itself: 280% can cost several times what 252% does. Fewer charges are worse, so that is no minimum
+    assert spec["stats"] == ["280% increased Amount Recovered"]
 
 
 STAFF_TEXT = """Item Class: Staves
@@ -163,7 +205,7 @@ def test_price_endpoint_sends_nothing_while_the_price_check_is_off(monkeypatch):
     async def never(spec):
         raise AssertionError("no price check while it is off")
 
-    monkeypatch.setattr(main, "price_check", never)
+    monkeypatch.setattr(main, "price_similar", never)
     res = TestClient(main.app).post("/api/overlay/item-price", json={"raw_text": STAFF_TEXT})
     assert res.json()["error"] == "price_check_disabled"
 
@@ -176,11 +218,32 @@ def test_price_endpoint_prices_the_copied_item(monkeypatch):
         return {"url": "https://t", "total": 3, "price": {"median": 5, "currency": "divine"}, "disclosure": "d"}
 
     monkeypatch.setattr(main, "price_check_enabled", lambda: True)
-    monkeypatch.setattr(main, "price_check", fake)
+    monkeypatch.setattr(main, "price_similar", fake)
     monkeypatch.setattr(pob_engine, "item_mods", lambda text: _item(["65% more Spell Damage"]))
     res = TestClient(main.app).post("/api/overlay/item-price", json={"raw_text": STAFF_TEXT})
     assert res.json()["price"]["median"] == 5
     assert asked[0]["stats"] == ["58% more Spell Damage"]
+
+
+def test_chat_gets_the_price_search_ready_to_run(monkeypatch):
+    monkeypatch.setattr(pob_engine, "item_mods", lambda text: _item(["65% more Spell Damage", "45% increased Cast Speed"]))
+    block = agent._format_price_block([STAFF_TEXT])
+    assert '- Doom Call: `trade-price --similar --status "securable" --corrupted no --category "Staves"' in block
+    assert '--base "Ashen Staff" --stat "58% more Spell Damage" --stat "40% increased Cast Speed"`' in block
+    monkeypatch.setattr(pob_engine, "item_mods", lambda text: None)
+    assert agent._format_price_block([STAFF_TEXT]) == ""
+
+
+def test_price_endpoint_shows_worse_items_as_unsure_when_nothing_as_good_is_for_sale(monkeypatch):
+    async def fake(spec):
+        return {"total": 0, "price": None, "url": "https://strict", "with_fewer_mods": {
+            "total": 9, "price": {"median": 5, "currency": "divine"}, "url": "https://wider", "reliability": {"low_confidence": False}}}
+
+    monkeypatch.setattr(main, "price_check_enabled", lambda: True)
+    monkeypatch.setattr(main, "price_similar", fake)
+    monkeypatch.setattr(pob_engine, "item_mods", lambda text: _item(["65% more Spell Damage"]))
+    out = TestClient(main.app).post("/api/overlay/item-price", json={"raw_text": STAFF_TEXT}).json()
+    assert out["url"] == "https://wider" and out["reliability"]["low_confidence"] is True
 
 
 @pytest.mark.skipif(find_pob2_install() is None, reason="Path of Building 2 is not installed")
@@ -194,3 +257,20 @@ def test_real_pob2_install_lists_the_mods_of_an_item_without_a_build():
     assert "65% more Spell Damage" in item["explicits"]
     assert any("more Spell Damage" in line for mod in item["mods"] for line in mod["lines"])
     assert assess_item(item)["fits"] == ["spell"]
+
+
+@pytest.mark.parametrize("closest", [{"median": 4, "currency": "chaos"}, None])
+def test_price_endpoint_shows_far_better_items_only_as_a_ceiling(monkeypatch, closest):
+    async def fake(spec):
+        return {
+            "price": {"median": 60, "currency": "divine"}, "cheapest_price": {"amount": 15, "currency": "divine"},
+            "much_better_mods": ["+1 to Level of all Minion Skills"], "reliability": {"low_confidence": False},
+            "with_fewer_mods": {"price": closest, "cheapest_price": None, "reliability": {"low_confidence": False}},
+        }
+
+    monkeypatch.setattr(main, "price_check_enabled", lambda: True)
+    monkeypatch.setattr(main, "price_similar", fake)
+    monkeypatch.setattr(pob_engine, "item_mods", lambda text: _item(["65% more Spell Damage"]))
+    out = TestClient(main.app).post("/api/overlay/item-price", json={"raw_text": STAFF_TEXT}).json()
+    assert out["price"] == closest and out["better_from"] == {"amount": 15, "currency": "divine"}
+    assert closest is None or out["reliability"]["low_confidence"] is True

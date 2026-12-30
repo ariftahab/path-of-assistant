@@ -35,6 +35,10 @@ PRICE_CHECK_RISK_NOTE = (
 OPEN_IN_APP_WINDOW_KEY = "open_in_app_window"
 SELECTED_MODELS_KEY = "selected_models"
 UI_LANGUAGE_KEY = "ui_language"
+OLLAMA_VISION_KEY = "ollama_vision_enabled"
+OLLAMA_NUM_CTX_KEY = "ollama_num_ctx"
+MIN_NUM_CTX = 2048
+MAX_NUM_CTX = 1_048_576
 
 UiLanguage = Literal["en", "tr", "de", "fr", "es", "pt", "ru", "ja", "ko", "zh-TW"]
 
@@ -48,6 +52,7 @@ CLI_LABELS = {
     "qwen": "Qwen Code",
     "amp": "Amp",
     "goose": "Goose",
+    "ollama": "Ollama / OpenAI-compatible",
 }
 _MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+\[\]-]{0,119}")
 
@@ -95,9 +100,17 @@ def apply_saved_cli_choices() -> None:
     if fallback == "" or fallback in get_args(CliProvider):
         settings.cli_fallback_provider = fallback
     settings.selected_models = _saved_models(saved)
+    vision = saved.get(OLLAMA_VISION_KEY)
+    if isinstance(vision, bool):
+        settings.ollama_vision_enabled = vision
+    num_ctx = saved.get(OLLAMA_NUM_CTX_KEY)
+    if isinstance(num_ctx, int) and not isinstance(num_ctx, bool) and MIN_NUM_CTX <= num_ctx <= MAX_NUM_CTX:
+        settings.ollama_num_ctx = num_ctx
 
 
 def _cli_installed(provider: str) -> bool:
+    if provider == "ollama":
+        return True
     return bool(shutil.which(get_settings().cli_bin_for(provider)))
 
 
@@ -157,6 +170,10 @@ def current_settings() -> dict[str, Any]:
             ],
         },
         "api_keys": api_key_status(),
+        "openai_endpoint": {
+            "vision_enabled": bool(settings.ollama_vision_enabled),
+            "num_ctx": int(settings.ollama_num_ctx),
+        },
         "open_in_app_window": open_in_app_window if isinstance(open_in_app_window, bool) else True,
         "ui_language": ui_language(),
     }
@@ -190,6 +207,15 @@ class SettingsPatch(BaseModel):
     cli_fallback_provider: CliProvider | Literal[""] | None = None  # "" = no fallback
     cli_model: CliModelChoice | None = None
     api_key: ApiKeyPatch | None = None
+    ollama_vision_enabled: bool | None = None
+    ollama_num_ctx: int | None = None
+
+    @field_validator("ollama_num_ctx")
+    @classmethod
+    def _valid_num_ctx(cls, value: int | None) -> int | None:
+        if value is not None and not (MIN_NUM_CTX <= value <= MAX_NUM_CTX):
+            raise ValueError(f"Max context window must be between {MIN_NUM_CTX} and {MAX_NUM_CTX}.")
+        return value
 
 
 @router.get("/api/settings")
@@ -237,6 +263,20 @@ async def update_settings_endpoint(patch: SettingsPatch) -> dict[str, Any]:
         # The key has its own quota and models
         forget_quota_cooldowns(cli)
         forget_account_models(cli)
+    if patch.ollama_vision_enabled is not None:
+        try:
+            save_setting(OLLAMA_VISION_KEY, patch.ollama_vision_enabled)
+        except OSError as exc:
+            raise HTTPException(status_code=500, detail=f"Could not save the setting: {exc}")
+        finally:
+            apply_saved_cli_choices()
+    if patch.ollama_num_ctx is not None:
+        try:
+            save_setting(OLLAMA_NUM_CTX_KEY, patch.ollama_num_ctx)
+        except OSError as exc:
+            raise HTTPException(status_code=500, detail=f"Could not save the setting: {exc}")
+        finally:
+            apply_saved_cli_choices()
     cli_changes = _cli_changes(patch)
     if cli_changes:
         try:

@@ -45,6 +45,8 @@ SUPPORT: dict[str, KeySupport] = {
     "amp": KeySupport("Amp", "AMP_API_KEY"),
     # The provider itself is the one chosen in `goose configure`
     "goose": KeySupport("Goose", "GOOSE_PROVIDER__API_KEY", url_env="GOOSE_PROVIDER__HOST"),
+    # Built-in HTTP provider: works with Ollama and any OpenAI-compatible endpoint
+    "ollama": KeySupport("OpenAI-compatible / Ollama", "OLLAMA_API_KEY", url_env="OLLAMA_BASE_URL", url_has_v1=True),
 }
 
 

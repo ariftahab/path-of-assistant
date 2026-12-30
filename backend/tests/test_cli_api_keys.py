@@ -32,7 +32,7 @@ def test_every_cli_takes_a_key():
     assert set(SUPPORT) == set(get_args(CliProvider))
 
 
-@pytest.mark.parametrize("cli", get_args(CliProvider))
+@pytest.mark.parametrize("cli", [c for c in get_args(CliProvider) if c != "ollama"])
 def test_the_cli_is_started_with_its_key_only_while_one_is_saved(client, monkeypatch, cli):
     started = {}
 

@@ -30,6 +30,7 @@ import contextlib
 import json
 import math
 import os
+import re
 import statistics
 import time
 import uuid
@@ -60,6 +61,12 @@ BLOCK_BACKOFF_SECONDS = 5 * 60
 REQUEST_TIMEOUT_SECONDS = 15.0
 MIN_LISTINGS_FOR_CONFIDENCE = 5
 MAIN_CURRENCY_MIN_SHARE = 0.6
+# With this many matches the 20 cheapest are only the worst items that pass the filters
+TOO_BROAD_LISTINGS = 1000
+# How many of an item's mods the second search of price_similar keeps
+WIDER_MODS = 3
+# Listings with this many times the roll of a mod are another class of item: +3 to a skill level is not a dear +1
+MUCH_BETTER = 1.5
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 STATE_PATH = BACKEND_DIR / "data" / "trade_price_state.json"
 LOCK_TIMEOUT_SECONDS = 20.0
@@ -400,6 +407,57 @@ async def _process_lock(guard: RateGuard) -> AsyncIterator[None]:
                 lock.unlink()
 
 
+# The API marks game terms: '[Resistances|Fire Resistance]', '[Cold]'
+_MARKUP_RE = re.compile(r"\[(?:[^\]|]*\|)?([^\]|]*)\]")
+
+
+def _mod_lines(item: dict[str, Any]) -> list[str]:
+    """The mods of a listed item as the game prints them, with the source of any that is not an explicit."""
+    lines = []
+    for key, mods in item.items():
+        if not key.endswith("Mods") or not isinstance(mods, list):
+            continue
+        source = "" if key == "explicitMods" else f" ({key[:-4]})"
+        for mod in mods:
+            text = mod.get("description") if isinstance(mod, dict) else mod
+            if isinstance(text, str):
+                lines.append(_MARKUP_RE.sub(r"\1", text).replace("\n", " / ") + source)
+    return lines
+
+
+_NUMBER_RE = re.compile(r"\d+(?:\.\d+)?")
+
+
+def _roll(line: str) -> tuple[str, float]:
+    """A mod line without its numbers, to compare it by, and their sum."""
+    return _NUMBER_RE.sub("#", line).strip().lower(), sum(float(n) for n in _NUMBER_RE.findall(line))
+
+
+def _much_better_mods(stats: list[Any], listings: list[dict[str, Any]]) -> dict[str, float]:
+    """The searched mods that every listing has at a far higher roll, with the value that was searched for."""
+    rolls = [dict(_roll(part) for line in entry.get("mods") or [] for part in line.split(" / ")) for entry in listings]
+    found = {}
+    for stat in stats:
+        text, asked = _roll(_mod_text(stat))
+        if rolls and asked > 0 and all(listed.get(text, 0) >= asked * MUCH_BETTER for listed in rolls):
+            found[_mod_text(stat)] = asked
+    return found
+
+
+def _currency_order(prices: list[tuple[float, str]]) -> list[str]:
+    """What the listings say about the currencies: the trade site sorts them by value, cheapest first."""
+    least: dict[tuple[str, str], float] = {}
+    for i, (amount, currency) in enumerate(prices):
+        for later_amount, later in prices[i + 1:]:
+            if later != currency and later_amount > 0:
+                pair = (later, currency)
+                least[pair] = max(least.get(pair, 0.0), amount / later_amount)
+    return [
+        f"1 {dear} is worth at least {_fmt_amount(math.floor(rate * 10) / 10)} {cheap}"
+        for (dear, cheap), rate in least.items() if rate > 1
+    ]
+
+
 def summarize_listings(items: list[dict[str, Any]], total: int, partial: bool = False) -> dict[str, Any]:
     """Cheapest listing and the median asking price among the cheapest listings (asking prices, not sales).
 
@@ -409,6 +467,7 @@ def summarize_listings(items: list[dict[str, Any]], total: int, partial: bool = 
     cheapest = []
     first: tuple[float, str] | None = None
     read = 0
+    in_order: list[tuple[float, str]] = []
     for it in items:
         if not isinstance(it, dict):
             continue
@@ -421,6 +480,7 @@ def summarize_listings(items: list[dict[str, Any]], total: int, partial: bool = 
         if not currency:
             continue
         read += 1
+        in_order.append((amount, currency))
         if first is None:
             first = (amount, currency)
         by_currency.setdefault(currency, []).append(amount)
@@ -431,6 +491,7 @@ def summarize_listings(items: list[dict[str, Any]], total: int, partial: bool = 
                 "price": f"{_fmt_amount(amount)} {currency}",
                 "item": name,
                 "listed": (it.get("listing") or {}).get("indexed"),
+                **({"mods": mods} if (mods := _mod_lines(item)) else {}),
             })
     matched = "10,000+" if total >= 10000 else str(total)  # the search API stops counting at 10,000
     if first is None:
@@ -486,8 +547,25 @@ def summarize_listings(items: list[dict[str, Any]], total: int, partial: bool = 
         )
     if partial:
         summary += " Partial: not all of the cheapest listings could be read."
+    order = _currency_order(in_order)
     return {"summary": summary, "total": total, "price": price, "cheapest_price": cheapest_price,
-            "other_currencies": others, "cheapest": cheapest, "reliability": reliability}
+            "other_currencies": others, **({"currency_order": order} if order else {}),
+            "cheapest": cheapest, "reliability": reliability}
+
+
+def _flag_too_broad(summary: dict[str, Any], query: dict[str, Any]) -> None:
+    """Say so when a search by mods or category matches so much that its cheapest listings mean nothing.
+
+    Not for a unique or a plain base, where every match is the thing asked for.
+    """
+    by_mods = query.get("stats") or "equipment_filters" in (query.get("filters") or {}) or not query.get("type")
+    if summary["total"] < TOO_BROAD_LISTINGS or query.get("name") or not by_mods:
+        return
+    summary["reliability"]["too_broad"] = True
+    summary["summary"] += (
+        " Too broad: these are the worst of all items that pass the filters, so this is not the price of a "
+        "particular item with more or better mods."
+    )
 
 
 def _fmt_amount(value: float) -> float | int:
@@ -670,11 +748,12 @@ async def price_check(
         refusal = _refusal(link, data)
         if refusal:
             return refusal
-        keys = [spec_key, json.dumps([link["league"], link["query"]], sort_keys=True)]
+        # The same query says something else for one item than for a search by a few mods (``_flag_too_broad``)
+        keys = [spec_key, json.dumps([link["league"], link["query"], bool(spec.get("similar"))], sort_keys=True)]
         async with _lock, _process_lock(guard):
             guard.load()
             try:
-                return await _locked_price_check(link, keys, client, guard)
+                return await _locked_price_check(link, keys, client, guard, bool(spec.get("similar")))
             finally:
                 guard.save()
     except LockBusy:
@@ -758,7 +837,7 @@ async def _request(
 
 
 async def _locked_price_check(
-    link: dict[str, Any], keys: list[str], client: httpx.AsyncClient | None, guard: RateGuard
+    link: dict[str, Any], keys: list[str], client: httpx.AsyncClient | None, guard: RateGuard, similar: bool = False
 ) -> dict[str, Any]:
     early = _before_sending(guard, keys, link)
     if early:
@@ -815,9 +894,86 @@ async def _locked_price_check(
         if own_client:
             await client.aclose()
 
+    summary = summarize_listings(items, total, partial=partial)
+    if not similar:  # Thousands of items at least as good as this one do say that it is cheap
+        _flag_too_broad(summary, link["query"]["query"])
     return remember({
         **base,
-        **summarize_listings(items, total, partial=partial),
+        **summary,
         "note": "Asking prices of live listings (instant buyout / in person), cheapest first; not completed sales.",
         "disclosure": DISCLOSURE,
     })
+
+
+def _searched(stat: Any) -> str:
+    most = stat.get("max") if isinstance(stat, dict) else None
+    return _mod_text(stat) + (f" (at most {_fmt_amount(most)})" if most is not None else "")
+
+
+def _mod_text(stat: Any) -> str:
+    return str(stat.get("text") or "") if isinstance(stat, dict) else str(stat)
+
+
+def _asks_no_less(one: dict[str, Any], other: dict[str, Any]) -> bool:
+    """Whether the cheapest listing of ``one`` asks at least that of ``other``; False across currencies."""
+    a, b = one.get("cheapest_price"), other.get("cheapest_price")
+    return bool(a and b) and a["currency"] == b["currency"] and a["amount"] >= b["amount"]
+
+
+def _capped(stat: Any, better: dict[str, float]) -> bool:
+    """Whether the second search can ask for a roll like the item's: a mod with one number, as a plain line."""
+    return isinstance(stat, str) and stat in better and len(_NUMBER_RE.findall(stat)) == 1
+
+
+async def price_similar(spec: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
+    """Price-check one item: ``spec`` asks for all it has (``item_value.price_spec``), ``stats`` best mod first.
+
+    Whatever passes is at least as good, so its cheapest listings are the most this item sells for. When hardly
+    any does, ``with_fewer_mods`` has a second search for the best mods only: those items are worse, so this one
+    is worth more than they ask. The same when the listings are of another class (``much_better_mods``): the second
+    search then leaves out such rolls. A unique always gets it, for any copy: which roll matters differs from one to
+    the next. A mod the trade site does not know is left out.
+    """
+    spec = {**spec, "similar": True}
+    unique = bool(spec.get("item_name"))
+    has_totals = any(key.startswith("min_") for key in spec)
+    left_out: list[str] = []
+    result = await price_check(spec, **kwargs)
+    while result.get("error") in ("unresolved_filters", "fuzzy_filters"):  # nothing was sent
+        unknown = {str(u).removeprefix("stat: ") for u in result.get("unresolved") or []}
+        unknown |= {f["requested"] for f in result.get("fuzzy") or []}
+        known = [stat for stat in spec.get("stats") or [] if _mod_text(stat) not in unknown]
+        if len(known) == len(spec.get("stats") or []) or not (known or unique or has_totals):
+            return result
+        left_out += [_mod_text(stat) for stat in spec["stats"] if stat not in known]
+        spec["stats"] = known
+        result = await price_check(spec, **kwargs)
+    if result.get("error"):
+        return result
+
+    stats = spec.get("stats") or []
+    result = {**result, "mods_searched": [_mod_text(s) for s in stats], **({"mods_left_out": left_out} if left_out else {})}
+    # With this many for sale their price is a ceiling that counts, however much better the cheapest ones are
+    few = result["total"] < LISTINGS_TO_READ
+    better = _much_better_mods(stats, result.get("cheapest") or []) if few and not unique else {}
+    if better:
+        result["much_better_mods"] = list(better)
+    # The mods that set those listings apart come first, so that they are not the ones left out
+    ranked = sorted(stats, key=lambda stat: _mod_text(stat) not in better)
+    fewer = [] if unique else ranked[: min(WIDER_MODS, len(stats) - (0 if better else 1))]
+    something_left = unique or fewer or has_totals
+    if not stats or not something_left or (result["total"] >= MIN_LISTINGS_FOR_CONFIDENCE and not unique and not better):
+        return result
+    fewer = [
+        {"text": _mod_text(stat), "min": better[_mod_text(stat)],
+         "max": math.ceil(better[_mod_text(stat)] * MUCH_BETTER) - 1} if _capped(stat, better) else stat
+        for stat in fewer
+    ]
+    wider = {key: value for key, value in spec.items() if key not in ("similar", "stats")}
+    second = await price_check({**wider, "stats": fewer} if fewer else wider, **kwargs)
+    if better and _asks_no_less(second, result):
+        # The better ones are the cheaper buy, so they do set the price
+        del result["much_better_mods"]
+        return result
+    second = {key: value for key, value in second.items() if key not in ("note", "disclosure", "league")}
+    return {**result, "with_fewer_mods": {"mods_searched": [_searched(s) for s in fewer], **second}}

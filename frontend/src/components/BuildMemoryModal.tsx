@@ -1,9 +1,18 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { BookmarkCheck, BookOpen, Plus, Save, Trash2, X } from "lucide-react";
-import { BuildGuide, CharacterMemory, getBuildGuide } from "@/lib/api";
+import { useEffect, useRef, useState } from "react";
+import { BookmarkCheck, BookOpen, ExternalLink, Link2, Loader2, Plus, Save, Trash2, Upload, X } from "lucide-react";
+import {
+  BuildGuide,
+  CharacterMemory,
+  deleteBuildGuide,
+  getBuildGuide,
+  importBuildGuideUrl,
+  setBuildGuideStage,
+  uploadBuildGuide,
+} from "@/lib/api";
 import { useI18n, useLocalizedGameTexts } from "@/lib/i18n";
+import { errorText } from "@/lib/translate";
 
 // The AI reads this many characters (MEMORY_NOTES_MAX_CHARS in backend/app/agent.py)
 const NOTES_MAX = 2000;
@@ -15,6 +24,8 @@ interface BuildMemoryModalProps {
   memory: CharacterMemory;
   onClose: () => void;
   onSave: (title: string, memory: CharacterMemory) => Promise<void>;
+  /** The guide was added, replaced or removed, or another stage was chosen */
+  onGuideChange: () => void;
 }
 
 export default function BuildMemoryModal({
@@ -24,6 +35,7 @@ export default function BuildMemoryModal({
   memory,
   onClose,
   onSave,
+  onGuideChange,
 }: BuildMemoryModalProps) {
   const { t, ts } = useI18n();
   const [title, setTitle] = useState(sessionTitle);
@@ -37,6 +49,10 @@ export default function BuildMemoryModal({
   const [notes, setNotes] = useState(memory.notes || "");
   const [saving, setSaving] = useState(false);
   const [guide, setGuide] = useState<BuildGuide | null>(null);
+  const [guideUrl, setGuideUrl] = useState("");
+  const [guideBusy, setGuideBusy] = useState(false);
+  const [guideError, setGuideError] = useState<string | null>(null);
+  const guideFileRef = useRef<HTMLInputElement>(null);
   const { locName } = useLocalizedGameTexts(
     [...passiveNodes, ...items.flatMap((item) => [item.name, item.base_type])].filter(
       (name): name is string => Boolean(name)
@@ -58,15 +74,41 @@ export default function BuildMemoryModal({
 
   useEffect(() => {
     setGuide(null);
+    setGuideError(null);
     if (!isOpen || !sessionId) return;
     let current = true;
     getBuildGuide(sessionId, 0)
-      .then((found) => current && setGuide(found))
+      .then((found) => {
+        if (!current) return;
+        setGuide(found);
+        setGuideUrl(found?.source_url || "");
+      })
       .catch(() => {});
     return () => {
       current = false;
     };
   }, [isOpen, sessionId]);
+
+  const changeGuide = async (change: (sid: string) => Promise<BuildGuide | null>) => {
+    if (!sessionId || guideBusy) return;
+    setGuideBusy(true);
+    setGuideError(null);
+    try {
+      const changed = await change(sessionId);
+      setGuide(changed);
+      setGuideUrl(changed?.source_url || "");
+      onGuideChange();
+    } catch (err) {
+      setGuideError(errorText("err.guide", err));
+    } finally {
+      setGuideBusy(false);
+    }
+  };
+
+  const importGuideUrl = () => {
+    const url = guideUrl.trim();
+    if (url) void changeGuide((sid) => importBuildGuideUrl(sid, url));
+  };
 
   if (!isOpen) return null;
 
@@ -126,15 +168,145 @@ export default function BuildMemoryModal({
         </div>
 
         <div className="flex-1 space-y-4 overflow-y-auto p-5 text-xs">
-          {guide && (
-            <div className="flex items-start gap-2 rounded border border-[#5c4527]/60 bg-[#19120b] px-3 py-2">
-              <BookOpen className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#dfba78]" />
-              <div className="min-w-0">
-                <div className="break-words font-semibold text-[#dfba78]">
-                  {[...new Set([guide.name, guide.stages[guide.stage]])].filter(Boolean).join(" · ")}
+          {sessionId && (
+            <div className="space-y-2.5 rounded border border-[#5c4527]/60 bg-[#19120b] p-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 font-semibold text-[#dfba78]">
+                  <BookOpen className="h-3.5 w-3.5 shrink-0" />
+                  <span>{t("memory.guide_title")}</span>
                 </div>
-                <div className="text-[#b8a5a1]">{t("memory.guide")}</div>
+                {guide && (
+                  <button
+                    type="button"
+                    disabled={guideBusy}
+                    onClick={() => void changeGuide(deleteBuildGuide)}
+                    className="inline-flex items-center gap-1 rounded border border-[#4a2225] bg-[#1a0c0e] px-2 py-0.5 text-[10px] text-[#e0a8a8] hover:border-[#9a2c2c] disabled:opacity-50"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                    {t("equip.remove_guide")}
+                  </button>
+                )}
               </div>
+
+              <div className="flex gap-2">
+                <input
+                  ref={guideFileRef}
+                  type="file"
+                  accept=".zip,.build,.json"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = "";
+                    if (file) void changeGuide((sid) => uploadBuildGuide(sid, file));
+                  }}
+                />
+                <div className="relative flex-1">
+                  <Link2 className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-[#7f6365]" />
+                  <input
+                    value={guideUrl}
+                    onChange={(e) => setGuideUrl(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        importGuideUrl();
+                      }
+                    }}
+                    placeholder="https://maxroll.gg/poe2/build-guides/..."
+                    aria-label={t("memory.guide_title")}
+                    className="w-full rounded border border-[#3a1e20] bg-[#070506] py-1.5 pl-8 pr-2 text-xs text-[#f3e9dc] placeholder:text-[#695552] focus:border-[#9a2c2c] focus:outline-none"
+                  />
+                </div>
+                <button
+                  type="button"
+                  disabled={guideBusy || !guideUrl.trim()}
+                  onClick={importGuideUrl}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded border border-[#7a5828] bg-[#2a1c0d] px-3 py-1.5 text-xs font-medium text-[#dfba78] transition hover:border-[#dfba78] disabled:opacity-50"
+                >
+                  {guideBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                  {t(guide ? "memory.guide_replace" : "memory.guide_import")}
+                </button>
+                <button
+                  type="button"
+                  disabled={guideBusy}
+                  onClick={() => guideFileRef.current?.click()}
+                  title={t("equip.add_guide_tip")}
+                  className="inline-flex shrink-0 items-center gap-1 rounded border border-[#4a2225] bg-[#140a0b] px-2.5 py-1.5 text-xs text-[#dfba78] transition hover:border-[#dfba78] disabled:opacity-50"
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  .zip / .build
+                </button>
+              </div>
+
+              {guideError && (
+                <div className="rounded border border-[#8f2929]/70 bg-[#240d0f] px-2.5 py-1.5 text-[11px] text-[#f2a7a7]">
+                  {guideError}
+                </div>
+              )}
+
+              {guide && (
+                <div className="space-y-2 border-t border-[#3b2c19] pt-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 break-words font-semibold text-[#f3e9dc]">
+                        <span>{guide.name}</span>
+                        {guide.source && guide.source !== "file" && (
+                          <span className="rounded border border-[#5c4527] bg-[#0d0809] px-1.5 py-0.5 text-[10px] font-normal uppercase text-[#dfba78]">
+                            {guide.source}
+                          </span>
+                        )}
+                        {guide.source_url && (
+                          <a
+                            href={guide.source_url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-[#c89b54] hover:text-[#f3dca4]"
+                            title={t("memory.guide_open")}
+                            aria-label={t("memory.guide_open")}
+                          >
+                            <ExternalLink className="h-3 w-3" />
+                          </a>
+                        )}
+                      </div>
+                      <div className="text-[11px] text-[#b8a5a1]">
+                        {t("memory.guide")} {t("memory.guide_replaces")}
+                      </div>
+                    </div>
+
+                    {guide.stages.length > 1 && (
+                      <select
+                        value={guide.stage}
+                        disabled={guideBusy}
+                        onChange={(e) => {
+                          const stageIdx = Number(e.target.value);
+                          void changeGuide((sid) => setBuildGuideStage(sid, stageIdx));
+                        }}
+                        className="rounded border border-[#5c4527] bg-[#070506] px-2 py-1 text-[11px] text-[#dfba78] focus:border-[#dfba78] focus:outline-none"
+                        aria-label={t("equip.guide_stage")}
+                      >
+                        {guide.stages.map((st, idx) => (
+                          <option key={`${st}-${idx}`} value={idx}>
+                            {st}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap gap-2 text-[10px] text-[#b8a5a1]">
+                    <span className="rounded border border-[#3b2c19] bg-[#0d0809] px-1.5 py-0.5">
+                      {t("memory.guide_slots", { n: Object.keys(guide.slots || {}).length })}
+                    </span>
+                    <span className="rounded border border-[#3b2c19] bg-[#0d0809] px-1.5 py-0.5">
+                      {t("memory.guide_skills", { n: (guide.skills || []).length })}
+                    </span>
+                    {guide.passives && (
+                      <span className="rounded border border-[#3b2c19] bg-[#0d0809] px-1.5 py-0.5">
+                        {t("memory.guide_passives", { n: guide.passives.total_guide })}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
           )}
           <div>

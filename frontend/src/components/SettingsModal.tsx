@@ -34,6 +34,8 @@ import {
   setCliFallback,
   setCliModel,
   setCliProvider,
+  setOllamaNumCtx,
+  setOllamaVision,
   setOpenInAppWindow,
   setPriceCheckEnabled,
   waitForServerRestart,
@@ -65,6 +67,7 @@ export default function SettingsModal({ isOpen, onClose, showUsage = false }: Se
   const [updating, setUpdating] = useState(false);
   const [restarting, setRestarting] = useState(false);
   const [updateResult, setUpdateResult] = useState<UpdateResult | null>(null);
+  const [numCtxDraft, setNumCtxDraft] = useState<string>("");
 
   useEffect(() => {
     if (!isOpen) return;
@@ -72,7 +75,12 @@ export default function SettingsModal({ isOpen, onClose, showUsage = false }: Se
     setError(null);
     getAppSettings()
       .then((s) => {
-        if (!cancelled) setSettings(s);
+        if (!cancelled) {
+          setSettings(s);
+          if (s.openai_endpoint?.num_ctx) {
+            setNumCtxDraft(String(s.openai_endpoint.num_ctx));
+          }
+        }
       })
       .catch((err) => {
         if (!cancelled) setError(errorText("err.load_settings", err));
@@ -342,6 +350,87 @@ export default function SettingsModal({ isOpen, onClose, showUsage = false }: Se
                         disabled={saving}
                         onSave={(key, baseUrl) => void save(() => setApiKey(id, key, baseUrl))}
                       />
+                    )}
+                    {id === "ollama" && settings.openai_endpoint && (
+                      <div className="space-y-3 border-t border-[#2a1618] pt-3">
+                        <p className="text-[11px] text-[#dfba78]">{t("ollama.small_model_note")}</p>
+                        <div className="flex items-start justify-between gap-4">
+                          <div>
+                            <div className="text-xs font-semibold text-[#f3e9dc]">
+                              {t("ollama.vision_title")}
+                            </div>
+                            <p className="mt-0.5 text-[11px] text-[#9c8985]">
+                              {t("ollama.vision_desc")}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={settings.openai_endpoint.vision_enabled}
+                            aria-label={t("ollama.vision_title")}
+                            disabled={saving}
+                            onClick={() =>
+                              void save(() => setOllamaVision(!settings.openai_endpoint!.vision_enabled))
+                            }
+                            className={`relative mt-0.5 h-6 w-11 shrink-0 rounded-full border transition disabled:cursor-not-allowed disabled:opacity-50 ${
+                              settings.openai_endpoint.vision_enabled
+                                ? "border-[#dfba78] bg-[#6e4a1f]"
+                                : "border-[#4a2225] bg-[#190e10]"
+                            }`}
+                          >
+                            <span
+                              className={`absolute top-0.5 rounded-full bg-[#f3dca4] transition-all ${
+                                settings.openai_endpoint.vision_enabled ? "left-[22px]" : "left-0.5"
+                              }`}
+                              style={{ height: 18, width: 18 }}
+                            />
+                          </button>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-4">
+                          <div>
+                            <label
+                              htmlFor="ollama-num-ctx"
+                              className="text-xs font-semibold text-[#f3e9dc]"
+                            >
+                              {t("ollama.num_ctx_title")}
+                            </label>
+                            <p className="mt-0.5 text-[11px] text-[#9c8985]">
+                              {t("ollama.num_ctx_desc")}
+                            </p>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            <input
+                              id="ollama-num-ctx"
+                              type="number"
+                              min={2048}
+                              max={1048576}
+                              step={1024}
+                              value={numCtxDraft || String(settings.openai_endpoint.num_ctx)}
+                              disabled={saving}
+                              onChange={(e) => setNumCtxDraft(e.target.value)}
+                              className="w-24 rounded border border-[#4a2023] bg-[#160b0d] px-2 py-1 text-right text-xs tabular-nums text-[#f3e9dc] focus:border-[#dfba78] focus:outline-none disabled:opacity-50"
+                            />
+                            <button
+                              type="button"
+                              disabled={
+                                saving ||
+                                !numCtxDraft ||
+                                Number(numCtxDraft) === settings.openai_endpoint.num_ctx
+                              }
+                              onClick={() => {
+                                const parsed = Math.round(Number(numCtxDraft));
+                                if (Number.isFinite(parsed)) {
+                                  void save(() => setOllamaNumCtx(parsed));
+                                }
+                              }}
+                              className="rounded border border-[#dfba78] bg-[#6e4a1f] px-2.5 py-1 text-xs font-semibold text-[#f3e9dc] transition hover:bg-[#845a27] disabled:opacity-50"
+                            >
+                              {t("apikey.save")}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
                     )}
                   </div>
                 );

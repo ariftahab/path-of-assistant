@@ -31,10 +31,12 @@ from app.build_guide import (
     MAX_UPLOAD_BYTES,
     build_level,
     format_guide_context,
+    guide_from_mobalytics,
     guide_view,
     parse_guide,
     suggest_stage,
 )
+from app.maxroll_parser import fetch_and_parse_maxroll_guide, stage_for_level
 from app.cache import cache
 from app.cli_login import SignInError, cancel_sign_in, finish_sign_in, start_sign_in
 from app.cli_models import list_cli_models
@@ -90,7 +92,7 @@ from app.squire import (
     validate_squire_skills,
 )
 from app.tools.trade import build_trade_search_link
-from app.tools.trade_price import price_check, price_check_enabled
+from app.tools.trade_price import price_check_enabled, price_similar
 from app.updater import (
     apply_update,
     cancel_update_on_close,
@@ -286,6 +288,11 @@ class GuideUploadRequest(BaseModel):
 class GuideStageRequest(BaseModel):
     session_id: str = Field(..., min_length=1, max_length=100)
     stage: int = Field(..., ge=0)
+
+
+class GuideImportUrlRequest(BaseModel):
+    session_id: str = Field(..., min_length=1, max_length=100)
+    url: str = Field(..., min_length=10, max_length=1000)
 
 
 class OverlayCompareRequest(BaseModel):
@@ -694,6 +701,52 @@ async def upload_build_guide_endpoint(req: GuideUploadRequest):
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     guide["stage"] = suggest_stage(guide, build_level(session.get("loaded_build")))
+    session_store.set_guide(session, guide)
+    return {"guide": guide_view(guide, session.get("loaded_build"))}
+
+
+@app.post("/api/build-guide/import-url")
+async def import_build_guide_url_endpoint(req: GuideImportUrlRequest):
+    """Import a Maxroll or Mobalytics PoE 2 build guide URL into this build's memory, replacing any previous guide."""
+    session = _guide_session(req.session_id)
+    raw_url = req.url.strip()
+    host = (urlsplit(raw_url).hostname or "").lower()
+    try:
+        if host in {"maxroll.gg", "www.maxroll.gg"}:
+            guide = await fetch_and_parse_maxroll_guide(raw_url)
+        elif host in {"mobalytics.gg", "www.mobalytics.gg"}:
+            parsed = await fetch_and_parse_mobalytics_build(raw_url)
+            guide = guide_from_mobalytics(parsed)
+        else:
+            raise ValueError("Enter a maxroll.gg/poe2/... or mobalytics.gg/poe-2/... link.")
+    except MobalyticsBlockedError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.warning("Could not import build guide URL %s: %s", raw_url, exc)
+        raise HTTPException(status_code=502, detail=f"Could not import the guide: {exc}") from exc
+
+    # Honor Mobalytics ?...=activeVariantId%2C<id> if present, otherwise default to matching level / latest tier
+    picked_stage: int | None = None
+    if guide.get("source") == "mobalytics":
+        m = re.search(r"activeVariantId(?:%2C|,)\s*([^&]+)", raw_url, re.I)
+        if m:
+            want_id = m.group(1)
+            stages = guide.get("stages") or []
+            for idx, s in enumerate(stages):
+                if str(s.get("id") or "") == want_id:
+                    picked_stage = idx
+                    break
+    if picked_stage is not None:
+        guide["stage"] = picked_stage
+    elif guide.get("source") == "maxroll":
+        loaded = session.get("loaded_build")
+        guide["stage"] = stage_for_level(guide, build_level(loaded) if loaded else None)
+    else:
+        guide["stage"] = suggest_stage(guide, build_level(session.get("loaded_build")))
+
+    guide.pop("cached", None)
     session_store.set_guide(session, guide)
     return {"guide": guide_view(guide, session.get("loaded_build"))}
 
@@ -1524,7 +1577,7 @@ async def overlay_compare_item_endpoint(req: OverlayCompareRequest):
 async def overlay_item_price_endpoint(req: ItemPriceRequest):
     """Live asking prices of items like the copied one. Runs on a click only, never on Ctrl+C.
 
-    ``price_check`` keeps the rate limits; its result or ``{"error", "message"}`` is passed on.
+    ``price_similar`` keeps the rate limits; its result or ``{"error", "message"}`` is passed on.
     """
     if not price_check_enabled():
         return {"error": "price_check_disabled", "message": "The live price check is off. Turn it on in Settings."}
@@ -1537,7 +1590,18 @@ async def overlay_item_price_endpoint(req: ItemPriceRequest):
     spec = price_spec(item, parse_single_item(text)) if item else None
     if not spec:
         return {"error": "nothing_to_search", "message": "No mods of this item are worth a price search."}
-    return await price_check(spec)
+    result = await price_similar(spec)
+    fewer = result.pop("with_fewer_mods", None) or {}
+    if result.get("much_better_mods") and result.get("price"):
+        # What far better items ask is no price for this one: show it as the ceiling it is
+        better = {"better_from": result["cheapest_price"]}
+        if not fewer.get("price"):
+            return {**result, **better, "price": None, "cheapest_price": None}
+        return {**fewer, **better, "reliability": {**fewer["reliability"], "low_confidence": True}}
+    if not result.get("price") and fewer.get("price"):
+        # Nothing as good is for sale: worse items are all there is, and the card says that it is unsure
+        return {**fewer, "reliability": {**fewer["reliability"], "low_confidence": True}}
+    return result
 
 
 # How long a chat answer waits for the AI translation of an item the game text table does not cover
