@@ -61,6 +61,7 @@ def run_install(tmp_path, function, found):
         text=True,
         errors="replace",
         timeout=60,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
     assert result.exists(), proc.stderr
     # winget's progress must stay visible to the user
@@ -140,6 +141,7 @@ def test_first_setup_asks_for_the_ai(tmp_path, answers, clis, chosen, said):
         text=True,
         errors="replace",
         timeout=60,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
     assert "BEFORE=[]" in proc.stdout, proc.stderr
     assert f"AFTER=[{chosen}]" in proc.stdout, proc.stdout

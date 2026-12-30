@@ -29,6 +29,7 @@ def launch(app):
         ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(app / "launch_app.ps1")],
         capture_output=True,
         timeout=60,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         check=True,
     )
 
@@ -39,7 +40,11 @@ def test_missing_packages_start_the_setup_once(tmp_path):
     # Python is there but its packages are not: the setup was closed half way
     (app / "backend" / ".venv" / "Scripts").mkdir(parents=True)
     (app / "backend" / ".venv" / "Scripts" / "python.exe").write_bytes(b"")
-    shutil.copy(LAUNCH_PS1, app / "launch_app.ps1")
+    # The setup opens in a window of its own, which must not pop up on the screen of whoever runs the tests
+    script = LAUNCH_PS1.read_text(encoding="utf-8-sig")
+    visible = 'Start-Process -FilePath "powershell.exe" '
+    assert script.count(visible) == 1
+    (app / "launch_app.ps1").write_text(script.replace(visible, visible + "-WindowStyle Hidden "), encoding="utf-8-sig")
     (app / "installer" / "setup.ps1").write_text(FAKE_SETUP)
     runs = app / "runs.txt"
     try:
