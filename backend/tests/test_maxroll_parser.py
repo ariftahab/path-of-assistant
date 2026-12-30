@@ -10,6 +10,7 @@ from app.main import app
 from app.maxroll_parser import (
     parse_maxroll_html,
     parse_maxroll_planner_profile,
+    stage_for_level,
     validate_maxroll_url,
 )
 from app.sessions import session_store
@@ -310,3 +311,17 @@ def test_import_url_endpoint_replaces_existing_guide(monkeypatch):
         assert bad.status_code == 400
     finally:
         session_store.delete_session(session["id"])
+
+
+# Stage names and passive counts of real Maxroll guides, and the tab the page opens with (often just the first)
+@pytest.mark.parametrize("stages, opened, expected", [
+    # Lightning Arrow Deadeye: "Early" has fewer passives than any character that has reached maps
+    ([("Early", 65), ("Hybrid", 107), ("Hybrid Endgame", 112), ("Mana Aspirational", 145)], 0, {30: 0, 71: 1, 95: 1}),
+    ([("Level 1-41", 38), ("Eviscerate Swap", 84), ("Sand version", 180), ("Talisman version", 193)], 2, {30: 0, 50: 1, 80: 2}),
+    ([("Budget Gear", 153), ("Aspirational", 153)], 1, {80: 1}),  # the author's choice stays
+    ([("Campaign", 99), ("Mapping", 60), ("Endgame", 124)], 0, {80: 1}),  # its name says maps, though its tree is unfinished
+    ([("Setup A", None), ("Setup B", 0)], 1, {80: 1}),  # no tree says nothing about the level
+])
+def test_the_stage_fits_a_character_in_maps(stages, opened, expected):
+    guide = {"stages": [{"name": n, "passives": None if c is None else {"total_selected": c}} for n, c in stages], "stage": opened}
+    assert {level: stage_for_level(guide, level) for level in expected} == expected

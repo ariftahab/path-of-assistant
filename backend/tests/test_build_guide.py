@@ -264,3 +264,27 @@ def test_chat_gets_the_guide_of_its_session(monkeypatch, tmp_path):
     store.set_guide(session, None)
     client.post("/api/chat", json=body)
     assert seen["guide_block"] == ""
+
+
+@pytest.mark.parametrize("want", ["Chaos Resistance", "+13% to Chaos Resistance", "Bonus Chaos Damage"])
+def test_a_missing_chaos_stat_is_missing_not_unknown(want):
+    assert check_want(want, ITEM) == "no"
+
+
+def test_a_chaos_resistance_the_item_has_is_found():
+    assert check_want("Chaos Resistance", [*ITEM, "+13% to Chaos Resistance"]) == "yes"
+
+
+@pytest.mark.parametrize("passives, have", [
+    ({}, "no"),
+    ({"notables": [{"id": "1", "name": "Heart of Oak"}], "selected_ids": ["1"]}, "no"),
+    # The Shaman's passive that makes Bonded modifiers work
+    ({"notables": [{"id": "42253", "name": "Wisdom of the Maji"}]}, "yes"),
+    ({"selected_ids": [42253]}, "yes"),
+])
+def test_a_bonded_rune_stat_counts_only_with_its_passive(passives, have):
+    entry = {"levels": [1, 100], "unique": "", "base": "", "wants": ["Maximum Life"], "notes": []}
+    guide = {"name": "G", "stages": [{"name": "Endgame", "description": "", "slots": {"gloves": [entry]}}], "stage": 0}
+    gloves = {"slot": "gloves", "name": "G", "modifiers": ["+20 to maximum Mana", "Bonded: +40 to maximum Life (rune)"]}
+    build = {"level": 80, "variants": [{"items": [gloves], "passives": passives}]}
+    assert guide_view(guide, build)["slots"]["gloves"]["wants"] == [{"text": "Maximum Life", "have": have}]

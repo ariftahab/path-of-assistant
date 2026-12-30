@@ -427,6 +427,18 @@ def parse_maxroll_planner_profile(
 
 _LEVELING = re.compile(r"campaign|levell?ing|\bacts?\b|early game", re.I)
 _MAPS_FROM_LEVEL = 65
+_MAPS = re.compile(r"\bend ?game\b|\bmap(?:s|ping)?\b", re.I)
+# A character that reaches maps has 64 points from levels and 24 from the campaign
+_MAPS_FROM_PASSIVES = 88
+
+
+def _before_maps(stage: dict[str, Any]) -> bool:
+    """A stage of the campaign: by its name or levels, else by a passive tree too small for a character in maps."""
+    levels = _stage_levels(stage)
+    if _LEVELING.search(stage["name"]) or (levels and levels[1] < _MAPS_FROM_LEVEL):
+        return True
+    passives = (stage.get("passives") or {}).get("total_selected") or 0
+    return 0 < passives < _MAPS_FROM_PASSIVES and not _MAPS.search(stage["name"])
 
 
 def stage_for_level(guide: dict[str, Any], level: int | None) -> int:
@@ -435,10 +447,7 @@ def stage_for_level(guide: dict[str, Any], level: int | None) -> int:
     if level is None:
         return opened
     spans = [_stage_levels(s) for s in stages]
-    early = [
-        i for i, s in enumerate(stages)
-        if _LEVELING.search(s["name"]) or (spans[i] and spans[i][1] < _MAPS_FROM_LEVEL)
-    ]
+    early = [i for i, s in enumerate(stages) if _before_maps(s)]
     late = [i for i in range(len(stages)) if i not in early]
     if level >= _MAPS_FROM_LEVEL:
         return opened if opened in late else (late or early[-1:])[0]

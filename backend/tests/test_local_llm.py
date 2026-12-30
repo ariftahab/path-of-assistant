@@ -14,6 +14,12 @@ from app.config import Settings
 from app.tools import trade_price
 
 
+@pytest.fixture(autouse=True)
+def _english_app(monkeypatch):
+    """The notes under an answer follow the app's language: not the one saved on this PC."""
+    monkeypatch.setattr(agent, "ui_language", lambda: "en")
+
+
 class _FakeStreamResponse:
     def __init__(self, status_code: int, lines: list[str], body: bytes = b"") -> None:
         self.status_code = status_code

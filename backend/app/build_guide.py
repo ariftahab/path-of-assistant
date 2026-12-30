@@ -263,11 +263,15 @@ _KNOWN = _ELEMENTS | _ATTRIBUTES | _QUALIFIERS | frozenset(
 _NUMBER = re.compile(r"\d+(?:\.\d+)?")
 
 
+# Endings whose "s" is no plural: a missing "Chaos Resistance" became "chao", a stat nobody knows
+_NOT_PLURAL = ("ss", "os", "us")
+
+
 def _words(text: str) -> set[str]:
     words: set[str] = set()
     for word in re.findall(r"[a-z]+", text.lower()):
         for part in _ALIASES.get(word, word).split():
-            part = part if part.endswith("ss") else part.removesuffix("s")
+            part = part if part.endswith(_NOT_PLURAL) else part.removesuffix("s")
             if part not in _IGNORED and len(part) > 1:
                 words.add(_ALIASES.get(part, part))
     return words
@@ -294,6 +298,21 @@ def _offers(line: str) -> set[str]:
     elif words & _ATTRIBUTES:
         words.add("attribute")
     return words
+
+
+# Wisdom of the Maji (Shaman): "Gain the benefits of Bonded modifiers on Runes and Idols"
+_BONDED_PASSIVE_ID, _BONDED_PASSIVE = "42253", "Wisdom of the Maji"
+
+
+def _active_lines(item: dict[str, Any], passives: dict[str, Any] | None) -> list[str]:
+    """The item's lines that work for this character: a rune's Bonded stat does nothing without its passive."""
+    lines = [str(ln) for ln in [*(item.get("stats") or []), *(item.get("modifiers") or [])]]
+    passives = passives or {}
+    if _BONDED_PASSIVE_ID in {str(i) for i in passives.get("selected_ids") or []} or any(
+        isinstance(n, dict) and n.get("name") == _BONDED_PASSIVE for n in passives.get("notables") or []
+    ):
+        return [ln.removeprefix("Bonded: ") for ln in lines]
+    return [ln for ln in lines if not ln.startswith("Bonded:")]
 
 
 def check_want(want: str, lines: list[str]) -> str:
@@ -467,7 +486,7 @@ def guide_view(guide: dict[str, Any], build: dict[str, Any] | None, variant: int
     for slot, entries in stage["slots"].items():
         entry = _entry_for_level(entries, build_level(build))
         item = items.get(slot) or {}
-        lines = [*(item.get("stats") or []), *(item.get("modifiers") or [])]
+        lines = _active_lines(item, equipped.get("passives"))
         slots[slot] = {
             "unique": entry["unique"],
             "wearing_unique": _same(entry["unique"], str(item.get("name") or "")),
