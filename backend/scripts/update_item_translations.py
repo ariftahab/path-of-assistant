@@ -216,7 +216,7 @@ def build(export: Path, language: str) -> dict:
         "language": language,
         "source": "PoE 2 game data (stat_descriptions.csd, BaseItemTypes, ItemClasses, Words, ClientStrings)",
         "stats": stats,
-        "english_only_stats": sorted(set(english_only), key=lambda t: -len(t)),
+        "english_only_stats": sorted(set(english_only), key=lambda t: (-len(t), t)),
         "item_classes": _paired_names(export, "ItemClasses", "Name", language),
         "base_types": _paired_names(export, "BaseItemTypes", "Name", language),
         "words": _paired_names(export, "Words", "Text2", language),

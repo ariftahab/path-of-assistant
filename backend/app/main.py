@@ -742,7 +742,10 @@ async def import_build_guide_url_endpoint(req: GuideImportUrlRequest):
         guide["stage"] = picked_stage
     elif guide.get("source") == "maxroll":
         loaded = session.get("loaded_build")
-        guide["stage"] = stage_for_level(guide, build_level(loaded) if loaded else None)
+        tree = ((loaded or {}).get("variants") or [{}])[0].get("passives") or {}
+        guide["stage"] = stage_for_level(
+            guide, build_level(loaded) if loaded else None, tree.get("total_selected") or 0
+        )
     else:
         guide["stage"] = suggest_stage(guide, build_level(session.get("loaded_build")))
 

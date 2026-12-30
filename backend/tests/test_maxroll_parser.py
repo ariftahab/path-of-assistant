@@ -313,15 +313,16 @@ def test_import_url_endpoint_replaces_existing_guide(monkeypatch):
         session_store.delete_session(session["id"])
 
 
-# Stage names and passive counts of real Maxroll guides, and the tab the page opens with (often just the first)
+# Stage names and passive counts of real Maxroll guides, the tab the page opens with (often just the first),
+# and the stage for each (level, passives) of the character
 @pytest.mark.parametrize("stages, opened, expected", [
-    # Lightning Arrow Deadeye: "Early" has fewer passives than any character that has reached maps
-    ([("Early", 65), ("Hybrid", 107), ("Hybrid Endgame", 112), ("Mana Aspirational", 145)], 0, {30: 0, 71: 1, 95: 1}),
-    ([("Level 1-41", 38), ("Eviscerate Swap", 84), ("Sand version", 180), ("Talisman version", 193)], 2, {30: 0, 50: 1, 80: 2}),
-    ([("Budget Gear", 153), ("Aspirational", 153)], 1, {80: 1}),  # the author's choice stays
-    ([("Campaign", 99), ("Mapping", 60), ("Endgame", 124)], 0, {80: 1}),  # its name says maps, though its tree is unfinished
-    ([("Setup A", None), ("Setup B", 0)], 1, {80: 1}),  # no tree says nothing about the level
+    # Lightning Arrow Deadeye: "Early" is behind a character with a finished campaign
+    ([("Early", 65), ("Hybrid", 107), ("Hybrid Endgame", 112), ("Mana Aspirational", 145)], 0, {(71, 116): 1, (95, 123): 1}),
+    ([("Level 1-41", 38), ("Eviscerate Swap", 84), ("Sand version", 180), ("Talisman version", 193)], 2, {(30, 30): 0, (80, 104): 2}),
+    ([("Budget Gear", 153), ("Aspirational", 153)], 1, {(80, 104): 1}),  # the author's choice stays
+    ([("Campaign", 99), ("Mapping", 60), ("Endgame", 124)], 0, {(66, 70): 1, (80, 104): 2}),
+    ([("Setup A", None), ("Setup B", 0)], 1, {(80, 104): 1}),  # no tree says nothing about the level
 ])
-def test_the_stage_fits_a_character_in_maps(stages, opened, expected):
+def test_the_stage_fits_the_character(stages, opened, expected):
     guide = {"stages": [{"name": n, "passives": None if c is None else {"total_selected": c}} for n, c in stages], "stage": opened}
-    assert {level: stage_for_level(guide, level) for level in expected} == expected
+    assert {(level, count): stage_for_level(guide, level, count) for level, count in expected} == expected
