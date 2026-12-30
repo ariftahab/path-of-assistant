@@ -6,17 +6,17 @@
   <title>PoE 2 Weapon DPS Calculator: paste an item, compare two</title>
   <meta
     name="description"
-    content="Copy a weapon in Path of Exile 2 with Ctrl+C, paste it here and get its physical, elemental and total DPS. Paste a second one to compare them. Runs in your browser, no login."
+    content="Copy a Path of Exile 2 weapon with Ctrl+C and paste it here: physical, elemental and total DPS, now and at 20% quality. Compare two weapons side by side. Works in 10 game languages."
   />
   <meta name="author" content="Arif Taha" />
   <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1" />
   <link rel="canonical" href="https://pathofassistant.ariftahab.dev/dps-calculator/" />
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="Path of Assistant" />
-  <meta property="og:title" content="PoE 2 Item DPS Calculator (Ctrl+C Paste &amp; Side-by-Side Compare)" />
+  <meta property="og:title" content="PoE 2 Weapon DPS Calculator: paste an item, compare two" />
   <meta
     property="og:description"
-    content="Paste any Path of Exile 2 item with Ctrl+C to calculate exact Physical DPS, Elemental DPS, Chaos DPS, Total DPS, resistances, and side-by-side upgrade deltas instantly in your browser."
+    content="Copy a Path of Exile 2 weapon with Ctrl+C and paste it here: physical, elemental and total DPS, now and at 20% quality. Compare two weapons side by side. Works in 10 game languages."
   />
   <meta property="og:image" content="https://pathofassistant.ariftahab.dev/assets/share-card.jpg" />
   <meta property="og:image:width" content="1200" />
@@ -24,10 +24,10 @@
   <meta property="og:image:alt" content="Path of Assistant: ask AI about your PoE 2 build. Free and open source, works with Path of Building 2." />
   <meta property="og:url" content="https://pathofassistant.ariftahab.dev/dps-calculator/" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="PoE 2 Item DPS Calculator (Ctrl+C Paste &amp; Compare)" />
+  <meta name="twitter:title" content="PoE 2 Weapon DPS Calculator: paste an item, compare two" />
   <meta
     name="twitter:description"
-    content="Free deterministic Path of Exile 2 weapon DPS &amp; resistance calculator. Paste Ctrl+C items from PoE 2 or trade and compare upgrades side by side."
+    content="Copy a Path of Exile 2 weapon with Ctrl+C and paste it here: physical, elemental and total DPS, now and at 20% quality. Compare two weapons side by side. Works in 10 game languages."
   />
   <meta name="twitter:image" content="https://pathofassistant.ariftahab.dev/assets/share-card.jpg" />
   <script type="application/ld+json">
@@ -49,7 +49,7 @@
           "price": "0",
           "priceCurrency": "USD"
         },
-        "description": "Free client-side Path of Exile 2 Ctrl+C item DPS and resistance calculator. Computes deterministic Physical DPS (pDPS), Elemental DPS (eDPS), Chaos DPS (cDPS), Total DPS, Fire/Cold/Lightning split, defences, total elemental resistance, and side-by-side gear comparison deltas.",
+        "description": "Copy a Path of Exile 2 weapon with Ctrl+C and paste it here: physical, elemental and total DPS, now and at 20% quality. Compare two weapons side by side. Works in 10 game languages.",
         "creator": {
           "@type": "Person",
           "name": "Arif Taha",
@@ -70,43 +70,6 @@
             "position": 2,
             "name": "PoE 2 Item DPS Calculator",
             "item": "https://pathofassistant.ariftahab.dev/dps-calculator/"
-          }
-        ]
-      },
-      {
-        "@type": "FAQPage",
-        "mainEntity": [
-          {
-            "@type": "Question",
-            "name": "How do I copy an item from Path of Exile 2 into this DPS calculator?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "Hover over any weapon, ring, or armour piece in Path of Exile 2 (or click the Copy Item button on the official PoE 2 trade site) and press Ctrl+C (or Ctrl+Alt+C). Then paste it directly into either box above for instant pDPS, eDPS, Total DPS, and resistance totals."
-            }
-          },
-          {
-            "@type": "Question",
-            "name": "How are Physical DPS (pDPS), Elemental DPS (eDPS), and Total DPS calculated?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "For each damage line on the weapon (Physical, Fire, Cold, Lightning, Elemental, and Chaos), the calculator takes the exact average of each min-max range ((min + max) / 2) and multiplies by the weapon's Attacks per Second (APS). Total DPS is the exact sum of pDPS + eDPS + cDPS."
-            }
-          },
-          {
-            "@type": "Question",
-            "name": "Does this calculator read my Path of Exile 2 game memory or violate ToS?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "No. It runs 100% in your browser on plain text you manually paste with Ctrl+C. Nothing is sent to a server, and nothing hooks into the Path of Exile 2 client."
-            }
-          },
-          {
-            "@type": "Question",
-            "name": "Can I compare an item against my full Path of Building 2 (PoB2) character?",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "Yes. This browser calculator uses the exact same deterministic parser built into Path of Assistant, our free local-first PoE 2 workspace. Install Path of Assistant to sync your PoB2 character, Act resistance penalties, skill gems, and passive tree, then ask your local AI CLI whether an item is a real upgrade for your exact build."
-            }
           }
         ]
       }
@@ -527,23 +490,25 @@
     </nav>
 
     <div class="page-hero">
-      <div class="eyebrow">100% Browser-Side &bull; Deterministic PoE 2 Math &bull; ToS-Safe</div>
+      <div class="eyebrow">Free &bull; No login &bull; Nothing leaves your browser</div>
       <h1>Path of Exile 2 weapon DPS calculator</h1>
       <p class="lead">
-        Hover any item in <strong>Path of Exile 2</strong> or on the official trade site, press
-        <span class="inline-code">Ctrl+C</span>, and paste it below. Instantly compute exact
-        <strong>Physical DPS (pDPS)</strong>, <strong>Elemental DPS (eDPS)</strong>, <strong>Chaos DPS</strong>,
-        <strong>Total DPS</strong>, defences, resistances, and side-by-side upgrade deltas — with zero servers and zero logins.
+        Hover a weapon in <strong>Path of Exile 2</strong>, press <span class="inline-code">Ctrl+C</span> and paste it
+        below. You get its physical, elemental, chaos and total DPS, and what it will have at
+        <strong>20% quality</strong>. Paste a second weapon to see which one is really better.
       </p>
     </div>
 
     <div class="calc-toolbar">
       <div class="preset-group" role="group" aria-label="Example items">
-        <button type="button" class="preset-btn" data-preset="bows">Example: Bow Upgrade</button>
+        <button type="button" class="preset-btn" data-preset="bows">Example: Two Bows</button>
         <button type="button" class="preset-btn" data-preset="ring">Example: Resistance Ring</button>
         <button type="button" class="preset-btn" data-preset="armour">Example: Endgame Armour</button>
       </div>
-      <button type="button" class="preset-btn" id="clear-all-btn">Clear Both</button>
+      <div class="preset-group">
+        <button type="button" class="preset-btn" id="share-btn">Copy Link to These Items</button>
+        <button type="button" class="preset-btn" id="clear-all-btn">Clear Both</button>
+      </div>
     </div>
 
     <div class="calc-grid">
@@ -593,116 +558,101 @@
     <section class="block">
       <div class="cta-banner">
         <div>
-          <h2>Want to know if this item is actually better for YOUR build?</h2>
+          <h2>Is it better on your own build?</h2>
           <p>
-            Raw weapon DPS is only half the story. <strong>Path of Assistant</strong> connects this exact parser to your
-            real <strong>Path of Building 2 (PoB2)</strong> character — including your Act resistance penalty, linked
-            support gems, and passive tree — using your own local AI CLI with zero paid API keys.
+            <strong>Path of Assistant</strong> is a free app that puts the item on your own
+            <strong>Path of Building 2</strong> character and shows your DPS before and after. You can also ask it why.
           </p>
         </div>
         <div style="display:flex;flex-wrap:wrap;gap:10px;">
-          <a class="btn btn-primary" href="../pob2-ai/">Explore PoB2 AI Workspace</a>
+          <a class="btn btn-primary" href="../pob2-ai/">See How It Works</a>
           <a class="btn btn-secondary" href="../mcp/">Use as MCP Server</a>
         </div>
       </div>
     </section>
 
     <section class="block">
-      <h2 class="section-title">What This PoE 2 Item Parser Supports</h2>
+      <h2 class="section-title">Compare weapons at the same quality</h2>
       <p class="section-sub">
-        Powered by the exact same deterministic parser shipped in Path of Assistant (<span class="inline-code">backend/app/item_parser.py</span>).
-      </p>
-      <div class="grid-3">
-        <div class="card">
-          <h3>Weapons &amp; Elemental Splits</h3>
-          <p>
-            Bows, Crossbows, Quarterstaves, Maces, Spears, and Wands. Calculates Physical DPS, Fire/Cold/Lightning eDPS,
-            Chaos DPS, Total DPS, APS, and local Critical Hit Chance.
-          </p>
-        </div>
-        <div class="card">
-          <h3>Resistances &amp; Defences</h3>
-          <p>
-            Sums Fire, Cold, Lightning, Chaos, and <em>+to all Elemental Resistances</em> into exact Total Elemental
-            Resistance, alongside Armour, Evasion Rating, Energy Shield, Block, Spirit, Life, and Movement Speed.
-          </p>
-        </div>
-        <div class="card">
-          <h3>Multi-Locale &amp; Ctrl+Alt+C</h3>
-          <p>
-            Cleanly strips <span class="inline-code">{ Prefix / Suffix Modifier }</span> advanced mod headers from
-            <span class="inline-code">Ctrl+Alt+C</span> copies and handles both English and Turkish PoE 2 item tooltips.
-          </p>
-        </div>
-      </div>
-    </section>
-
-    <section class="block">
-      <h2 class="section-title">A worked example: two bows</h2>
-      <p class="section-sub">
-        These are the two example bows from the button above. For each damage type, take the middle of the range and
-        multiply it by attacks per second. Add the results together and you have the weapon's DPS.
+        A weapon you just found usually has no quality. The one you wear usually has 20%. Compare them as they are and the
+        new one looks worse than it is. These are the two bows from the example above. Both are Dualstring Bows with 1.15
+        attacks per second.
       </p>
       <div class="table-wrap">
         <table class="data-table">
           <thead>
             <tr>
-              <th>Line on the item</th>
-              <th>Gale Volley (1.25 attacks per second)</th>
-              <th>Tempest Fletch (1.38 attacks per second)</th>
+              <th>What you compare</th>
+              <th>Gale Volley, no quality</th>
+              <th>Tempest Fletch, 20% quality</th>
             </tr>
           </thead>
           <tbody>
             <tr>
               <td><strong>Physical</strong></td>
-              <td>64-126: average 95 &times; 1.25 = 118.75</td>
-              <td>88-168: average 128 &times; 1.38 = 176.64</td>
+              <td>49-91: average 70 &times; 1.15 = 80.5</td>
+              <td>52-97: average 74.5 &times; 1.15 = 85.7</td>
             </tr>
             <tr>
-              <td><strong>Cold</strong></td>
-              <td>None</td>
-              <td>24-48: average 36 &times; 1.38 = 49.68</td>
+              <td><strong>Elemental</strong></td>
+              <td>6-74 Lightning: average 40 &times; 1.15 = 46.0</td>
+              <td>32-56 Cold: average 44 &times; 1.15 = 50.6</td>
             </tr>
             <tr>
-              <td><strong>Lightning</strong></td>
-              <td>18-74: average 46 &times; 1.25 = 57.50</td>
-              <td>12-98: average 55 &times; 1.38 = 75.90</td>
+              <td><strong>Total DPS as shown in game</strong></td>
+              <td>126.5</td>
+              <td><strong>136.3</strong> (7.7% ahead)</td>
             </tr>
             <tr>
-              <td><strong>Total DPS</strong></td>
-              <td><strong>176.25</strong></td>
-              <td><strong>302.22</strong> (71.5% more)</td>
+              <td><strong>Total DPS, both at 20% quality</strong></td>
+              <td><strong>142.6</strong> (4.6% ahead)</td>
+              <td>136.3</td>
             </tr>
           </tbody>
         </table>
       </div>
+      <p class="section-sub" style="margin-top:14px;">
+        The bow that looked worse is the better one. The calculator does this for you when a weapon is below 20% quality.
+      </p>
     </section>
 
     <section class="block">
-      <h2 class="section-title">Before you buy the bigger number</h2>
+      <h2 class="section-title">How weapon DPS is calculated in PoE 2</h2>
       <div class="grid-3">
         <div class="card">
-          <h3>Quality and local mods are already in</h3>
+          <h3>Average hit times attack speed</h3>
           <p>
-            When a damage line says <span class="inline-code">(augmented)</span>, the game has already added the weapon's
-            quality and its own damage mods. Don't add "118% increased Physical Damage" on top a second time.
+            For each damage type, add the lowest and highest damage, divide by two and multiply by attacks per second. Add
+            the types together for the total. The damage on the item already includes its own mods, so don't add "160%
+            increased Physical Damage" a second time.
           </p>
         </div>
         <div class="card">
-          <h3>Critical hits are not in the total</h3>
+          <h3>Quality multiplies physical damage</h3>
           <p>
-            Weapon DPS here is damage per hit times attack speed. The calculator shows critical hit chance next to it, but
-            leaves it out of the total, because its value depends on the critical damage your build has.
+            Each 1% quality gives 1% more physical damage, on top of the weapon's own increased physical damage. A weapon at
+            0% gains the full 20%. One at 10% gains about 9%, because 1.20 / 1.10 = 1.09. Fire, cold, lightning and chaos
+            damage on the weapon don't change.
           </p>
         </div>
         <div class="card">
-          <h3>Weapon DPS is not character DPS</h3>
+          <h3>What the total leaves out</h3>
           <p>
-            A bow with less total DPS can still win if your passives and supports scale its damage type. To see that, the
-            item has to be tested on your own build. <a href="../pob2-ai/">Here is how the app does it with Path of Building 2</a>.
+            Critical hits, because their value depends on your build. Reload time on crossbows. Runes you have not socketed
+            yet. The game rounds damage to whole numbers, so the 20% quality result can be off by a small amount.
           </p>
         </div>
       </div>
+    </section>
+
+    <section class="block">
+      <h2 class="section-title">When the lower number wins</h2>
+      <p class="section-sub">
+        Weapon DPS is not character DPS. If your passives and supports scale lightning damage, a bow with less total DPS but
+        more lightning can still be the better one. Skills that don't use your weapon's damage ignore this number. To see the
+        difference on your own character, the item has to be tested in Path of Building 2.
+        <a href="../pob2-ai/">Here is how the app does that for you</a>.
+      </p>
     </section>
 
     <section class="block">
@@ -711,24 +661,37 @@
         <details class="faq-item" open>
           <summary>How do I copy an item from Path of Exile 2?</summary>
           <p>
-            Hover over any item in your inventory, stash, or on the official Path of Exile 2 trade site and press
-            <span class="inline-code">Ctrl+C</span> (or click the clipboard icon on trade). Paste it straight into Item A
-            or Item B above — the calculation updates live in milliseconds.
+            Hover over it in your inventory or stash and press <span class="inline-code">Ctrl+C</span>. On the official
+            trade site, use the copy button on the listing. <span class="inline-code">Ctrl+Alt+C</span>, the version with mod
+            tiers, works too.
           </p>
         </details>
         <details class="faq-item">
-          <summary>How are pDPS, eDPS, and Total DPS computed?</summary>
+          <summary>My game is not in English. Does it work?</summary>
           <p>
-            Each damage range on the weapon is averaged using <span class="inline-code">(min + max) / 2</span> and
-            multiplied by <span class="inline-code">Attacks per Second</span>. Physical, Elemental (Fire + Cold +
-            Lightning), and Chaos DPS are shown individually and summed into Total DPS.
+            Yes. It reads items copied from the English, French, German, Spanish, Portuguese, Russian, Turkish, Japanese,
+            Korean and Traditional Chinese game.
           </p>
         </details>
         <details class="faq-item">
-          <summary>Is this safe with Grinding Gear Games' Terms of Service?</summary>
+          <summary>Why is there no 20% quality number for my weapon?</summary>
           <p>
-            Yes — 100% ToS-safe. It never touches game files, never reads process memory, and never automates gameplay.
-            It only parses plain text you paste into your browser.
+            It already has 20% or more, it has no physical damage, or it is corrupted or mirrored, so its quality can't be
+            raised in the normal way.
+          </p>
+        </details>
+        <details class="faq-item">
+          <summary>Can I paste rings and armour too?</summary>
+          <p>
+            Yes. You get their resistances, life, energy shield, armour and evasion, and the difference between the two
+            items.
+          </p>
+        </details>
+        <details class="faq-item">
+          <summary>Is anything sent to a server?</summary>
+          <p>
+            No. The page only reads the text you paste. If you copy a link to your items, the items are inside the link
+            itself, so only the people you give it to can see them.
           </p>
         </details>
       </div>
@@ -759,46 +722,63 @@
     </div>
   </footer>
 
+  <script src="../assets/item-labels.js?v=1"></script>
   <script>
     (function () {
       var SECTION_SEP = "--------";
       var RANGE_RE = /(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)/g;
       var NUMBER_RE = /([+-]?\d+(?:\.\d+)?)/;
 
-      var ITEM_CLASS_PREFIXES = ["Item Class:", "Eşya Sınıfı:"];
-      var RARITY_PREFIXES = ["Rarity:", "Nadirlik:", "Seltenheit:", "Rareté:", "Rareza:", "Raridade:", "Редкость:"];
-      var RARITY_NORMALIZE = {
-        nadir: "Rare",
-        "eşsiz": "Unique",
-        benzersiz: "Unique",
-        "büyülü": "Magic",
-        sihirli: "Magic",
-        normal: "Normal",
-        "para birimi": "Currency",
-        "mücevher": "Gem",
-        "taş": "Gem"
-      };
+      // Alt held while copying prints the roll range after the value: "+7(6-10)%"
+      var ROLL_RANGE_RE = /(\d)\(-?\d+(?:[.,]\d+)?--?\d+(?:[.,]\d+)?\)/g;
+      var LABELS = window.ITEM_LABELS || {};
+      var WORDS = window.ITEM_WORDS || {};
+      var MOD_PATTERNS = Object.keys(window.ITEM_MODS || {}).map(function (text) {
+        var parts = text.split("#").map(function (s) { return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); });
+        return { re: new RegExp("^" + parts.join("([+-]?\\d+)") + "$", "i"), english: window.ITEM_MODS[text] };
+      });
+
+      // One line of the item as the English game writes it, as far as the calculator needs it
+      function toEnglish(rawLine) {
+        var line = rawLine.trim().replace(ROLL_RANGE_RE, "$1");
+        var word = WORDS[line.toLowerCase()];
+        if (word) return word;
+        var m = /^([^:：]{1,40}?)\s*[:：]\s*(.*)$/.exec(line);
+        if (m) {
+          var label = LABELS[m[1].toLowerCase()] || m[1];
+          // "1,25" is 1.25 in many clients, "1,184" is 1184
+          var value = m[2].replace(/(\d),(?=\d{3}(?!\d))/g, "$1").replace(/(\d),(?=\d{1,2}(?!\d))/g, "$1.");
+          return label + ": " + (WORDS[value.toLowerCase()] || value);
+        }
+        var bare = line.replace(/\s+[—-]\s+[^\d]*$/, "").replace(/\s*[(（][^)）]*[)）]\s*$/, "");
+        for (var i = 0; i < MOD_PATTERNS.length; i++) {
+          var hit = MOD_PATTERNS[i].re.exec(bare);
+          if (hit) return MOD_PATTERNS[i].english.replace("#", hit[1]);
+        }
+        return line;
+      }
 
       var DEFENCE_PREFIXES = [
         ["Armour:", "armour"],
-        ["Zırh:", "armour"],
         ["Evasion Rating:", "evasion_rating"],
-        ["Kaçınma Puanı:", "evasion_rating"],
-        ["Kaçınma:", "evasion_rating"],
         ["Energy Shield:", "energy_shield"],
-        ["Enerji Kalkanı:", "energy_shield"],
+        ["Runic Ward:", "runic_ward"],
+        ["Block chance:", "block_chance"],
         ["Block Chance:", "block_chance"],
-        ["Blok Şansı:", "block_chance"],
-        ["Spirit:", "spirit"],
-        ["Ruh:", "spirit"]
+        ["Spirit:", "spirit"]
       ];
 
+      // A gain anywhere in the mod or a loss that starts it, alone or in a mod with two resistances
+      function resPattern(name) {
+        return new RegExp("(\\+\\d+|^-\\d+)% to (?:\\w+ and )?" + name + "(?: and \\w+)? Resistance", "i");
+      }
+
       var RES_PATTERNS = {
-        fire: /(?:\+(\d+)% to Fire Resistance|Ateş Direncine %\+?(\d+))/i,
-        cold: /(?:\+(\d+)% to Cold Resistance|Soğuk Direncine %\+?(\d+))/i,
-        lightning: /(?:\+(\d+)% to Lightning Resistance|Yıldırım Direncine %\+?(\d+))/i,
-        chaos: /(?:\+(\d+)% to Chaos Resistance|Kaos Direncine %\+?(\d+))/i,
-        all_elemental: /(?:\+(\d+)% to all Elemental Resistances|Tüm Elemental Dirençlere %\+?(\d+))/i
+        fire: resPattern("Fire"),
+        cold: resPattern("Cold"),
+        lightning: resPattern("Lightning"),
+        chaos: resPattern("Chaos"),
+        all_elemental: /(\+\d+|^-\d+)% to all Elemental Resistances/i
       };
 
       var HIGHLIGHT_PATTERNS = {
@@ -853,7 +833,7 @@
           var lines = parts[p]
             .trim()
             .split("\n")
-            .map(function (l) { return l.trim(); })
+            .map(toEnglish)
             .filter(Boolean);
           if (lines.length) sections.push(lines);
         }
@@ -866,6 +846,7 @@
           base_type: null,
           item_level: null,
           quality: 0,
+          locked: false,
           dps: null,
           defences: {},
           resistances: {},
@@ -875,11 +856,10 @@
 
         var remainingHeader = [];
         sections[0].forEach(function (line) {
-          if (startsWithAny(line, ITEM_CLASS_PREFIXES)) {
+          if (startsWithAny(line, ["Item Class:"])) {
             res.item_class = line.split(":").slice(1).join(":").trim();
-          } else if (startsWithAny(line, RARITY_PREFIXES)) {
-            var rawRarity = line.split(":").slice(1).join(":").trim();
-            res.rarity = RARITY_NORMALIZE[rawRarity.toLowerCase()] || rawRarity;
+          } else if (startsWithAny(line, ["Rarity:"])) {
+            res.rarity = line.split(":").slice(1).join(":").trim();
           } else {
             remainingHeader.push(line);
           }
@@ -896,15 +876,8 @@
         var physAvg = 0, fireAvg = 0, coldAvg = 0, lightAvg = 0, untypedEleAvg = 0, chaosAvg = 0;
         var aps = null, crit = null;
 
-        var metaPrefixes = [
-          "Requirements:", "Requires:", "Gerektirdiği:", "Gereksinimler:",
-          "Level:", "Seviye:", "Str:", "Dex:", "Int:",
-          "Sockets:", "Yuvalar:", "Note:", "Not:"
-        ];
-        var flagWords = {
-          corrupted: 1, unidentified: 1, mirrored: 1,
-          "yozlaşmış": 1, "tanımlanmamış": 1, "aynalanmış": 1
-        };
+        var metaPrefixes = ["Requirements:", "Requires:", "Level:", "Str:", "Dex:", "Int:", "Sockets:", "Note:"];
+        var flagWords = { Corrupted: 1, Unidentified: 1, Mirrored: 1 };
 
         for (var s = 1; s < sections.length; s++) {
           var isMeta = false;
@@ -913,39 +886,40 @@
 
           for (var i = 0; i < sec.length; i++) {
             var line = sec[i];
-            if (startsWithAny(line, ["Quality:", "Kalite:"])) {
+            if (startsWithAny(line, ["Quality:"])) {
               var qv = firstFloat(line);
               if (qv !== null) res.quality = parseInt(qv, 10);
               isMeta = true;
-            } else if (startsWithAny(line, ["Physical Damage:", "Fiziksel Hasar:"])) {
+            } else if (startsWithAny(line, ["Physical Damage:"])) {
               physAvg = avgRanges(line);
               isMeta = true;
-            } else if (startsWithAny(line, ["Fire Damage:", "Ateş Hasarı:"])) {
+            } else if (startsWithAny(line, ["Fire Damage:"])) {
               fireAvg += avgRanges(line);
               isMeta = true;
-            } else if (startsWithAny(line, ["Cold Damage:", "Soğuk Hasarı:"])) {
+            } else if (startsWithAny(line, ["Cold Damage:"])) {
               coldAvg += avgRanges(line);
               isMeta = true;
-            } else if (startsWithAny(line, ["Lightning Damage:", "Yıldırım Hasarı:"])) {
+            } else if (startsWithAny(line, ["Lightning Damage:"])) {
               lightAvg += avgRanges(line);
               isMeta = true;
-            } else if (startsWithAny(line, ["Elemental Damage:", "Elemental Hasar:"])) {
+            } else if (startsWithAny(line, ["Elemental Damage:"])) {
               untypedEleAvg += avgRanges(line);
               isMeta = true;
-            } else if (startsWithAny(line, ["Chaos Damage:", "Kaos Hasarı:"])) {
+            } else if (startsWithAny(line, ["Chaos Damage:"])) {
               chaosAvg += avgRanges(line);
               isMeta = true;
-            } else if (startsWithAny(line, ["Attacks per Second:", "Saniye Başına Saldırı:"])) {
+            } else if (startsWithAny(line, ["Attacks per Second:"])) {
               aps = firstFloat(line.split(":").slice(1).join(":"));
               isMeta = true;
-            } else if (startsWithAny(line, ["Critical Hit Chance:", "Critical Strike Chance:", "Kritik Vuruş Şansı:"])) {
+            } else if (startsWithAny(line, ["Critical Hit Chance:"])) {
               crit = firstFloat(line.split(":").slice(1).join(":"));
               isMeta = true;
-            } else if (startsWithAny(line, ["Item Level:", "Eşya Seviyesi:"])) {
+            } else if (startsWithAny(line, ["Item Level:"])) {
               var ilvl = firstFloat(line);
               if (ilvl !== null) res.item_level = parseInt(ilvl, 10);
               isMeta = true;
-            } else if (startsWithAny(line, metaPrefixes) || flagWords[line.toLowerCase()]) {
+            } else if (startsWithAny(line, metaPrefixes) || flagWords[line]) {
+              if (line === "Corrupted" || line === "Mirrored") res.locked = true;
               isMeta = true;
             } else if (line.charAt(0) === "{" && line.charAt(line.length - 1) === "}") {
               continue;
@@ -985,20 +959,24 @@
             cold_dps: coldAvg > 0 ? round2(coldAvg * aps) : 0,
             lightning_dps: lightAvg > 0 ? round2(lightAvg * aps) : 0
           };
+          // Quality multiplies physical damage after the weapon's own increases, so what is shown can be scaled
+          if (pdps > 0 && res.quality < 20 && !res.locked) {
+            res.dps.total_at_20 = round2(physAvg * aps * 1.2 / (1 + res.quality / 100) + edps + cdps);
+          }
         }
 
         var rTot = { fire: 0, cold: 0, lightning: 0, chaos: 0 };
         res.mods.forEach(function (mod) {
           var allM = RES_PATTERNS.all_elemental.exec(mod);
           if (allM) {
-            var v = parseInt(allM[1] || allM[2], 10);
+            var v = parseInt(allM[1], 10);
             rTot.fire += v;
             rTot.cold += v;
             rTot.lightning += v;
           }
           ["fire", "cold", "lightning", "chaos"].forEach(function (el) {
             var m = RES_PATTERNS[el].exec(mod);
-            if (m) rTot[el] += parseInt(m[1] || m[2], 10);
+            if (m) rTot[el] += parseInt(m[1], 10);
           });
           Object.keys(HIGHLIGHT_PATTERNS).forEach(function (hk) {
             var hm = HIGHLIGHT_PATTERNS[hk].exec(mod);
@@ -1009,7 +987,7 @@
         });
 
         var totalEleRes = rTot.fire + rTot.cold + rTot.lightning;
-        if (totalEleRes > 0 || rTot.chaos > 0) {
+        if (totalEleRes || rTot.chaos) {
           res.resistances = {
             fire: rTot.fire,
             cold: rTot.cold,
@@ -1049,6 +1027,9 @@
         if (item.dps) {
           html += '<div class="stat-grid">';
           html += '<div class="stat-tile primary"><span class="stat-k">Total Weapon DPS</span><span class="stat-v">' + item.dps.total_dps.toFixed(1) + "</span></div>";
+          if (item.dps.total_at_20) {
+            html += '<div class="stat-tile primary"><span class="stat-k">Total at 20% Quality</span><span class="stat-v">' + item.dps.total_at_20.toFixed(1) + "</span></div>";
+          }
           html += '<div class="stat-tile"><span class="stat-k">Physical DPS (pDPS)</span><span class="stat-v">' + item.dps.physical_dps.toFixed(1) + "</span></div>";
           html += '<div class="stat-tile"><span class="stat-k">Elemental DPS (eDPS)</span><span class="stat-v">' + item.dps.elemental_dps.toFixed(1) + "</span></div>";
           if (item.dps.chaos_dps > 0) {
@@ -1071,6 +1052,7 @@
             armour: "Armour",
             evasion_rating: "Evasion",
             energy_shield: "Energy Shield",
+            runic_ward: "Runic Ward",
             block_chance: "Block %",
             spirit: "Spirit"
           };
@@ -1142,6 +1124,10 @@
           var p = formatDelta("pDPS", itemA.dps.physical_dps, itemB.dps.physical_dps, "", false);
           var e = formatDelta("eDPS", itemA.dps.elemental_dps, itemB.dps.elemental_dps, "", false);
           if (t) pills.push(t);
+          if (itemA.dps.total_at_20 || itemB.dps.total_at_20) {
+            var q = formatDelta("Total DPS at 20% quality", itemA.dps.total_at_20 || itemA.dps.total_dps, itemB.dps.total_at_20 || itemB.dps.total_dps, "", true);
+            if (q) pills.push(q);
+          }
           if (p) pills.push(p);
           if (e) pills.push(e);
         }
@@ -1198,6 +1184,7 @@
       inputB.addEventListener("input", updateAll);
 
       var PRESETS = {
+        // Dualstring Bow: 19-35 physical, 1.15 attacks per second before mods
         bows: {
           a: [
             "Item Class: Bows",
@@ -1205,19 +1192,15 @@
             "Gale Volley",
             "Dualstring Bow",
             "--------",
-            "Quality: +20% (augmented)",
-            "Physical Damage: 64-126 (augmented)",
-            "Lightning Damage: 18-74 (augmented)",
+            "Physical Damage: 49-91 (augmented)",
+            "Lightning Damage: 6-74 (augmented)",
             "Critical Hit Chance: 5.00%",
-            "Attacks per Second: 1.25",
+            "Attacks per Second: 1.15",
             "--------",
             "Item Level: 74",
             "--------",
-            "Bow Attacks fire an additional Arrow (implicit)",
-            "--------",
-            "118% increased Physical Damage",
-            "Adds 18 to 74 Lightning Damage",
-            "+18% to Fire Resistance"
+            "160% increased Physical Damage",
+            "Adds 6 to 74 Lightning Damage"
           ].join("\n"),
           b: [
             "Item Class: Bows",
@@ -1226,21 +1209,15 @@
             "Dualstring Bow",
             "--------",
             "Quality: +20% (augmented)",
-            "Physical Damage: 88-168 (augmented)",
-            "Cold Damage: 24-48 (augmented)",
-            "Lightning Damage: 12-98 (augmented)",
-            "Critical Hit Chance: 6.40% (augmented)",
-            "Attacks per Second: 1.38 (augmented)",
+            "Physical Damage: 52-97 (augmented)",
+            "Cold Damage: 32-56 (augmented)",
+            "Critical Hit Chance: 5.00%",
+            "Attacks per Second: 1.15",
             "--------",
             "Item Level: 81",
             "--------",
-            "Bow Attacks fire an additional Arrow (implicit)",
-            "--------",
-            "152% increased Physical Damage",
-            "Adds 24 to 48 Cold Damage",
-            "Adds 12 to 98 Lightning Damage",
-            "10% increased Attack Speed",
-            "+1.40% to Critical Hit Chance"
+            "130% increased Physical Damage",
+            "Adds 32 to 56 Cold Damage"
           ].join("\n")
         },
         ring: {
@@ -1321,9 +1298,43 @@
         updateAll();
       });
 
-      // Pre-load the Bow Upgrade example so visitors immediately see live results
-      inputA.value = PRESETS.bows.a;
-      inputB.value = PRESETS.bows.b;
+      // The items travel in the part after '#', which browsers never send to the server
+      function encodeItems(a, b) {
+        var bytes = new TextEncoder().encode(JSON.stringify([a, b]));
+        var bin = "";
+        bytes.forEach(function (x) { bin += String.fromCharCode(x); });
+        return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+      }
+
+      function decodeItems(code) {
+        try {
+          var bin = atob(code.replace(/-/g, "+").replace(/_/g, "/"));
+          var items = JSON.parse(new TextDecoder().decode(Uint8Array.from(bin, function (c) { return c.charCodeAt(0); })));
+          return typeof items[0] === "string" && typeof items[1] === "string" ? items : null;
+        } catch (e) {
+          return null;
+        }
+      }
+
+      var shareBtn = document.getElementById("share-btn");
+      shareBtn.addEventListener("click", function () {
+        if (!inputA.value.trim() && !inputB.value.trim()) return;
+        history.replaceState(null, "", "#items=" + encodeItems(inputA.value, inputB.value));
+        var say = function (text) {
+          shareBtn.textContent = text;
+          setTimeout(function () { shareBtn.textContent = "Copy Link to These Items"; }, 1800);
+        };
+        if (!navigator.clipboard) return say("Link is in the address bar");
+        navigator.clipboard.writeText(location.href).then(
+          function () { say("Link copied"); },
+          function () { say("Link is in the address bar"); }
+        );
+      });
+
+      // Items from a shared link, or the two bows so visitors see a result at once
+      var shared = location.hash.indexOf("#items=") === 0 ? decodeItems(location.hash.slice(7)) : null;
+      inputA.value = shared ? shared[0] : PRESETS.bows.a;
+      inputB.value = shared ? shared[1] : PRESETS.bows.b;
       updateAll();
     })();
   </script>
