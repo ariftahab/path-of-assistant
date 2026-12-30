@@ -267,7 +267,7 @@ def _words(text: str) -> set[str]:
     words: set[str] = set()
     for word in re.findall(r"[a-z]+", text.lower()):
         for part in _ALIASES.get(word, word).split():
-            part = part if part.endswith("ss") else part.removesuffix("s")
+            part = part if part.endswith("ss") or part == "chaos" else part.removesuffix("s")
             if part not in _IGNORED and len(part) > 1:
                 words.add(_ALIASES.get(part, part))
     return words
@@ -467,7 +467,8 @@ def guide_view(guide: dict[str, Any], build: dict[str, Any] | None, variant: int
     for slot, entries in stage["slots"].items():
         entry = _entry_for_level(entries, build_level(build))
         item = items.get(slot) or {}
-        lines = [*(item.get("stats") or []), *(item.get("modifiers") or [])]
+        # A rune's Bonded stat only works with a passive that few characters have
+        lines = [ln for ln in [*(item.get("stats") or []), *(item.get("modifiers") or [])] if not ln.startswith("Bonded:")]
         slots[slot] = {
             "unique": entry["unique"],
             "wearing_unique": _same(entry["unique"], str(item.get("name") or "")),

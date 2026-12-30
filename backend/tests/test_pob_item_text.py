@@ -207,3 +207,39 @@ def test_goal_we_cannot_compare_is_not_called_missing():
     text = format_guide_context(copy.deepcopy(guide), build)
     assert "Wobbly Sprocket [not compared]" in text
     assert "maximum Life [missing]" in text
+
+
+def _staged(*stages):
+    return {"stage": 0, "stages": [{"name": name, "passives": {"total_selected": passives}} for name, passives in stages]}
+
+
+@pytest.mark.parametrize("passives, chosen", [
+    (116, 1),  # "Early" is a small tree of the campaign, whatever its name
+    (60, 0),
+    (0, 0),  # a character whose tree we don't know
+])
+def test_stage_with_far_fewer_passives_than_the_character_is_behind_them(passives, chosen):
+    guide = _staged(("Early", 65), ("Hybrid", 107), ("Hybrid Endgame", 112), ("Aspirational", 145))
+    assert stage_for_level(guide, 71, passives) == chosen
+
+
+def test_stage_opened_by_the_author_stays_when_no_tree_is_large_enough():
+    assert stage_for_level(_staged(("Mapping", 60), ("Endgame", 70)), 95, 123) == 0
+    assert stage_for_level(_staged(("Mapping", 0), ("Endgame", 120)), 95, 123) == 0  # a stage without a tree
+
+
+def test_bonded_rune_line_is_not_a_stat_the_character_has():
+    from app.build_guide import guide_view
+
+    guide = {"name": "G", "stage": 0, "stages": [{"name": "S", "description": "", "skills": [], "slots": {"boots": [
+        {"unique": "", "base": "", "levels": [0, 100], "wants": ["maximum Life"], "notes": []}]}}]}
+    boots = {"slot": "boots", "name": "B", "stats": [], "modifiers": ["Bonded: +20 to maximum Life", "+18% to Cold Resistance"]}
+    view = guide_view(guide, {"level": 90, "variants": [{"items": [boots]}]})
+    assert view["slots"]["boots"]["wants"] == [{"text": "maximum Life", "have": "no"}]
+
+
+def test_missing_chaos_resistance_is_missing():
+    from app.build_guide import check_want
+
+    assert check_want("Chaos Resistance", ["+18% to Cold Resistance"]) == "no"
+    assert check_want("Chaos Resistance", ["+18% to Chaos Resistance"]) == "yes"

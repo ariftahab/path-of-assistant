@@ -427,10 +427,14 @@ def parse_maxroll_planner_profile(
 
 _LEVELING = re.compile(r"campaign|levell?ing|\bacts?\b|early game", re.I)
 _MAPS_FROM_LEVEL = 65
+_MIN_TREE_SHARE = 0.75
 
 
-def stage_for_level(guide: dict[str, Any], level: int | None) -> int:
-    """The stage for a character of this level; the one the author opened for a character we don't know."""
+def stage_for_level(guide: dict[str, Any], level: int | None, passives: int = 0) -> int:
+    """The stage for a character of this level and number of passives.
+
+    For a character we don't know (no level), the stage the author opened.
+    """
     stages, opened = guide["stages"], guide["stage"]
     if level is None:
         return opened
@@ -441,7 +445,12 @@ def stage_for_level(guide: dict[str, Any], level: int | None) -> int:
     ]
     late = [i for i in range(len(stages)) if i not in early]
     if level >= _MAPS_FROM_LEVEL:
-        return opened if opened in late else (late or early[-1:])[0]
+        stage = opened if opened in late else (late or early[-1:])[0]
+        trees = [(s.get("passives") or {}).get("total_selected") or 0 for s in stages]
+        enough = _MIN_TREE_SHARE * passives
+        if 0 < trees[stage] < enough:  # a tree the character has outgrown
+            return next((i for i in late if i > stage and trees[i] >= enough), stage)
+        return stage
     not_over = [i for i in early if not spans[i] or spans[i][1] >= level] or early
     if not not_over:
         return 0
