@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import logging
 import re
-import shutil
 import subprocess
 import tempfile
 import time
@@ -13,6 +12,7 @@ from typing import Any
 
 from app.agent import _cli_subprocess_kwargs, _kill_cli
 from app.cli_api_keys import saved_api_keys
+from app.cli_path import find_cli
 from app.config import get_settings
 
 logger = logging.getLogger(__name__)
@@ -104,7 +104,7 @@ def cli_quota(provider: str) -> list[dict[str, Any]] | None:
     cached = _cache.get(provider)
     if cached and now - cached[0] < CACHE_TTL_S:
         return _mark_groups_in_use(provider, cached[1])
-    bin_path = shutil.which(get_settings().cli_bin_for(provider))
+    bin_path = find_cli(get_settings().cli_bin_for(provider))
     if not bin_path:
         return None
     try:

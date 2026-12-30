@@ -27,7 +27,7 @@ def cli(monkeypatch):
         return ran
 
     monkeypatch.setattr(cli_models, "_cache", {})
-    monkeypatch.setattr(cli_models.shutil, "which", lambda name: name)
+    monkeypatch.setattr("shutil.which", lambda name: name)
     return answer
 
 

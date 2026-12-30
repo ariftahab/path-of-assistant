@@ -92,7 +92,13 @@ function Update-SessionPath {
         (Join-Path $env:LOCALAPPDATA "Programs\Python\Python312"),
         (Join-Path $env:LOCALAPPDATA "Programs\Python\Python312\Scripts"),
         (Join-Path $env:LOCALAPPDATA "Programs\Python\Python311"),
-        (Join-Path $env:LOCALAPPDATA "Programs\Python\Python311\Scripts")
+        (Join-Path $env:LOCALAPPDATA "Programs\Python\Python311\Scripts"),
+        # The AI CLIs' own installers can leave their folder off PATH. Keep in step with backend/app/cli_path.py
+        (Join-Path $env:USERPROFILE ".local\bin"),
+        (Join-Path $env:USERPROFILE ".antigravity\bin"),
+        (Join-Path $env:USERPROFILE ".opencode\bin"),
+        (Join-Path $env:USERPROFILE ".cargo\bin"),
+        (Join-Path $env:APPDATA "npm")
     )
     $wgPkgs = Join-Path $env:LOCALAPPDATA "Microsoft\WinGet\Packages"
     if (Test-Path $wgPkgs) {
@@ -100,6 +106,9 @@ function Update-SessionPath {
             Sort-Object LastWriteTime -Descending |
             Select-Object -ExpandProperty FullName
         if ($agyDirs) { $extra += $agyDirs }
+        $claudeDirs = Get-ChildItem -Path $wgPkgs -Directory -Filter "Anthropic.ClaudeCode*" -ErrorAction SilentlyContinue |
+            Select-Object -ExpandProperty FullName
+        if ($claudeDirs) { $extra += $claudeDirs }
     }
     $parts = @($userPath, $machinePath) + $extra + @($env:PATH) |
         Where-Object { $_ } |

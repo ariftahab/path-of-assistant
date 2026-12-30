@@ -6,12 +6,12 @@ import json
 import logging
 import os
 import re
-import shutil
 import subprocess
 import time
 from collections.abc import Callable
 
 from app.cli_api_keys import api_key_args, api_key_env, saved_api_keys
+from app.cli_path import find_cli
 from app.config import get_settings
 
 logger = logging.getLogger(__name__)
@@ -135,7 +135,7 @@ def list_cli_models(provider: str) -> ModelList:
             return list(models)
         return _unique([(m, m) for m in settings.cli_models_for(provider).values()])
 
-    bin_path = shutil.which(settings.cli_bin_for(provider))
+    bin_path = find_cli(settings.cli_bin_for(provider))
     if bin_path and provider in _LISTERS:
         args, parse = _LISTERS[provider]
         try:

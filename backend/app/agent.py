@@ -25,6 +25,7 @@ from app import build_mechanics, short_links, stash_reader
 from app.app_settings import ui_language
 from app.cli_api_keys import api_key_args, api_key_env, saved_api_keys
 from app.cli_models import find_substitute, usable_model
+from app.cli_path import find_cli
 from app.config import get_settings
 from app.item_compare import apply_english_metrics, character_unavailable, infer_candidate_slots
 from app.item_parser import (
@@ -290,7 +291,7 @@ def _plan_cli_attempts(
                 "provider": provider,
                 "asked": asked,
                 "cli_bin": cli_bin,
-                "bin_path": "http" if provider == "ollama" else shutil.which(cli_bin),
+                "bin_path": "http" if provider == "ollama" else find_cli(cli_bin),
                 "model": model,
                 "route_reason": route_reason,
             }

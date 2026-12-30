@@ -9,7 +9,6 @@ import itertools
 import json
 import logging
 import re
-import shutil
 import subprocess
 import sys
 import time
@@ -40,6 +39,7 @@ from app.maxroll_parser import fetch_and_parse_maxroll_guide, stage_for_level
 from app.cache import cache
 from app.cli_login import SignInError, cancel_sign_in, finish_sign_in, start_sign_in
 from app.cli_models import list_cli_models
+from app.cli_path import find_cli
 from app.cli_quota import cli_quota
 from app.config import CliProvider, get_settings
 from app.item_compare import (
@@ -352,8 +352,8 @@ async def health():
         "backend_engine": f"{settings.cli_provider}-cli",
         "cli_provider": settings.cli_provider,
         "cli_bin": active_bin,
-        "cli_found": bool(shutil.which(active_bin)),
-        "agy_cli_found": bool(shutil.which(settings.agy_bin)),
+        "cli_found": bool(find_cli(active_bin)),
+        "agy_cli_found": bool(find_cli(settings.agy_bin)),
         "tavily_configured": bool(settings.tavily_api_key),
         "redis_configured": bool(settings.redis_url),
         "passive_tree": {

@@ -9,11 +9,11 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-import shutil
 import subprocess
 
 from app.agent import CLI_STREAM_READ_LIMIT, _cli_subprocess_kwargs, _kill_cli
 from app.cli_models import forget_account_models
+from app.cli_path import find_cli
 from app.config import get_settings
 
 logger = logging.getLogger(__name__)
@@ -32,7 +32,7 @@ class SignInError(Exception):
 
 
 async def _spawn(*args: str) -> asyncio.subprocess.Process:
-    bin_path = shutil.which(get_settings().agy_bin)
+    bin_path = find_cli(get_settings().agy_bin)
     if not bin_path:
         raise SignInError("Antigravity CLI (agy) was not found. Run Setup again to install it.")
     return await asyncio.create_subprocess_exec(

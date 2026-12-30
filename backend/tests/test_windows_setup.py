@@ -151,3 +151,50 @@ def test_first_setup_asks_for_the_ai(tmp_path, answers, clis, chosen, said):
     text = env_file.read_text(encoding="utf-8")
     assert f"CLI_PROVIDER={chosen}\n" in text.replace("\r\n", "\n")
     assert "AGY_AUTO_MODEL=gemini-4-hydrogen-medium" in text
+
+
+PATH_HARNESS = r"""
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($env:POA_SETUP, [ref]$null, [ref]$null)
+$fn = $ast.Find({
+    param($n)
+    $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq "Update-SessionPath"
+}, $true)
+. ([scriptblock]::Create($fn.Extent.Text))
+Update-SessionPath
+$env:PATH -split ";" | ForEach-Object { Write-Host "DIR=$_" }
+"""
+
+
+def test_setup_looks_where_the_cli_installers_put_their_programs(tmp_path):
+    """Claude Code's installer can leave ~/.local/bin off PATH; Setup then said "not installed"."""
+    package = "Anthropic.ClaudeCode_Microsoft.Winget.Source_8wekyb3d8bbwe"
+    local = tmp_path / "AppData" / "Local"
+    roaming = tmp_path / "AppData" / "Roaming"
+    folders = [
+        tmp_path / ".local" / "bin",
+        tmp_path / ".opencode" / "bin",
+        roaming / "npm",
+        local / "Microsoft" / "WinGet" / "Packages" / package,
+    ]
+    for folder in folders:
+        folder.mkdir(parents=True)
+    script = tmp_path / "path.ps1"
+    script.write_text(PATH_HARNESS)
+    proc = subprocess.run(
+        ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
+        env={
+            **os.environ,
+            "USERPROFILE": str(tmp_path),
+            "APPDATA": str(roaming),
+            "LOCALAPPDATA": str(local),
+            "POA_SETUP": str(SETUP_PS1),
+        },
+        capture_output=True,
+        text=True,
+        errors="replace",
+        timeout=60,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    lines = proc.stdout.splitlines()
+    missing = [str(folder) for folder in folders if f"DIR={folder}" not in lines]
+    assert not missing, proc.stdout + proc.stderr

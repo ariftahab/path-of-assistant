@@ -135,7 +135,7 @@ def test_usage_endpoints(store):
 
 def _quota(output: str | None = "", error: Exception | None = None):
     return (
-        patch("app.cli_quota.shutil.which", return_value="agy"),
+        patch("shutil.which", return_value="agy"),
         patch("app.cli_quota._run", side_effect=error, return_value=output),
     )
 
@@ -170,7 +170,7 @@ def test_a_failed_reading_is_not_reported_as_no_quota(case):
 
 
 def test_a_missing_agy_is_a_failed_reading():
-    with patch("app.cli_quota.shutil.which", return_value=None):
+    with patch("shutil.which", return_value=None):
         assert cli_quota.cli_quota("agy") is None
 
 

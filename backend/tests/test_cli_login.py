@@ -31,7 +31,7 @@ def _use_script(monkeypatch, script: str) -> None:
 @pytest.fixture
 def client(monkeypatch):
     opened: list[str] = []
-    monkeypatch.setattr(cli_login.shutil, "which", lambda _name: "agy")
+    monkeypatch.setattr("shutil.which", lambda _name: "agy")
     monkeypatch.setattr(main.webbrowser, "open", lambda url: opened.append(url) or True)
     _use_script(monkeypatch, FAKE_LOGIN)
     with TestClient(main.app) as test_client:  # one event loop for both steps, like the real server
@@ -66,7 +66,7 @@ def test_new_start_ends_the_unfinished_one(client):
 def test_bad_requests(client, monkeypatch):
     assert client.post("/api/sign-in/finish", json={"code": "  \n"}).status_code == 400
     assert client.post("/api/sign-in/start", headers={"Origin": "https://evil.example"}).status_code == 403
-    monkeypatch.setattr(cli_login.shutil, "which", lambda _name: None)
+    monkeypatch.setattr("shutil.which", lambda _name: None)
     res = client.post("/api/sign-in/start")
     assert res.status_code == 502 and "not found" in res.json()["detail"]
 

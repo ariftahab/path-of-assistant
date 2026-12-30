@@ -20,7 +20,7 @@ def client(monkeypatch, tmp_path):
     # Its own Settings, so a test's CLI choice does not leak into the other tests
     cli = Settings(_env_file=None, cli_provider="agy", cli_fallback_provider="claude")
     monkeypatch.setattr(app_settings, "get_settings", lambda: cli)
-    monkeypatch.setattr(app_settings.shutil, "which", lambda name: None if name == "goose" else name)
+    monkeypatch.setattr("shutil.which", lambda name: None if name == "goose" else name)
     app = FastAPI()
     app.include_router(app_settings.router)
     return TestClient(app)

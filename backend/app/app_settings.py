@@ -9,7 +9,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import shutil
 from pathlib import Path
 from typing import Any, Literal, get_args
 
@@ -18,6 +17,7 @@ from pydantic import BaseModel, field_validator
 
 from app.cli_api_keys import API_KEYS_KEY, api_key_status, checked_api_key, saved_api_keys
 from app.cli_models import forget_account_models
+from app.cli_path import find_cli
 from app.config import CliProvider, get_settings
 from app.tools import trade_price
 
@@ -111,7 +111,7 @@ def apply_saved_cli_choices() -> None:
 def _cli_installed(provider: str) -> bool:
     if provider == "ollama":
         return True
-    return bool(shutil.which(get_settings().cli_bin_for(provider)))
+    return bool(find_cli(get_settings().cli_bin_for(provider)))
 
 
 def _cli_changes(patch: SettingsPatch) -> dict[str, Any]:
