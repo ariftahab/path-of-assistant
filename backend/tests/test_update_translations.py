@@ -33,3 +33,22 @@ def test_lost_text_is_noticed():
 def test_every_shipped_language_is_refreshed():
     shipped = {p.name for p in up.DATA_DIR.glob("item_text_*.json")}
     assert shipped == {up.items.output_name(language) for language in up.LANGUAGES.values()}
+
+
+def test_stats_of_the_same_length_are_always_written_in_the_same_order(tmp_path):
+    from scripts import update_item_translations as items
+
+    # The game has these in English only; a set gives them in another order on every run
+    stats = [f"Stat {a}{b}" for a in "zyxwv" for b in "edcba"] + ["A longer stat"]
+    csd = tmp_path / "files" / "data@statdescriptions@stat_descriptions.csd"
+    csd.parent.mkdir()
+    csd.write_text(
+        "".join(f'description\n\t1 stat_{i}\n\t1\n\t\t# "{s}"\n' for i, s in enumerate(stats)), encoding="utf-16-le"
+    )
+    for language in ("English", "Turkish"):
+        folder = tmp_path / "tables" / language
+        folder.mkdir(parents=True)
+        for table in ("ClientStrings", "ItemClasses", "BaseItemTypes", "Words"):
+            (folder / f"{table}.json").write_text("[]", encoding="utf-8")
+
+    assert items.build(tmp_path, "Turkish")["english_only_stats"] == ["A longer stat", *sorted(stats[:-1])]
