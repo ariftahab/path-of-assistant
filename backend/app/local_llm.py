@@ -36,6 +36,11 @@ _ANSWER_NOW = (
     "Stop calling tools and do NOT output JSON. "
     "Write a clear, helpful answer for the player using the build context and tool results above."
 )
+# One cause: the prompt filled the context and left no room for an answer
+_EMPTY_ANSWER = (
+    "{model} sent an empty answer. Ask again, start a new chat, or use a larger model. "
+    "If it keeps happening, raise the max context window (in Settings for Ollama, else in your server)."
+)
 _REACHABILITY_CACHE_TTL_S = 10.0
 _reachability_cache: dict[str, tuple[float, bool]] = {}
 
@@ -448,7 +453,7 @@ async def _stream_reply(
         reply.calls = _extract_text_tool_calls(reply.text, {t["function"]["name"] for t in tools})
         if reply.calls:
             reply.text = ""
-    if not reply.calls and (rest := gate.release()):
+    if not reply.calls and (rest := gate.release()).strip():
         yield rest
 
 
@@ -587,6 +592,9 @@ async def run_ollama_turn(
                     if round_usage["input_tokens"] > 0:
                         usage["last_input_tokens"] = round_usage["input_tokens"]
                 if not reply.calls:
+                    if not reply.text.strip():
+                        yield failed(_EMPTY_ANSWER.format(model=model))
+                        return
                     break
 
                 conversation.append(api.call_message(reply.text, reply.calls))

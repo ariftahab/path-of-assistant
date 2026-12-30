@@ -589,3 +589,53 @@ def test_price_search_command_goes_only_to_providers_with_a_shell(monkeypatch, t
         monkeypatch, tmp_path, {provider: _answered()}, text=item, compare_items=compare, cli_provider=provider
     )
     assert ("### PRICE SEARCH FOR THE PASTED ITEM" in prompts[provider]) is (provider == "claude")
+
+
+def _said(text):
+    return [json.dumps({"message": {"content": text}}), json.dumps({"done": True})]
+
+
+_LOOKUP = [
+    json.dumps({"message": {"content": "", "tool_calls": [{"function": {"name": "poe2_search_gems", "arguments": {}}}]}}),
+    json.dumps({"done": True}),
+]
+
+
+def _local_turn(monkeypatch, *replies):
+    monkeypatch.setattr(local_llm, "dispatch_local_tool", AsyncMock(return_value={"gems": [{"name": "Spark"}]}))
+    responses = [_FakeStreamResponse(200, lines) for lines in replies]
+    monkeypatch.setattr(local_llm.httpx, "AsyncClient", lambda **kw: _FakeAsyncClient(responses, [], **kw))
+
+    async def turn():
+        return [e async for e in local_llm.run_ollama_turn(
+            "http://127.0.0.1:11434", model="qwen3:8b", prompt="p", use_native_ollama=True)]
+
+    return asyncio.run(turn())
+
+
+@pytest.mark.parametrize("replies", [
+    [[json.dumps({"done": True})]],  # nothing at all
+    [_said("\n\n")],
+    [_LOOKUP, _said("")],  # looked something up, then said nothing
+])
+def test_empty_reply_of_the_local_model_is_an_error_in_the_chat(monkeypatch, tmp_path, replies):
+    turn = _local_turn(monkeypatch, *replies)
+    _, events, saved = _build_turn(monkeypatch, tmp_path, {"ollama": turn}, cli_provider="ollama")
+    errors = [e["message"] for e in events if e["type"] == "error"]
+    assert len(errors) == 1 and "qwen3:8b" in errors[0] and "empty answer" in errors[0]
+    assert not [e for e in events if e["type"] == "token"]
+    assert saved["role"] == "user"
+
+
+def test_empty_reply_of_the_local_model_goes_to_the_fallback(monkeypatch, tmp_path):
+    turn = _local_turn(monkeypatch, _said("\n"))
+    _, events, _ = _build_turn(
+        monkeypatch, tmp_path, {"ollama": turn, "claude": _answered()}, cli_provider="ollama", cli_fallback_provider="claude")
+    assert "".join(e["text"] for e in events if e["type"] == "token") == "Answer."
+    assert not [e for e in events if e["type"] == "error"]
+
+
+def test_words_before_a_lookup_are_not_the_answer(monkeypatch):
+    first = [json.dumps({"message": {"content": "Let me look that up."}}), *_LOOKUP]
+    last = _local_turn(monkeypatch, first, _said(""))[-1]
+    assert last["type"] == "_turn_error" and last["streamed_any_delta"] is True
