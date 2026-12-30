@@ -25,6 +25,7 @@ from app.rune_advice import rune_advice, try_runes
 from app.skill_trial import spirit_skills, try_skill
 from app.support_advice import MAX_TIER, support_advice
 from app.tools import trade_price
+from app.tool_guides import how_to_answer
 from app.tools.trade import build_trade_search_link
 from app.tools.wiki import (
     get_poe2_wiki_page,
@@ -520,12 +521,24 @@ _TRADE_KEYS = {
 }
 _TRADE_PROPERTIES: dict[str, Any] = {
     **dict.fromkeys(_TRADE_KEYS, _TEXT),
-    "stats": _TEXT_LIST,
-    "must_stats": _TEXT_LIST,
-    "min_matches": {"type": "integer"},
-    "min_pdps": _NUMBER,
-    "max_level": {"type": "integer"},
+    "category": {**_TEXT, "description": 'Item class in English, e.g. "Two-Handed Sword", "Bow", "Gloves", "Ring".'},
+    "rarity": {**_TEXT, "description": '"rare", "unique" or "magic".'},
+    "name": {**_TEXT, "description": "Exact name of a unique or a base type. Leave it out for a rare item."},
+    "stats": {
+        **_TEXT_LIST,
+        "description": "The 3-4 mods to look for, each worded exactly as on the item or in the guide, with a number a "
+        'normal item can have: "+80 to maximum Life", "Strikes deal Splash Damage". Never reword a mod.',
+    },
+    "must_stats": {
+        **_TEXT_LIST,
+        "description": "The one or two mods the item is useless without, worded the same way. Do not repeat them in `stats`.",
+    },
+    "min_matches": {"type": "integer", "description": "How many of `stats` an item needs: one fewer than their number."},
+    "min_pdps": {**_NUMBER, "description": "Lowest physical DPS of a weapon."},
+    "max_level": {"type": "integer", "description": "The character's level."},
     "max_price": _NUMBER,
+    "price_currency": {**_TEXT, "description": 'Currency of `max_price`, e.g. "exalted".'},
+    "league": {**_TEXT, "description": "Leave it out for the current league."},
 }
 
 
@@ -535,11 +548,17 @@ def _trade_spec(args: Args) -> dict[str, Any]:
 
 @_tool(
     "poe2_trade_search_link",
-    "Build a pathofexile.com/trade2 search URL with official stat IDs (optionally PoB2-weighted when build_id and slot are given).",
+    "Make a link to a search on the official PoE 2 trade site. The only way to get a trade link: call it whenever the "
+    "player asks for one or you recommend buying an item. If the result has `unresolved`, correct those words and call it "
+    "once more.",
     {
         **_TRADE_PROPERTIES,
-        "build_id": _BUILD_ID,
-        "slot": {**_TEXT, "description": "Optional PoB2 slot for a PoB2-weighted search."},
+        "build_id": {
+            **_TEXT,
+            "description": "Leave it out when the mods or the item class are known. Only with `slot`, for \"the best item for "
+            "my build\": Path of Building 2 then weighs the mods and takes the item class from the worn item.",
+        },
+        "slot": {**_TEXT, "description": "PoB2 slot of the worn item. Only together with `build_id`."},
     },
 )
 async def _trade_search_link(args: Args) -> Any:
@@ -547,8 +566,12 @@ async def _trade_search_link(args: Args) -> Any:
     build_id = str(args.get("build_id") or "").strip()
     slot = str(args.get("slot") or "").strip()
     if build_id and slot:
-        return await build_trade_link(build_id, slot, spec, build_trade_search_link)
-    return await build_trade_search_link(spec)
+        result = await build_trade_link(build_id, slot, spec, build_trade_search_link)
+    else:
+        result = await build_trade_search_link(spec)
+    # The rules a CLI gets with this result, with this tool's names for the arguments
+    rules = [r.replace("--stat", "stats").replace("--category", "category") for r in how_to_answer("trade-link", result)]
+    return {"url": result.get("url"), "how_to_answer": rules, **{k: v for k, v in result.items() if k != "query"}}
 
 
 @_tool(

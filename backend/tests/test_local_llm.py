@@ -639,3 +639,65 @@ def test_words_before_a_lookup_are_not_the_answer(monkeypatch):
     first = [json.dumps({"message": {"content": "Let me look that up."}}), *_LOOKUP]
     last = _local_turn(monkeypatch, first, _said(""))[-1]
     assert last["type"] == "_turn_error" and last["streamed_any_delta"] is True
+
+
+def _attempts(monkeypatch, served, *, base="http://127.0.0.1:11434/v1", **config):
+    settings = Settings(_env_file=None, **config)
+    monkeypatch.setattr(agent, "get_settings", lambda: settings)
+    monkeypatch.setattr(agent.shutil, "which", lambda name: name)
+    monkeypatch.setattr(agent, "_ollama_endpoint", lambda: (base, ""))
+    monkeypatch.setattr(local_llm, "list_local_llm_models", lambda *_a, **_kw: [{"id": m, "label": m} for m in served])
+    agent._quota_cooldowns.clear()
+    return agent._plan_cli_attempts("hello", "auto", "wiki_only")[0]
+
+
+@pytest.mark.parametrize("main, fallback", [("opencode", ""), ("agy", "opencode")])
+def test_an_ollama_model_chosen_in_opencode_runs_built_in(monkeypatch, main, fallback):
+    """OpenCode hands a local model shell commands in a long prompt; built in, it gets real tools."""
+    last = _attempts(
+        monkeypatch, ["qwen3:30b"], cli_provider=main, cli_fallback_provider=fallback,
+        selected_models={"opencode": "ollama/qwen3:30b"},
+    )[-1]
+    assert (last["provider"], last["model"], last["bin_path"]) == ("ollama", "qwen3:30b", "http")
+
+
+@pytest.mark.parametrize("model, served", [
+    ("ollama/qwen3:30b", []),  # Ollama does not answer where the app looks for it
+    ("ollama/qwen3:30b", ["qwen3:8b"]),
+    ("anthropic/claude", ["claude"]),
+    ("", ["qwen3:30b"]),
+])
+def test_other_opencode_models_stay_with_opencode(monkeypatch, model, served):
+    last = _attempts(monkeypatch, served, cli_provider="opencode", selected_models={"opencode": model})[-1]
+    assert (last["provider"], last["model"]) == ("opencode", model)
+
+
+def test_trade_tool_says_how_to_write_a_mod():
+    tool = local_llm_tools._definitions["poe2_trade_search_link"]["function"]["parameters"]["properties"]
+    for name in ("category", "stats", "must_stats", "min_matches"):
+        assert tool[name].get("description"), name
+    assert "+80 to maximum Life" in tool["stats"]["description"]
+    assert "Leave it out when the mods" in tool["build_id"]["description"]
+
+
+def test_local_model_gets_a_short_trade_link_and_the_rules_for_it(monkeypatch, tmp_path):
+    long_url = "https://www.pathofexile.com/trade2/search/poe2/Standard?q=%7B%22query%22%3A%7B%7D%2C%22sort%22%3A%7B%22price%22%3A%22asc%22%7D%7D"
+
+    async def search(_spec):
+        return {"url": long_url, "query": {"big": 1}, "unresolved": ["stat: Rage 5"], "warnings": ["No trade stat matches 'Rage 5'."]}
+
+    monkeypatch.setattr(local_llm.short_links, "LINKS_DIR", tmp_path)
+    monkeypatch.setattr(local_llm_tools, "build_trade_search_link", search)
+    call = {"message": {"tool_calls": [{"function": {"name": "poe2_trade_search_link", "arguments": {"stats": ["Rage 5"]}}}]}}
+    responses = [_FakeStreamResponse(200, [json.dumps(call), json.dumps({"done": True})]), _FakeStreamResponse(200, _said("ok"))]
+    recorded: list[dict[str, Any]] = []
+    monkeypatch.setattr(local_llm.httpx, "AsyncClient", lambda **kw: _FakeAsyncClient(responses, recorded, **kw))
+
+    async def turn():
+        return [e async for e in local_llm.run_ollama_turn(
+            "http://127.0.0.1:11434", model="m", prompt="p", use_native_ollama=True)]
+
+    asyncio.run(turn())
+    result = json.loads(next(m for m in recorded[1]["json"]["messages"] if m["role"] == "tool")["content"])
+    assert "/trade2/poa-" in result["url"] and local_llm.short_links.expand(result["url"]) == long_url
+    assert result["how_to_answer"] and result["unresolved"] and "query" not in result

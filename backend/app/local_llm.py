@@ -22,6 +22,7 @@ from typing import Any
 
 import httpx
 
+from app import short_links
 from app.local_llm_tools import (
     compact_json,
     dispatch_local_tool,
@@ -485,7 +486,7 @@ async def _run_calls(
                     **({"passive_plan": result} if name == "poe2_passive_respec" and result.get("ok") else {}),
                 }
             )
-        conversation.append(api.result_message(call, compact_json(result)))
+        conversation.append(api.result_message(call, short_links.shorten(compact_json(result))))
 
 
 def _encode_images_for_api(image_paths: list[str] | None) -> list[tuple[str, str]]:

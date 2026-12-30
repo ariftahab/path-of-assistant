@@ -82,11 +82,16 @@ Path of Exile 2 already uses a lot of graphics card memory (**VRAM**). A local A
 4. **Important — Increase Context Length in Ollama:**
    Path of Assistant sends your full PoB2 build summary along with each question.
    - Click the **Ollama icon** in your system tray (bottom-right near the clock on Windows, top bar on macOS) → **Settings**.
-   - Set **Context Length** to **32768 (32k)** (or **65536 / 64k** if you have 16 GB+ VRAM).
+   - Set **Context Length** to **32768 (32k)**. Through OpenCode, Ollama recommends **65536 (64k)** or more: with less, the model can lose the instructions for the app's tools and make up trade links.
 
 ---
 
-## Step 2 — Install OpenCode *(~2 minutes)*
+> [!IMPORTANT]
+> **Path of Assistant 1.14.0 or newer talks to Ollama itself.** Skip Steps 2 and 3: open **Settings**, set **AI CLI** (or **Fallback CLI**) to **Ollama / OpenAI-compatible** and choose your model. A local model uses the trade, wiki and Path of Building tools much more reliably this way. If you already chose an `ollama/...` model under OpenCode, the app now runs it this way on its own, as long as Ollama is at its usual address.
+
+---
+
+## Step 2 — Install OpenCode *(only before 1.14.0, ~2 minutes)*
 
 OpenCode is the free open-source CLI that connects Path of Assistant to Ollama.
 
@@ -115,7 +120,7 @@ If it prints a version number, you're ready for Step 3.
 
 ---
 
-## Step 3 — Connect OpenCode to Ollama *(~1 minute)*
+## Step 3 — Connect OpenCode to Ollama *(only before 1.14.0, ~1 minute)*
 
 ### Easiest Way (Automatic)
 In your terminal, run:

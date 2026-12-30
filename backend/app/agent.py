@@ -244,6 +244,23 @@ def _format_duration(seconds: float) -> str:
     return f"{max(1, seconds // 60)}m"
 
 
+def _built_in_ollama_model(opencode_model: str) -> str:
+    """The Ollama model behind an OpenCode choice such as "ollama/qwen3:30b", when this app can reach it itself.
+
+    OpenCode gives a local model our tools as shell commands at the start of a prompt of 20,000 tokens and
+    more, so it often answers without them. The built-in provider offers the same tools as functions and
+    sets the context size.
+    """
+    from app.local_llm import list_local_llm_models
+
+    prefix, _, name = opencode_model.partition("/")
+    if prefix != "ollama" or not name:
+        return ""
+    base_url, api_key = _ollama_endpoint()
+    served = {m["id"] for m in list_local_llm_models(base_url, api_key=api_key, timeout=1.5)}
+    return name if name in served else ""
+
+
 def _plan_cli_attempts(
     user_message: str, mode: str, sources_mode: str
 ) -> tuple[list[dict[str, Any]], list[str]]:
@@ -265,9 +282,13 @@ def _plan_cli_attempts(
         else:
             model, route_reason = select_model(user_message, mode, sources_mode=sources_mode, provider=provider)
         model = usable_model(provider, model)
+        asked = provider
+        if provider == "opencode" and (local_model := _built_in_ollama_model(model)):
+            provider, model = "ollama", local_model
         attempts.append(
             {
                 "provider": provider,
+                "asked": asked,
                 "cli_bin": cli_bin,
                 "bin_path": "http" if provider == "ollama" else shutil.which(cli_bin),
                 "model": model,
@@ -3828,7 +3849,7 @@ async def _answer_chat_turn(
     first = attempts[0]
     display_model = first["model"] or f"{first['provider']} (default)"
     route_reason = first["route_reason"]
-    if first["provider"] != provider:
+    if first.get("asked", first["provider"]) != provider:
         route_reason = f"{route_reason} · fallback"
     yield {"type": "meta", "model": display_model, "route_reason": route_reason}
     for note in attempt_notes:
