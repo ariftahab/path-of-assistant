@@ -282,6 +282,50 @@ def test_malformed_trade_urls_are_detected_and_tool_urls_are_not():
     assert agent._malformed_trade_urls("https://www.pathofexile.com/trade2/search/poe2/Standard/AbCd12") == []
 
 
+# The link a local model made up in a player's report: the PoE 1 site, with a query of its own
+POE1_URL = (
+    "https://www.pathofexile.com/trade/search/Conquerors-of-Wraeclast"
+    "?query=Strikes+deal+Splash+Damage+%2B5+to+Maximum+Rage"
+)
+
+
+@pytest.mark.parametrize("url", [
+    POE1_URL,
+    "https://www.pathofexile.com/trade",
+    "https://www.pathofexile.com/trade/search/Standard/AbCd12",
+    GOOD_URL.replace("/trade2/", "/trade/"),
+])
+def test_a_link_to_the_poe1_trade_site_is_malformed(url):
+    assert agent._malformed_trade_urls(f"[search]({url})") == [url]
+
+
+def test_a_poe2_trade_link_with_a_made_up_parameter_is_malformed():
+    url = "https://www.pathofexile.com/trade2/search/poe2/Standard?query=Splash+Damage"
+    assert agent._malformed_trade_urls(f"[search]({url})") == [url]
+
+
+@pytest.mark.parametrize("url", [
+    "https://www.pathofexile.com/trade2/search/poe2/Standard",
+    "https://www.pathofexile.com/forum/view-thread/123?page=2",
+    "https://www.pathofexile.com/trademark",
+])
+def test_other_links_to_the_official_site_are_left_alone(url):
+    assert agent._malformed_trade_urls(f"[page]({url})") == []
+
+
+def test_answer_with_a_poe1_trade_link_gets_a_note_and_no_citation_for_it(store, monkeypatch):
+    monkeypatch.setattr(agent, "ui_language", lambda: "en")
+    answer = f"Valid PoE 2 Trade Link: {POE1_URL}"
+    script = [
+        {"type": "token", "text": answer},
+        {"type": "_turn_result", "conversation_id": "c", "response": answer, "streamed_any_delta": True},
+    ]
+    events = _chat("find me a sword", session_id=store.create_session()["id"], script=script)
+    text = "".join(e["text"] for e in events if e["type"] == "token")
+    assert text == answer + agent._malformed_trade_link_note(1, "en")
+    assert POE1_URL not in [s["url"] for e in events if e["type"] == "citations" for s in e["sources"]]
+
+
 def test_answer_with_a_retyped_trade_link_gets_a_note_and_no_citation_for_it(store, monkeypatch):
     monkeypatch.setattr(agent, "ui_language", lambda: "en")
     sid = store.create_session()["id"]

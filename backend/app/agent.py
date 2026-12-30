@@ -1321,7 +1321,8 @@ def _describe_agy_tool(tool_name: str, params: dict[str, Any]) -> str:
 
 
 _URL_IN_TEXT_RE = re.compile(r"https?://[^\s\)\]>\"']+")
-_TRADE_PATH_RE = re.compile(r"^/trade2(?:/|$)")
+# /trade is the PoE 1 site: never right in an answer here, but a model that makes up a link writes it
+_TRADE_PATH_RE = re.compile(r"^/trade(2?)(?:/|$)")
 
 
 def _urls_in_text(text: str) -> list[str]:
@@ -1342,14 +1343,19 @@ def _trade_url_is_tool_shaped(url: str) -> bool:
     The tool always emits ``?q=`` + percent-encoded JSON of exactly
     ``{"query": {...}, "sort": {"price": "asc"}}`` (``{"statgroup.0": "desc"}`` for a PoB2-weighted
     search). A link the model retyped tends to break that
-    (unencoded JSON, a filter moved into ``sort``, extra keys). A link without ``q`` (a league page
-    or a saved-search id) cannot be judged and is left alone.
+    (unencoded JSON, a filter moved into ``sort``, extra keys), and one it made up goes to the PoE 1
+    site or has parameters of its own. A link without parameters (a league page or a saved-search id)
+    cannot be judged and is left alone.
     """
     if short_links.is_short(url):
         return False  # The app would have replaced one it knows
-    query = parse_qs(urlparse(url).query, keep_blank_values=True)
+    parts = urlparse(url)
+    site = _TRADE_PATH_RE.match(parts.path)
+    if not site or not site.group(1):
+        return False
+    query = parse_qs(parts.query, keep_blank_values=True)
     if "q" not in query:
-        return True
+        return not query
     try:
         payload = json.loads(query["q"][0])
     except (ValueError, IndexError):
