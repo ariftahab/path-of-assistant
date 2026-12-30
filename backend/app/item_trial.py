@@ -25,7 +25,8 @@ _NOTE = (
     "under `changes` are uncapped totals: above the maximum (usually 75) more does nothing. Nothing was changed in the build. "
     "`attributes_short`: with this item the character no longer meets the attribute requirements of the gear and gems it wears, and what "
     "needs them stops working. The numbers above do not show that. Say it first, with how much is missing. "
-    "`not_calculated` lists mods PoB2 left out of these numbers: estimate those yourself and say that part is your estimate."
+    "`not_calculated` lists mods PoB2 left out of these numbers: say what they do in play, with a number only when you can calculate it "
+    "from the build, marked as your estimate. A new item has no quality and no runes: measure it with --quality 20 and rune mods too."
 )
 # PoB2's own notes in front of a mod line: {crafted}, {tags:life}, {range:0.5}
 _PREFIX_RE = re.compile(r"\{[^}]*\}")

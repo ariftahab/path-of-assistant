@@ -867,3 +867,38 @@ def test_korean_reverse_table_localizes_tooltips():
     assert rev.localize_stat("+42 to maximum Life") == "생명력 최대치 +42"
     assert load_passive_table("ko").fallback is rev
     assert load_gem_table("ko").fallback is rev
+
+
+FRACTURED_BOW = TURKISH_BOW.rstrip() + "\n--------\nKırılmış Eşya\n"
+
+
+def test_a_fractured_item_is_not_corrupted():
+    """The AI CLI once called it "Corrupted", so the chat said that the bow could not be changed any more."""
+    from app.item_translate import translate_item_offline
+
+    out = translate_item_offline(FRACTURED_BOW)
+    assert out["ok"] and out["text"].endswith("\nFractured Item") and "Corrupted" not in out["text"]
+
+
+def test_the_cli_cannot_make_an_item_corrupted():
+    from app.item_translate import _with_known_lines, translate_item_offline
+
+    source = TURKISH_BOW.rstrip() + "\n--------\nBilinmeyen Durum\n"
+    answer = translate_item_offline(TURKISH_BOW)["text"] + "\n--------\nCorrupted"
+    assert "Corrupted" not in _with_known_lines(source, answer, "turkish")
+    really = source.replace("Bilinmeyen Durum", "Bozulmuş")
+    assert _with_known_lines(really, answer, "turkish").endswith("Corrupted")
+
+
+def test_the_locked_mod_is_read_from_its_header():
+    from app.item_translate import fractured_mods, translate_item_offline
+
+    raw = (
+        "Eşya Sınıfı: Yay\nNadirlik: Nadir\nIzdırap  Kemer\nAğır Yay\n--------\nEşya Seviyesi: 64\n--------\n"
+        "{ Yerleşik Değiştirici }\nMark Skills have +1 to Limit\n--------\n"
+        '{ Kırılmış Son Ek Değiştirici "Panter" (Kademe: 4) — Nitelik }\nÇevikliğe +21(21-24)\n'
+        '{ Son Ek Değiştirici "Maharet" (Kademe: 1) }\n35% reduced Attribute Requirements.\n--------\nKırılmış Eşya'
+    )
+    english = translate_item_offline(raw)["text"]
+    assert fractured_mods(raw, english) == ["+21 to Dexterity"]
+    assert fractured_mods(raw, english.replace("Fractured Item", "Corrupted")) == []

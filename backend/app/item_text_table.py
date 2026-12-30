@@ -344,6 +344,17 @@ class ItemTextTable:
         joined = f"\n{SECTION_SEP}\n".join("\n".join(ln.text for ln in lines) for lines in sections)
         return joined.strip(), unknown
 
+    def _checked_status(self, source_line: str, translated: str) -> str:
+        """Another translator's line, or "" for a "Corrupted" the item does not say.
+
+        Every table knows its client's word for Corrupted, so an unknown line without that word is another status
+        ("Fractured Item"). Taken as Corrupted, the item would wrongly count as finished for good.
+        """
+        words = [local for local, english in self.labels.items() if english == "Corrupted"]
+        if translated == "Corrupted" and words and not any(word in source_line.lower() for word in words):
+            return ""
+        return translated
+
     def correct(self, source: str, translated: str) -> str:
         """Put the lines this table knows into another translator's answer for the same item.
 
@@ -358,7 +369,7 @@ class ItemTextTable:
         out: list[str] = []
         for idx, (known_lines, lines) in enumerate(zip(ours, theirs)):
             if len(known_lines) == len(lines):
-                lines = [ln.text if ln.known else other for ln, other in zip(known_lines, lines)]
+                lines = [ln.text if ln.known else self._checked_status(ln.source, other) for ln, other in zip(known_lines, lines)]
             elif idx == 0 and lines and known_lines and known_lines[-1].is_base:
                 lines = [*lines[:-1], known_lines[-1].text]
             out.append("\n".join(lines))

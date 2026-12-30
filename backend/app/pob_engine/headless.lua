@@ -1397,6 +1397,91 @@ function poa_runes(argText)
 	return json.encode({ ok = true, base = base, results = results })
 end
 
+-- An item that is not in the build, with quality and runes added (app/item_finish.py).
+-- argText is JSON: { item, slot, variants = { { quality, runes = { "<rune name>" or "None", ... } }, ... }, barrage, budget_ms }.
+-- Without variants: what the item has and can get. "sockets" is what Artificer's Orbs can reach. PoB2's socketLimit
+-- also counts the one of an Exceptional base and the one of a corruption, so the usual limit is two lower.
+function poa_finish(argText)
+	local args = json.decode(argText)
+	local build = currentBuild()
+	local itemsTab = build and build.itemsTab
+	if not itemsTab then
+		return json.encode({ ok = false, error = "No build loaded." })
+	end
+	local raw = args.item:gsub("\r\n", "\n")
+	local item = new("Item"):Item(raw)
+	if not item.base then
+		return json.encode({ ok = false, error = "PoB2 could not read this item." })
+	end
+	local calcFunc, calcBase = build.calcsTab:GetMiscCalculator()
+	local useFullDPS = (calcBase and (calcBase.FullDPS or 0) > 0) or false
+	local base = pickStats(useFullDPS and calcFunc({ }, true) or calcBase)
+	local stat = dpsStat(base, useFullDPS)
+
+	if not args.variants then
+		local count, options = item.itemSocketCount or 0, { }
+		local sockets = math.max(count, (item.base.socketLimit or 0) - 2)
+		local runes = { }
+		for i = 1, count do runes[i] = item.runes[i] or "None" end
+		if sockets > 0 then
+			for _, rune in ipairs(itemsTab:GetValidRunesForItem(item)) do
+				if rune.name ~= "None" then
+					options[#options + 1] = {
+						name = rune.name, type = rune.type, lines = rune.lines, limit = rune.limit, level = rune.req,
+						bound = rune.isSocketBound and true or nil,
+					}
+				end
+			end
+		end
+		local takesQuality = item.base.weapon or item.base.armour
+		return json.encode({
+			ok = true, level = build.characterLevel, base = base, dps_stat = stat,
+			without_barrage = withoutBarrage(build, function(calc, calcedBase)
+				return pickStats(useFullDPS and calc({ }, true) or calcedBase)[stat]
+			end),
+			locked = (item.corrupted or item.sanctified or item.mirrored) and true or nil,
+			quality = item.quality or 0, max_quality = takesQuality and item.base.quality or 0,
+			sockets = sockets, runes = runes, options = options,
+		})
+	end
+
+	local function finished(variant)
+		local copy = new("Item"):Item(raw)
+		copy.quality = variant.quality
+		for i, name in ipairs(variant.runes) do
+			assert(name == "None" or data.itemMods.Runes[name], "unknown rune")
+			copy.sockets[i] = copy.sockets[i] or { group = i - 1 }
+			copy.runes[i] = name
+		end
+		copy.itemSocketCount = #variant.runes
+		copy:UpdateRunes()
+		copy:BuildAndParseRaw()
+		assert(copy.base and copy.quality == variant.quality and copy.itemSocketCount == #variant.runes, "the item could not be changed")
+		return copy
+	end
+	local deadline = os.clock() + (tonumber(args.budget_ms) or 10000) / 1000
+	local results, copies = { }, { }
+	for i, variant in ipairs(args.variants) do
+		results[i] = false
+		if os.clock() <= deadline then
+			local ok, output = pcall(function()
+				copies[i] = finished(variant)
+				return calcFunc({ repSlotName = args.slot, repItem = copies[i] }, useFullDPS)
+			end)
+			if ok and type(output) == "table" then results[i] = pickStats(output) end
+		end
+	end
+	if args.barrage then
+		withoutBarrage(build, function(calc)
+			for i, stats in ipairs(results) do
+				if stats then stats.without_barrage = pickStats(calc({ repSlotName = args.slot, repItem = copies[i] }, useFullDPS))[stat] end
+			end
+			return true
+		end)
+	end
+	return json.encode({ ok = true, results = results })
+end
+
 -- ---------------------------------------------------------------------------
 -- BEGIN PoB2-weighted trade search (app/weighted_trade.py)
 -- PoB2's own TradeQueryGenerator (the desktop Trader's "Find best") without its window

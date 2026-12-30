@@ -481,6 +481,29 @@ class PobEngine:
             return None
         return {"base": result["base"], "results": [r if isinstance(r, dict) else None for r in results]}
 
+    def finish_info(self, build_xml: str, item_text: str, slot: str) -> dict[str, Any] | None:
+        """Quality and sockets of an item outside the build, what they can reach and every rune that fits (``poa_finish``)."""
+        if not build_xml or not item_text or not self.available():
+            return None
+        payload = {"op": "finish", "item": pob_safe_item_text(item_text), "slot": slot}
+        return self._run_item_op(build_xml, payload, COMPARE_TIMEOUT_S, "read the sockets of")
+
+    def try_finished(
+        self, build_xml: str, item_text: str, slot: str, variants: list[dict[str, Any]], budget_s: float, barrage: bool = False
+    ) -> list[dict[str, Any] | None] | None:
+        """The build's stats with that item in ``slot``, one answer per ``{"quality", "runes"}``. ``barrage`` adds the DPS without it."""
+        if not build_xml or not item_text or not variants or not self.available():
+            return None
+        payload = {
+            "op": "finish", "item": pob_safe_item_text(item_text), "slot": slot, "variants": variants, "barrage": barrage,
+            "budget_ms": int(budget_s * 1000),
+        }
+        result = self._run_item_op(build_xml, payload, budget_s + COMPARE_TIMEOUT_S, "finish")
+        results = (result or {}).get("results")
+        if not isinstance(results, list) or len(results) != len(variants):
+            return None
+        return [r if isinstance(r, dict) else None for r in results]
+
     def all_gems(self) -> list[dict[str, Any]] | None:
         """Every skill and support gem PoB2 knows (see headless.lua ``poa_gems``). Needs no build."""
         if not self.available():

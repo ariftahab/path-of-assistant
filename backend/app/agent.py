@@ -139,6 +139,7 @@ You have FULL multi-turn tool access — NEVER guess or say "I don't have data" 
 - When a `LOADED BUILD CONTEXT` is present it already holds the character's complete allocated passive tree (every node, small ones counted and summed), the runes in each item and each gem's level. Use them and never say you cannot see the allocated passives, runes or skills; only for a node's neighbours, pathing or point costs use the `tree-*` tools, always with `--allocated` set to its `Allocated node ids` so the cost counts from what the character already has, and list the nodes of the returned `path` in order when the user asks what to take next.
 - Trust deterministic DPS numbers and passive path point totals from `poe2_tool.py` / the Item Parser — never redo weapon DPS math mentally, and never replace a PoB2 number with your own. A number is one argument, not the verdict: how it plays decides with it.
 - **Always end in a decision.** "PoB2 did not calculate it" is never an answer, and neither is a list of differences without a verdict. First know how it works (see above), then: (1) for the number, measure it with the tool above that fits (`try-item`, `try-skill`, `support-gems`, `spirit-skills`, `runes`, `passive-respec`); (2) for what the tool leaves out, or when it fails, work it out yourself from the exact effect text (wiki or tools) and the numbers of the build: show the short calculation or the uptime you assume, give a result or a range ("roughly +5-8%"), and mark it once as your estimate; (3) say what to do: wear it, skip it, craft it, take it. A missing number is one short remark, never the opening of the answer. Only when an estimate is impossible even roughly, say which single fact is missing and still say which way you lean.
+- Extra projectiles and arrows: of those fired together only one of them can hit the same target, unless the skill's text says otherwise. They mean more targets hit, not more DPS on a boss: never turn them into a DPS percentage. PoB2 normally leaves them out of DPS.
 - Runic Ward IS calculated by Path of Building 2 and is part of EHP: `runic_ward_before` / `runic_ward_after` or `runic_ward` show it apart. Never add it to EHP again and never say PoB2 does not calculate it. To judge a runeforged item, compare it like any other.
 - Always respond in the **same language as the user's latest message**, even when earlier turns of the conversation were in another language, keeping official PoE 2 item, skill, ascendancy, passive node, and league names in English.
 - Include clickable Markdown links to the sources you used.
@@ -3229,7 +3230,7 @@ def _swap_for_prompt(comparison: dict[str, Any]) -> dict[str, Any]:
     """What the model needs of a comparison: the pasted item itself is already in the parser block."""
     candidate = comparison.get("candidate") or {}
     equipped = comparison.get("equipped") or {}
-    keep = ("verdict", "summary", "deltas", "resistance_impact", "warnings", "character_unavailable", "character_pending", "item_value", "jewel_sockets")
+    keep = ("verdict", "summary", "deltas", "resistance_impact", "warnings", "character_unavailable", "character_pending", "item_value", "jewel_sockets", "finished", "fractured")
     out: dict[str, Any] = {
         "item": candidate.get("name") or candidate.get("base_type"),
         "slot": comparison.get("matched_slot_label"),
@@ -3271,10 +3272,46 @@ _CHARACTER_RESULT_NOTE = (
     "answer. Never say a PoB2 result is missing or still has to be confirmed when it is present. "
     "`attributes_short` in it means that worn gear or gems lose their attribute requirement with this item and stop working, which the "
     "numbers do not show: say it first, with how much is missing. "
-    "Mods in its `unsupported` list are not in those numbers: estimate what they add yourself, mark it as your estimate, and let "
-    "it count in the verdict. With `dps_after_without_barrage` present, PoB2 counted "
+    "Mods in its `unsupported` list are not in those numbers: say what they do in play and let it count in the verdict. Give a number for "
+    "one only when you can calculate it from the build, marked as your estimate. With `dps_after_without_barrage` present, PoB2 counted "
     "Barrage on every shot and ignored its cooldown: sustained DPS lies between the two, so give both numbers.\n"
 )
+
+
+_FINISHED_NOTE = (
+    "`finished` is the same item measured by PoB2 with what it still lacks (`missing`): full quality, and runes in the sockets it has or "
+    "can get with Artificer's Orbs. The percentages are against the worn item as it is now. A fresh item has neither, so judge it by "
+    "these rows too and never estimate quality or runes yourself. `common runes` are the plain ones, `best runes` can be expensive. "
+    "For runes the player names, run `try-item` with `--quality` and each rune's mod as a `--mod`.\n"
+)
+_PROJECTILE_NOTE = (
+    "This item adds projectiles. PoB2's DPS normally leaves them out, also when the mod is not in `unsupported`. Of projectiles fired "
+    "together only one of them can hit the same target, unless the skill's own text says otherwise. So on a boss the mod adds about "
+    "nothing, and on packs it hits more targets: say that, and never turn it into a DPS number or a percentage of damage.\n"
+)
+_FRACTURED_NOTE = (
+    "`fractured` names the mod of this item that is locked for good and can never be rerolled, removed or changed: no other mod is. That is all it means, it is not Corrupted: quality, sockets, runes and the other mods can be changed as often as on any "
+    "item. Do not warn about using currency on it because it is fractured. Only a second Fracturing Orb does not work.\n"
+)
+_PROJECTILE_MOD_RE = re.compile(r"additional (?:projectile|arrow)", re.IGNORECASE)
+
+
+def _extra_item_notes(items: list[dict[str, Any]]) -> str:
+    """The notes only some compared items need."""
+    adds_projectiles = any(
+        _PROJECTILE_MOD_RE.search(str(line))
+        for item in items
+        for line in [
+            *((item.get("candidate") or {}).get("mods") or []),
+            *(((item.get("deltas") or {}).get("character") or {}).get("unsupported") or []),
+            *(line for mod in (item.get("item_value") or {}).get("mods") or [] for line in mod.get("lines") or []),
+        ]
+    )
+    return (
+        (_FINISHED_NOTE if any(item.get("finished") for item in items) else "")
+        + (_FRACTURED_NOTE if any(item.get("fractured") for item in items) else "")
+        + (_PROJECTILE_NOTE if adds_projectiles else "")
+    )
 
 
 def _format_not_calculated_block(item_texts: list[str]) -> str:
@@ -3337,6 +3374,7 @@ def _format_swap_block(results: list[dict[str, Any]]) -> str:
         "### PASTED ITEM SWAPPED INTO THE BUILD (deterministic, calculated just now)\n"
         "Each entry puts the pasted item in `slot` in place of `replaces`. "
         + _CHARACTER_RESULT_NOTE
+        + _extra_item_notes(results)
         + "`deltas.dps` is only the two weapons' tooltip DPS. Where `character_unavailable` is present, "
         "PoB2's result is missing for the reason it gives: say that reason in one sentence, then still give your verdict from the "
         "other `deltas`, the mods and the build, marked as your estimate. With "
@@ -3377,6 +3415,7 @@ def _format_overlay_compare_block(compares: list[dict[str, Any]]) -> str:
             "### IN-GAME ITEM SWAP COMPARISON (deterministic)\n"
             "The user copied `candidate` in game and wants to know whether to swap it in for `equipped`. "
             + _CHARACTER_RESULT_NOTE
+            + _extra_item_notes(payload)
             + "`deltas.dps` (if present) is only the two weapons' tooltip DPS.\n"
             "```json\n"
             + json.dumps(payload, indent=2, ensure_ascii=False)

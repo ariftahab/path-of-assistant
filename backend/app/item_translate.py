@@ -67,6 +67,33 @@ def strip_advanced_headers(text: str) -> str:
     return "\n".join(ln for ln in lines if not _ADVANCED_HEADER_RE.match(ln)).strip()
 
 
+def fractured_mods(text: str, english: str | None) -> list[str]:
+    """The locked mods of a "Fractured Item", in English. Empty when it is none, or the copy does not say which they are.
+
+    The advanced copy names them in the header line above the mod. ``english`` is the same item without those headers.
+    """
+    if not english or "Fractured Item" not in (line.strip() for line in english.splitlines()):
+        return []
+    from app.item_text_table import load_table
+
+    table = None if is_english_item(text) else load_table(detect_language(text) or "")
+    words = ["fractured", *(local for local, word in (table.labels.items() if table else ()) if word == "fractured")]
+    lines = [line.strip() for line in strip_advanced_headers(english).splitlines() if line.strip()]
+    found, at, locked = [], 0, False
+    for line in (line.strip() for line in text.replace("\r\n", "\n").split("\n")):
+        if not line:
+            continue
+        if _ADVANCED_HEADER_RE.match(line):
+            locked = any(word in line.lower() for word in words)
+            continue
+        if line == SECTION_SEP:
+            locked = False
+        if at < len(lines) and (locked or lines[at].endswith("(fractured)")):
+            found.append(_ROLL_RANGE_RE.sub("", lines[at]).replace("(fractured)", "").strip())
+        at += 1
+    return found if at == len(lines) else []
+
+
 def item_numbers(text: str) -> Counter[str]:
     """Every number in the text, decimal commas normalised ('1,50' == '1.50')."""
     out: Counter[str] = Counter()

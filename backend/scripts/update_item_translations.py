@@ -43,6 +43,10 @@ EXTRA_LABELS = {
         "profanado": "desecrated",
         "fabricado": "crafted",
     },
+    "Turkish": {
+        "Kırılmış Eşya": "Fractured Item",  # the status line of a copied item
+        "Kırılmış": "fractured",  # in the header line above the locked mod
+    },
     "Traditional Chinese": {
         "普通": "Normal",
         "護甲": "Armour",

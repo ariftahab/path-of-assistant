@@ -48,10 +48,12 @@ from app.item_compare import (
     items_in_use,
     normalise_slot,
 )
+from app.item_finish import finish_item
 from app.item_parser import NOT_AN_ITEM_MESSAGE, looks_like_item_copy, parse_poe2_items, parse_single_item
 from app.item_ratings import rate_equipped_items
 from app.item_translate import (
     TRANSLATE_TIMEOUT_S,
+    fractured_mods,
     is_english_item,
     translate_item_offline,
     translate_item_to_english,
@@ -1178,12 +1180,13 @@ async def chat_endpoint(req: ChatRequest, request: Request):
     guide_block = format_guide_context(session_store.get_guide(session), guide_build) if session else ""
 
     async def events():
+        elements = await _with_finished_overlay_item(req.attached_elements, req.session_id, (session or {}).get("loaded_build"))
         async for event in stream_poe2_chat(
             history=history,
             mode=req.mode,
             sources_mode=req.sources_mode,
             session_id=req.session_id,
-            attached_elements=req.attached_elements,
+            attached_elements=elements,
             loaded_build=chat_build,
             images=req.images,
             api_base_url=api_base_url,
@@ -1580,6 +1583,37 @@ async def _judge_items_for_chat(item_texts: list[str]) -> list[dict]:
 MAX_CHAT_COMPARISONS = 20
 # An item the game text table cannot translate costs an AI CLI run
 MAX_CHAT_TRANSLATIONS = 4
+# Measuring an item with quality and runes takes PoB2 about a second
+MAX_CHAT_FINISHED = 4
+
+
+async def _finished_item(comparison: dict[str, Any], build_xml: str | None, pob_text: str | None) -> dict[str, Any] | None:
+    """PoB2's result for a compared item with the quality and runes it lacks (see item_finish)."""
+    pob_slot = ((comparison.get("deltas") or {}).get("character") or {}).get("pob_slot")
+    if not build_xml or not pob_text or not pob_slot or comparison.get("jewel_sockets"):
+        return None
+    try:
+        return await asyncio.to_thread(finish_item, build_xml, pob_engine, pob_text, pob_slot)
+    except Exception as exc:  # noqa: BLE001 - the plain comparison is still an answer
+        logger.warning("The finished item was not measured: %s", exc)
+        return None
+
+
+async def _with_finished_overlay_item(elements: list[dict] | None, session_id: str | None, build: dict | None) -> list[dict] | None:
+    """The overlay's "ask about this item" with the finished item added, when it is the last one compared for this chat."""
+    latest, meta = overlay_hub.latest_comparison, overlay_hub.latest_comparison_meta
+    if not elements or not build or not latest or not session_id or meta.get("session_id") != session_id:
+        return elements
+    out = []
+    for element in elements:
+        data = element.get("data") if isinstance(element, dict) else None
+        if isinstance(data, dict) and data.get("source") == "overlay_compare" and data.get("candidate") == latest.get("candidate"):
+            finished = await _finished_item(latest, read_build_xml(build), meta.get("pob_text"))
+            extra = {"finished": finished, "fractured": latest.get("fractured")}
+            if any(extra.values()):
+                element = {**element, "data": {**data, **{k: v for k, v in extra.items() if v}}}
+        out.append(element)
+    return out
 
 
 async def _compare_items_for_chat(session_id: str, item_texts: list[str]) -> list[dict]:
@@ -1597,6 +1631,7 @@ async def _compare_items_for_chat(session_id: str, item_texts: list[str]) -> lis
                 OverlayCompareRequest(raw_text=text, session_id=session_id),
                 publish=len(item_texts) == 1,
                 translated=translated,
+                finish=len(cards) < MAX_CHAT_FINISHED,
             )
             comparison = first["comparison"]
             if not comparison.get("matched_slot"):
@@ -1620,12 +1655,12 @@ async def _compare_items_for_chat(session_id: str, item_texts: list[str]) -> lis
 
 
 async def _compare_item(
-    req: OverlayCompareRequest, publish: bool = True, translated: dict[str, Any] | None = None
+    req: OverlayCompareRequest, publish: bool = True, translated: dict[str, Any] | None = None, finish: bool = False
 ) -> dict:
     """Compare an item with the session's build.
 
     ``publish`` shows it on the overlay as the last compared item. ``translated`` is the item's
-    translation when the caller already has it.
+    translation when the caller already has it. ``finish`` also measures it with quality and runes.
     """
     # Free text, a URL or JSON is refused here, before any translation or PoB2 call
     if not looks_like_item_copy(req.raw_text):
@@ -1695,6 +1730,10 @@ async def _compare_item(
     await _add_item_value(comparison, pob_text or known_english or _english_item_text(req.raw_text))
     # Which session's build this was compared against: "Equipped" goes into that same build
     comparison["session_id"] = active_session["id"] if active_session else None
+    if "Fractured Item" in (line.strip() for line in (pob_text or "").splitlines()):
+        comparison["fractured"] = fractured_mods(req.raw_text, pob_text) or "one mod, the copy does not say which"
+    if finish and pob_calc and (finished := await _finished_item(comparison, build_xml, pob_text)):
+        comparison["finished"] = finished
     if pending and not publish:
         # The AI translation only reports to the published comparison
         comparison["character_unavailable"] = character_unavailable("translation_failed")
