@@ -10,17 +10,21 @@ and Lexical guide notes.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
+from collections import Counter
 from typing import Any
 from urllib.parse import urlparse
 
 import httpx
 
-from app.build_guide import _gem_name
+from app.build_guide import _gem_name, _stage_levels, suggest_stage
 from app.cache import cache
 from app.passive_tree import get_passive_tree
+from app.pob_engine import installed_pob2_stamp
+from app.pob_item_text import base_name, stat_goal, stat_lines, unique_name
 
 logger = logging.getLogger(__name__)
 
@@ -58,24 +62,20 @@ _SLOT_MAP: dict[str, str] = {
     "Charm3": "charm3",
 }
 
-# Maxroll internal class/ascendancy identifiers -> PoE 2 display names
+# The game's class codes ("StrFourb"); an ascendancy such as "Warrior2" already holds the class name
 _CLASS_MAP: dict[str, str] = {
-    "str": "Warrior",
-    "dex": "Ranger",
-    "int": "Witch",
-    "strdex": "Mercenary",
-    "strint": "Templar",
-    "dexint": "Monk",
+    "dexfour": "Ranger",
+    "dexfourb": "Huntress",
+    "strfourb": "Warrior",
     "strdexfour": "Duelist",
-    "duelist": "Duelist",
-    "sorceress": "Sorceress",
-    "huntress": "Huntress",
-    "druid": "Druid",
-    "shadow": "Shadow",
-    "marauder": "Marauder",
+    "strdexfourb": "Mercenary",
+    "intfour": "Witch",
+    "intfourb": "Sorceress",
+    "dexintfour": "Shadow",
+    "dexintfourb": "Monk",
 }
 
-# Common Maxroll internal stat ids -> readable English labels
+# Readable labels of common stats, for when PoB2 is not there to name them
 _STAT_OVERRIDES: dict[str, str] = {
     "base_maximum_life": "Maximum Life",
     "base_maximum_mana": "Maximum Mana",
@@ -130,51 +130,25 @@ def validate_maxroll_url(url: str) -> tuple[str, str]:
     raise ValueError("The link must point to a Path of Exile 2 build guide or planner on maxroll.gg.")
 
 
-def _humanize_stat_id(stat_id: str) -> str:
-    clean = (stat_id or "").strip()
-    if not clean:
-        return ""
-    if clean in _STAT_OVERRIDES:
-        return _STAT_OVERRIDES[clean]
-    if clean.startswith("local_unique_"):
-        return ""
-    text = clean
-    text = text.replace("local_base_", "").replace("local_", "").replace("base_", "")
-    is_pct = "+%" in text or text.endswith("_%") or "_%_" in text
-    text = text.replace("+%", "").replace("_%", " %").replace("_+", "")
-    text = re.sub(r"\s+", " ", text.replace("_", " ")).strip()
-    if not text:
-        return ""
-    text = text.title()
-    text = text.replace(" % ", "% ").replace(" %", "%")
-    if is_pct and "%" not in text:
-        text += "%"
-    return text
+def _stat_goal(stat_id: str) -> tuple[str, str] | None:
+    """(key, text) of a wanted stat; None for one that can't be put into words."""
+    label = _STAT_OVERRIDES.get(stat_id)
+    return stat_goal(stat_id) or ((label, label) if label else None)
 
 
-def _format_stat_line(stat_id: str, value: Any) -> str:
-    label = _humanize_stat_id(stat_id)
-    if not label:
-        return ""
-    if isinstance(value, (int, float)):
-        num = int(value) if float(value).is_integer() else value
-        if "%" in stat_id:
-            if "%" in label:
-                return f"+{num}% {label.replace('%', '').strip()}"
-            return f"+{num}% {label}"
-        return f"+{num} {label}"
-    return label
-
-
-def _extract_base_name(base_path: str) -> str:
-    if not base_path:
-        return ""
-    tail = base_path.rsplit("/", 1)[-1]
-    # Split CamelCase & strip leading "Four" / "Endgame" markers used in Maxroll metadata paths
-    words = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", " ", tail)
-    words = re.sub(r"^Four\s+", "", words)
-    words = re.sub(r"\s+\d+$", "", words)
-    return words.strip()
+def _unique_names_on_page(*trees: Any) -> dict[str, str]:
+    """{unique id: name} from the item links in the guide's texts."""
+    names: dict[str, str] = {}
+    todo = list(trees)
+    while todo:
+        node = todo.pop()
+        if isinstance(node, dict):
+            if node.get("embedType") == "poe2-unique-item" and node.get("id") and node.get("text"):
+                names[str(node["id"])] = str(node["text"]).strip()
+            todo.extend(node.values())
+        elif isinstance(node, list):
+            todo.extend(node)
+    return names
 
 
 def _flatten_lexical(node: Any, limit: int = 800) -> str:
@@ -204,12 +178,16 @@ def _flatten_lexical(node: Any, limit: int = 800) -> str:
 
 
 def _resolve_class(raw_class: str, raw_asc: str) -> tuple[str, str]:
-    c = (raw_class or "").strip()
-    a = (raw_asc or "").strip()
-    class_name = _CLASS_MAP.get(c.lower(), c)
-    # Strip trailing digit from internal ids like "Duelist1" -> "Duelist"
-    asc_name = re.sub(r"\d+$", "", a).strip()
-    return class_name, asc_name
+    """("StrFourb", "Warrior2") -> ("Warrior", "Warbringer")."""
+    code = re.match(r"([A-Za-z]+)(\d*)", (raw_asc or "").strip())
+    if code:
+        for known in get_passive_tree().classes:
+            if known["name"].lower() == code[1].lower():
+                number = int(code[2] or 0)
+                names = known["ascendancies"]
+                return known["name"], names[number - 1] if 0 < number <= len(names) else ""
+    raw_class = (raw_class or "").strip()
+    return _CLASS_MAP.get(raw_class.lower(), raw_class), ""
 
 
 def _resolve_passives(
@@ -291,76 +269,53 @@ def _parse_skills(skills_data: dict[str, Any] | None) -> list[dict[str, Any]]:
 
 
 def _parse_slot_entry(
-    item: dict[str, Any] | None, priority: dict[str, Any] | None
+    item: dict[str, Any] | None, priority: dict[str, Any] | None, unique_names: dict[str, str]
 ) -> dict[str, Any] | None:
-    if not isinstance(item, dict) and not isinstance(priority, dict):
+    item = item if isinstance(item, dict) else {}
+    priority = priority if isinstance(priority, dict) else {}
+    stats = item.get("stats") if isinstance(item.get("stats"), dict) else {}
+
+    def lines(*groups: str) -> dict[str, str]:
+        total: Counter[str] = Counter()
+        for group in groups:
+            values = stats.get(group)
+            total.update({k: v for k, v in (values if isinstance(values, dict) else {}).items() if isinstance(v, (int, float))})
+        return stat_lines(total)
+
+    base = base_name(str(item.get("base") or ""))
+    explicit = lines("explicit", "crafted", "fractured")
+    unique = ""
+    if str(item.get("rarity") or "").lower() == "unique":
+        unique = (
+            str(item.get("name") or "").strip()
+            or unique_names.get(str(item.get("unique") or ""), "")
+            or unique_name(base, list(explicit.values()))
+        )
+
+    # The author's stat priority, most important first
+    wants: dict[str, str] = {}
+    for bucket in ("required", "optional"):
+        for entry in priority.get(bucket) or []:
+            goal = _stat_goal(str(entry.get("id") or "")) if isinstance(entry, dict) else None
+            if goal and goal[1] not in wants.values():
+                wants.setdefault(*goal)
+    if len(wants) < 4:  # too few to go by: add mods of the example item
+        for key, line in explicit.items():
+            if len(wants) < 6:
+                wants.setdefault(key, line)
+
+    notes = [
+        f"{label}: " + ", ".join(found.values())
+        for label, found in (("Runes", lines("rune")), ("Enchant", lines("enchant")))
+        if found
+    ]
+    if not (unique or base or wants or notes):
         return None
-    unique_name = ""
-    base = ""
-    wants: list[str] = []
-    notes: list[str] = []
-
-    if isinstance(item, dict):
-        rarity = str(item.get("rarity") or "").lower()
-        name = str(item.get("name") or "").strip()
-        if rarity == "unique" and name:
-            unique_name = name
-        base = _extract_base_name(str(item.get("base") or ""))
-        if rarity == "rare" and name:
-            notes.append(f"Example item: {name}")
-
-    # Stat priority from Maxroll planner (required first, then optional)
-    seen_wants: set[str] = set()
-    if isinstance(priority, dict):
-        for bucket in ("required", "optional"):
-            for entry in priority.get(bucket) or []:
-                if not isinstance(entry, dict):
-                    continue
-                label = _humanize_stat_id(str(entry.get("id") or ""))
-                if label and label.lower() not in seen_wants:
-                    seen_wants.add(label.lower())
-                    wants.append(label)
-
-    # Fill/augment with explicit stats from the example item
-    if isinstance(item, dict):
-        stats_obj = item.get("stats") or {}
-        if isinstance(stats_obj, dict):
-            explicits = stats_obj.get("explicit") or {}
-            if isinstance(explicits, dict):
-                # Combine min/max added damage into readable wants
-                added_stats: list[str] = []
-                for sid, val in explicits.items():
-                    line = _format_stat_line(str(sid), val)
-                    if not line:
-                        continue
-                    label = _humanize_stat_id(str(sid))
-                    if label.lower() in seen_wants:
-                        continue
-                    seen_wants.add(label.lower())
-                    added_stats.append(line)
-                if len(wants) < 4:
-                    wants.extend(added_stats[: max(0, 6 - len(wants))])
-        sockets = [
-            _extract_base_name(str(s))
-            for s in (item.get("sockets") or [])
-            if isinstance(s, str) and s
-        ]
-        if sockets:
-            notes.append("Runes/Cores: " + ", ".join(sockets))
-
-    if not (unique_name or base or wants or notes):
-        return None
-    return {
-        "unique": unique_name,
-        "base": base,
-        "levels": [0, 100],
-        "wants": wants[:8],
-        "notes": notes[:6],
-    }
+    return {"unique": unique, "base": base, "levels": [0, 100], "wants": list(wants.values())[:8], "notes": notes}
 
 
 def _parse_profile_stage(
-    profile: dict[str, Any], items_map: dict[str, Any], global_intro: str = ""
+    profile: dict[str, Any], items_map: dict[str, Any], unique_names: dict[str, str], global_intro: str = ""
 ) -> dict[str, Any] | None:
     if not isinstance(profile, dict):
         return None
@@ -370,7 +325,10 @@ def _parse_profile_stage(
     )
     eq = profile.get("equipment") or {}
     variants = eq.get("variants") or []
-    eq_var = variants[0] if variants and isinstance(variants[0], dict) else {}
+    active = eq.get("active")
+    if not isinstance(active, int) or not 0 <= active < len(variants):
+        active = 0
+    eq_var = variants[active] if variants and isinstance(variants[active], dict) else {}
     slot_ids = eq_var.get("items") or {}
     priorities = eq_var.get("priority") or {}
 
@@ -379,7 +337,7 @@ def _parse_profile_stage(
         raw_id = slot_ids.get(mr_slot)
         item = items_map.get(str(raw_id)) if raw_id is not None else None
         prio = priorities.get(mr_slot) if isinstance(priorities, dict) else None
-        entry = _parse_slot_entry(item, prio)
+        entry = _parse_slot_entry(item, prio, unique_names)
         if entry:
             slots[paperdoll_slot] = [entry]
 
@@ -411,6 +369,7 @@ def parse_maxroll_planner_profile(
     url: str,
     title_override: str = "",
     author_override: str = "",
+    page: Any = None,
 ) -> dict[str, Any]:
     """Parse a Maxroll ``plannerProfile`` object into the app's Build Guide schema."""
     if not isinstance(planner_profile, dict):
@@ -432,10 +391,14 @@ def parse_maxroll_planner_profile(
     if isinstance(global_notes, dict):
         global_intro = _flatten_lexical(global_notes.get("intro"), 600)
 
+    unique_names = _unique_names_on_page(data, page)
     stages: list[dict[str, Any]] = []
-    for profile in data.get("profiles") or []:
-        stage = _parse_profile_stage(profile, items_map, global_intro)
+    opened = None
+    for index, profile in enumerate(data.get("profiles") or []):
+        stage = _parse_profile_stage(profile, items_map, unique_names, global_intro)
         if stage:
+            if index == data.get("activeProfile"):
+                opened = len(stages)
             stages.append(stage)
 
     if not stages:
@@ -451,9 +414,6 @@ def parse_maxroll_planner_profile(
         or str(planner_profile.get("name") or "").strip()
         or "Maxroll PoE 2 Build Guide"
     )
-    active_idx = data.get("activeProfile")
-    if not isinstance(active_idx, int) or active_idx < 0 or active_idx >= len(stages):
-        active_idx = len(stages) - 1  # Default to the endgame / latest tier
 
     return {
         "name": guide_name,
@@ -461,8 +421,31 @@ def parse_maxroll_planner_profile(
         "source_url": url,
         "author": author,
         "stages": stages,
-        "stage": active_idx,
+        "stage": len(stages) - 1 if opened is None else opened,  # the last one is the endgame
     }
+
+
+_LEVELING = re.compile(r"campaign|levell?ing|\bacts?\b|early game", re.I)
+_MAPS_FROM_LEVEL = 65
+
+
+def stage_for_level(guide: dict[str, Any], level: int | None) -> int:
+    """The stage for a character of this level; the one the author opened for a character we don't know."""
+    stages, opened = guide["stages"], guide["stage"]
+    if level is None:
+        return opened
+    spans = [_stage_levels(s) for s in stages]
+    early = [
+        i for i, s in enumerate(stages)
+        if _LEVELING.search(s["name"]) or (spans[i] and spans[i][1] < _MAPS_FROM_LEVEL)
+    ]
+    late = [i for i in range(len(stages)) if i not in early]
+    if level >= _MAPS_FROM_LEVEL:
+        return opened if opened in late else (late or early[-1:])[0]
+    not_over = [i for i in early if not spans[i] or spans[i][1] >= level] or early
+    if not not_over:
+        return 0
+    return not_over[suggest_stage({"stages": [stages[i] for i in not_over]}, level)]
 
 
 def parse_maxroll_html(html: str, url: str) -> dict[str, Any]:
@@ -506,17 +489,23 @@ def parse_maxroll_html(html: str, url: str) -> dict[str, Any]:
 
     find_planner(post.get("gutenbergBlock"))
     if not planner_profile:
-        raise ValueError("No embedded Maxroll PoE 2 planner profile was found on this guide page.")
+        raise ValueError("This Maxroll page has no build planner to read.")
 
     return parse_maxroll_planner_profile(
-        planner_profile, url, title_override=title, author_override=author
+        planner_profile, url, title_override=title, author_override=author, page=post
     )
+
+
+def _check_found(resp: httpx.Response) -> None:
+    if resp.status_code == 404:
+        raise ValueError("Maxroll has no guide at this link.")
+    resp.raise_for_status()
 
 
 async def fetch_and_parse_maxroll_guide(url: str) -> dict[str, Any]:
     """Fetch a Maxroll PoE 2 build guide or planner URL (with 12h cache) and parse all tiers."""
     validated_url, kind = validate_maxroll_url(url)
-    cache_key = cache.make_key("maxroll_guide_v1", validated_url)
+    cache_key = cache.make_key("maxroll_guide_v1", f"{validated_url} {installed_pob2_stamp()}")
     cached = await cache.get(cache_key)
     if cached is not None:
         return {**cached, "cached": True}
@@ -531,12 +520,12 @@ async def fetch_and_parse_maxroll_guide(url: str) -> dict[str, Any]:
             assert pid is not None
             api_url = f"https://planners.maxroll.gg/profiles/poe2/{pid.group(1)}"
             resp = await client.get(api_url)
-            resp.raise_for_status()
-            parsed = parse_maxroll_planner_profile(resp.json(), validated_url)
+            _check_found(resp)
+            parsed = await asyncio.to_thread(parse_maxroll_planner_profile, resp.json(), validated_url)
         else:
             resp = await client.get(validated_url)
-            resp.raise_for_status()
-            parsed = parse_maxroll_html(resp.text or "", validated_url)
+            _check_found(resp)
+            parsed = await asyncio.to_thread(parse_maxroll_html, resp.text or "", validated_url)
 
     await cache.set(cache_key, parsed)
     return {**parsed, "cached": False}

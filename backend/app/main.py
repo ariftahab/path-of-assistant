@@ -36,7 +36,7 @@ from app.build_guide import (
     parse_guide,
     suggest_stage,
 )
-from app.maxroll_parser import fetch_and_parse_maxroll_guide
+from app.maxroll_parser import fetch_and_parse_maxroll_guide, stage_for_level
 from app.cache import cache
 from app.cli_login import SignInError, cancel_sign_in, finish_sign_in, start_sign_in
 from app.cli_models import list_cli_models
@@ -738,7 +738,10 @@ async def import_build_guide_url_endpoint(req: GuideImportUrlRequest):
                     break
     if picked_stage is not None:
         guide["stage"] = picked_stage
-    elif guide.get("source") != "maxroll":
+    elif guide.get("source") == "maxroll":
+        loaded = session.get("loaded_build")
+        guide["stage"] = stage_for_level(guide, build_level(loaded) if loaded else None)
+    else:
         guide["stage"] = suggest_stage(guide, build_level(session.get("loaded_build")))
 
     guide.pop("cached", None)

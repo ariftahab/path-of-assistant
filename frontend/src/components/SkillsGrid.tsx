@@ -18,6 +18,8 @@ import { DRAG_MIME } from "./MobalyticsPanel";
 interface SkillsGridProps {
   sessionId: string | null;
   variantIdx: number;
+  /** Goes up when the guide was changed elsewhere */
+  guideVersion: number;
   skills: MobalyticsSkill[];
   gemRequirements?: { str?: number; dex?: number; int?: number };
   onSelectElement: (el: AttachedBuildElement) => void;
@@ -172,6 +174,7 @@ function GuideSkills({
 export default function SkillsGrid({
   sessionId,
   variantIdx,
+  guideVersion,
   skills,
   gemRequirements,
   onSelectElement,
@@ -205,7 +208,7 @@ export default function SkillsGrid({
     return () => {
       current = false;
     };
-  }, [skills, sessionId, variantIdx]);
+  }, [skills, sessionId, variantIdx, guideVersion]);
 
   useEffect(() => {
     if (skillNames.length === 0) return;

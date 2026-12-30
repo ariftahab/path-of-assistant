@@ -490,6 +490,8 @@ export default function ChatInterface() {
   }, []);
   const [itemModalOpen, setItemModalOpen] = useState(false);
   const [memoryModalOpen, setMemoryModalOpen] = useState(false);
+  // Counts guide changes made in Build Memory, so the open tab loads the guide again
+  const [guideVersion, setGuideVersion] = useState(0);
   const [attachedElements, setAttachedElements] = useState<AttachedBuildElement[]>([]);
   const [attachedImages, setAttachedImages] = useState<string[]>([]);
   const [imageNotice, setImageNotice] = useState<string | null>(null);
@@ -2152,12 +2154,14 @@ export default function ChatInterface() {
                       activeWeaponSet={activeVariant.weapon_set}
                       sessionId={activeSessionId}
                       variantIdx={activeVariantIdx}
+                      guideVersion={guideVersion}
                       onSelectElement={attachElement}
                     />
                   ) : (
                     <SkillsGrid
                       sessionId={activeSessionId}
                       variantIdx={activeVariantIdx}
+                      guideVersion={guideVersion}
                       skills={activeVariant.skills}
                       gemRequirements={activeVariant.gem_requirements}
                       onSelectElement={attachElement}
@@ -2643,16 +2647,8 @@ export default function ChatInterface() {
                             <button
                               type="button"
                               onClick={() => void handleCopyMarkdown(msg.id, msg.content)}
-                              aria-label={
-                                copiedMsgId === msg.id
-                                  ? "Copied"
-                                  : "Copy response as markdown"
-                              }
-                              title={
-                                copiedMsgId === msg.id
-                                  ? "Copied markdown"
-                                  : "Copy as markdown"
-                              }
+                              aria-label={t(copiedMsgId === msg.id ? "chat.copied" : "chat.copy_markdown")}
+                              title={t(copiedMsgId === msg.id ? "chat.copied" : "chat.copy_markdown")}
                               className="ml-auto inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border border-[#3a1e20] bg-[#140a0b] text-[#9c8985] transition hover:border-[#7a5828] hover:text-[#dfba78]"
                             >
                               {copiedMsgId === msg.id ? (
@@ -2949,6 +2945,7 @@ export default function ChatInterface() {
         memory={activeMemory}
         onClose={() => setMemoryModalOpen(false)}
         onSave={handleSaveMemory}
+        onGuideChange={() => setGuideVersion((v) => v + 1)}
       />
 
       {lightboxImage && (

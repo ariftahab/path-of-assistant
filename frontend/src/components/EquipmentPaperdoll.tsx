@@ -35,6 +35,8 @@ interface EquipmentPaperdollProps {
   activeWeaponSet?: number;
   sessionId: string | null;
   variantIdx: number;
+  /** Goes up when the guide was changed elsewhere */
+  guideVersion: number;
   onSelectElement: (el: AttachedBuildElement) => void;
 }
 
@@ -201,6 +203,7 @@ export default function EquipmentPaperdoll({
   activeWeaponSet,
   sessionId,
   variantIdx,
+  guideVersion,
   onSelectElement,
 }: EquipmentPaperdollProps) {
   const { t, ts } = useI18n();
@@ -282,6 +285,19 @@ export default function EquipmentPaperdoll({
       current = false;
     };
   }, [items, sessionId, variantIdx, applySquireState]);
+
+  // The effect above loads the guide with a build; this one after a change in Build Memory
+  useEffect(() => {
+    if (!guideVersion || !sessionId) return;
+    let current = true;
+    getBuildGuide(sessionId, variantIdx)
+      .then((found) => current && setGuide(found))
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- session and variant changes load it above
+  }, [guideVersion]);
 
   useEffect(() => {
     if (squirePasteSlot === null) return;
