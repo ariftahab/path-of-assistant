@@ -31,10 +31,12 @@ from app.build_guide import (
     MAX_UPLOAD_BYTES,
     build_level,
     format_guide_context,
+    guide_from_mobalytics,
     guide_view,
     parse_guide,
     suggest_stage,
 )
+from app.maxroll_parser import fetch_and_parse_maxroll_guide, stage_for_level
 from app.cache import cache
 from app.cli_login import SignInError, cancel_sign_in, finish_sign_in, start_sign_in
 from app.cli_models import list_cli_models
@@ -284,6 +286,11 @@ class GuideUploadRequest(BaseModel):
 class GuideStageRequest(BaseModel):
     session_id: str = Field(..., min_length=1, max_length=100)
     stage: int = Field(..., ge=0)
+
+
+class GuideImportUrlRequest(BaseModel):
+    session_id: str = Field(..., min_length=1, max_length=100)
+    url: str = Field(..., min_length=10, max_length=1000)
 
 
 class OverlayCompareRequest(BaseModel):
@@ -692,6 +699,52 @@ async def upload_build_guide_endpoint(req: GuideUploadRequest):
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     guide["stage"] = suggest_stage(guide, build_level(session.get("loaded_build")))
+    session_store.set_guide(session, guide)
+    return {"guide": guide_view(guide, session.get("loaded_build"))}
+
+
+@app.post("/api/build-guide/import-url")
+async def import_build_guide_url_endpoint(req: GuideImportUrlRequest):
+    """Import a Maxroll or Mobalytics PoE 2 build guide URL into this build's memory, replacing any previous guide."""
+    session = _guide_session(req.session_id)
+    raw_url = req.url.strip()
+    host = (urlsplit(raw_url).hostname or "").lower()
+    try:
+        if host in {"maxroll.gg", "www.maxroll.gg"}:
+            guide = await fetch_and_parse_maxroll_guide(raw_url)
+        elif host in {"mobalytics.gg", "www.mobalytics.gg"}:
+            parsed = await fetch_and_parse_mobalytics_build(raw_url)
+            guide = guide_from_mobalytics(parsed)
+        else:
+            raise ValueError("Enter a maxroll.gg/poe2/... or mobalytics.gg/poe-2/... link.")
+    except MobalyticsBlockedError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.warning("Could not import build guide URL %s: %s", raw_url, exc)
+        raise HTTPException(status_code=502, detail=f"Could not import the guide: {exc}") from exc
+
+    # Honor Mobalytics ?...=activeVariantId%2C<id> if present, otherwise default to matching level / latest tier
+    picked_stage: int | None = None
+    if guide.get("source") == "mobalytics":
+        m = re.search(r"activeVariantId(?:%2C|,)\s*([^&]+)", raw_url, re.I)
+        if m:
+            want_id = m.group(1)
+            stages = guide.get("stages") or []
+            for idx, s in enumerate(stages):
+                if str(s.get("id") or "") == want_id:
+                    picked_stage = idx
+                    break
+    if picked_stage is not None:
+        guide["stage"] = picked_stage
+    elif guide.get("source") == "maxroll":
+        loaded = session.get("loaded_build")
+        guide["stage"] = stage_for_level(guide, build_level(loaded) if loaded else None)
+    else:
+        guide["stage"] = suggest_stage(guide, build_level(session.get("loaded_build")))
+
+    guide.pop("cached", None)
     session_store.set_guide(session, guide)
     return {"guide": guide_view(guide, session.get("loaded_build"))}
 
