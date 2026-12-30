@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -132,3 +134,72 @@ def test_sync_passes_on_the_skill_used_so_far(monkeypatch):
     )
     response = TestClient(main_mod.app).post("/api/pob/sync-local", json={"session_id": "s"})
     assert response.status_code == 400 and asked == {"prefer": "Permafrost Bolts"}
+
+
+def _curse_xml(active: int = 1, support: str = "Impending Doom", main: int = 1) -> str:
+    """Despair whose support adds Doom Blast as the group's second skill, next to Power Siphon and Wind Dancer."""
+
+    def gem(name: str, level: int = 15) -> str:
+        return f'<Gem enabled="true" level="{level}" quality="0" nameSpec="{name}"/>'
+
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>\n<PathOfBuilding2>'
+        f'<Build level="80" className="Witch" ascendClassName="None" targetVersion="0_1" mainSocketGroup="{main}"/>'
+        '<Items activeItemSet="1"><Item id="1">Rarity: NORMAL\nWithered Wand\n</Item>'
+        '<ItemSet id="1"><Slot name="Weapon 1" itemId="1"/></ItemSet></Items>'
+        '<Skills activeSkillSet="1"><SkillSet id="1">'
+        f'<Skill enabled="true" mainActiveSkill="{active}" mainActiveSkillCalcs="{active}">{gem("Despair")}{gem(support, 1)}</Skill>'
+        '<Skill enabled="true"><Gem enabled="true" level="15" quality="0" nameSpec="Power Siphon" skillId="PowerSiphonPlayer"/></Skill>'
+        f'<Skill enabled="true">{gem("Wind Dancer")}</Skill>'
+        "</SkillSet></Skills><Tree/><Config/></PathOfBuilding2>"
+    )
+
+
+def test_a_second_skill_of_the_group_is_named_by_pob2(monkeypatch):
+    monkeypatch.setattr(pob_engine, "main_skill", lambda xml: "Doom Blast")
+    _, build = pp._parse_import(_curse_xml(2), "pob2-local://x")
+    assert build["main_skill"] == "Doom Blast"
+
+
+def test_the_first_skill_of_a_group_needs_no_pob2_for_its_name(monkeypatch):
+    asked = []
+    monkeypatch.setattr(pob_engine, "main_skill", lambda xml: asked.append(xml))
+    _, build = pp._parse_import(_curse_xml(1), "pob2-local://x")
+    assert build["main_skill"] == "Despair" and asked == []
+
+
+def test_the_gem_name_stays_when_pob2_cannot_name_the_skill(monkeypatch):
+    monkeypatch.setattr(pob_engine, "main_skill", lambda xml: None)
+    assert pp._parse_import(_curse_xml(2), "pob2-local://x")[1]["main_skill"] == "Despair"
+
+
+def test_the_name_survives_a_change_made_in_the_app(monkeypatch):
+    monkeypatch.setattr(pob_engine, "main_skill", lambda xml: "Doom Blast")
+
+    async def no_icons(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(pp, "_enrich_pob_icons", no_icons)
+    build = asyncio.run(pp.rebuild_build_from_xml(_curse_xml(2), {"url": "pob2-local://x"}))
+    assert build["main_skill"] == "Doom Blast"
+
+
+@pytest.mark.skipif(find_pob2_install() is None, reason="Path of Building 2 is not installed")
+def test_real_pob2_install_finds_the_skill_a_support_adds():
+    engine = PobEngine()
+    try:
+        for support in ("Impending Doom", "Imminent Doom"):
+            best = engine.pick_damage_skill(_curse_xml(1, support))
+            assert best and best["changed"], engine.last_error
+            assert (best["skill"], best["selected"]) == ("Doom Blast", "Despair") and best["dps"] > 0
+            assert engine.main_skill(best["xml"]) == "Doom Blast"
+            # The new selection is in the build: it deals damage and is left alone from now on
+            assert engine.pick_damage_skill(best["xml"])["changed"] is False
+        # Power Siphon was the app's own choice before it knew Doom Blast: it must not stick
+        assert engine.pick_damage_skill(_curse_xml(1), "Power Siphon")["skill"] == "Doom Blast"
+        # With another skill selected, the one used before still wins
+        assert engine.pick_damage_skill(_curse_xml(1, main=3), "Power Siphon")["skill"] == "Power Siphon"
+        assert engine.pick_damage_skill(_curse_xml(1, main=3), "Doom Blast")["skill"] == "Doom Blast"
+        assert engine.main_skill(_curse_xml(1)) == "Despair"
+    finally:
+        engine.shutdown()

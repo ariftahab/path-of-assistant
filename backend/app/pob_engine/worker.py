@@ -221,6 +221,8 @@ def main() -> int:
                 _reply(json.loads(lua.call("poa_equip", arg)))
             elif op == "damage_skill":
                 _reply(json.loads(lua.call("poa_damage_skill", json.dumps({"prefer": str(req.get("prefer") or "")}))))
+            elif op == "main_skill":
+                _reply(json.loads(lua.call("poa_main_skill", "")))
             elif op == "without_barrage":
                 _reply(json.loads(lua.call("poa_without_barrage", "")))
             elif op == "audit":

@@ -35,6 +35,7 @@ def _no_real_pob2_engine(monkeypatch):
     monkeypatch.setattr(pob_engine, "equip_item", lambda build_xml, item_text, slot: None)
     monkeypatch.setattr(pob_engine, "pick_damage_skill", lambda build_xml, prefer="": None)
     monkeypatch.setattr(pob_engine, "dps_without_barrage", lambda build_xml: None)
+    monkeypatch.setattr(pob_engine, "main_skill", lambda build_xml: None)
 
 
 @pytest.fixture(autouse=True)

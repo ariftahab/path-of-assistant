@@ -599,7 +599,8 @@ class PobEngine:
     def pick_damage_skill(self, build_xml: str, prefer: str = "") -> dict[str, Any] | None:
         """Select a skill that deals damage when ``build_xml``'s main skill deals none.
 
-        That is ``prefer`` (the skill used before) when it deals damage, else the one with the most DPS.
+        That is ``prefer`` (the skill used before) when it deals damage, unless the selected group has a stronger one;
+        else the one with the most DPS. A skill a support adds (Doom Blast on a curse) counts too.
 
         ``{"changed": False}`` when the main skill deals damage or no skill does, else also ``xml`` (the build
         with the new selection), ``skill``, ``selected`` (the skill chosen in PoB2) and ``dps``. None on failure.
@@ -607,6 +608,13 @@ class PobEngine:
         if not build_xml or not self.available():
             return None
         return self._run_item_op(build_xml, {"op": "damage_skill", "prefer": prefer}, SKILLS_TIMEOUT_S, "choose a damage skill for")
+
+    def main_skill(self, build_xml: str) -> str | None:
+        """The name of ``build_xml``'s selected main skill, which can be one a support gem adds. None when unknown."""
+        if not build_xml or not self.available():
+            return None
+        result = self._run_item_op(build_xml, {"op": "main_skill"}, COMPARE_TIMEOUT_S, "name the main skill of")
+        return str((result or {}).get("skill") or "") or None
 
     def dps_without_barrage(self, build_xml: str) -> dict[str, Any] | None:
         """``{"dps_stat", "dps"}`` of ``build_xml`` with Barrage switched off; None when it has no active Barrage.

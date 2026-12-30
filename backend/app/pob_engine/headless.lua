@@ -262,9 +262,40 @@ function poa_without_barrage()
 	return json.encode({ ok = true, dps_stat = stat, dps = dps })
 end
 
+-- The name PoB2 shows for one skill of a group. A group can hold several: a support gem may add its own (Impending
+-- Doom adds Doom Blast to a curse), which is named after itself and not after the gem.
+local function activeSkillName(skill)
+	local effect = skill and skill.activeEffect
+	local granted = effect and effect.grantedEffect
+	if not granted then return nil end
+	local gemData = effect.srcInstance and effect.srcInstance.gemData
+	return gemData and gemData.grantedEffect == granted and gemData.name or granted.name
+end
+
+-- The selected main skill, and how many skills its group holds (PoB2's second skill list)
+local function selectedSkill(build)
+	local env = build.calcsTab.calcs.initEnv(build, "CALCULATOR")
+	local group, count = build.skillsTab.socketGroupList[build.mainSocketGroup], 0
+	for _, skill in ipairs(env.player.activeSkillList) do
+		if skill.socketGroup == group then count = count + 1 end
+	end
+	return env.player.mainSkill, count
+end
+
+-- The name of the selected main skill; no "skill" when the build has none
+function poa_main_skill()
+	local build = currentBuild()
+	if not build or not build.skillsTab or not build.calcsTab then
+		return json.encode({ ok = false, error = "No build loaded." })
+	end
+	return json.encode({ ok = true, skill = activeSkillName((selectedSkill(build))) })
+end
+
 -- Select the skill that deals the most damage when the selected main skill deals none (Wind Dancer, an aura...):
 -- every DPS comparison would be 0 to 0. A build that shows damage is left alone, so the player's choice counts.
--- argText is JSON: { prefer = "<skill>" }, the skill used before: it wins over a stronger one when it deals damage.
+-- In each group the skill chosen there counts; the others only when that one deals nothing (a curse with Doom Blast).
+-- argText is JSON: { prefer = "<skill>" }, the skill used before: when it deals damage, only a stronger skill of the
+-- selected group wins over it (the player selected that group, and an older choice of the app must not stick).
 -- Attacks PoB2 adds itself (Parry, a weapon's basic attack) only count when the player supports them.
 -- Returns { changed = false } or the build XML with the new selection. Nothing is written to disk.
 function poa_damage_skill(argText)
@@ -278,29 +309,51 @@ function poa_damage_skill(argText)
 		return json.encode({ ok = true, changed = false })
 	end
 	local groups, selected = build.skillsTab.socketGroupList, build.mainSocketGroup
-	local function skillName(group)
-		local gem = group and group.gemList[1]
-		return gem and (gem.gemData and gem.gemData.name or gem.nameSpec) or nil
+	local selectedName
+	-- One skill of a group as the main skill: { group, active, name, dps }, and the number of skills in the group
+	local function try(index, active)
+		local group = groups[index]
+		local before = group.mainActiveSkill
+		build.mainSocketGroup, group.mainActiveSkill = index, active
+		wipeGlobalCache()
+		local found, count
+		local ok = pcall(function()
+			local skill
+			skill, count = selectedSkill(build)
+			-- PoB2 calculates with a bare punch when the group has no usable skill: that is nobody's choice
+			if skill.socketGroup ~= group then return end
+			local picked = pickStats((select(2, build.calcsTab.calcs.getMiscCalculator(build))))
+			found = { group = index, active = active, name = activeSkillName(skill), dps = picked[dpsStat(picked, false)] or 0 }
+		end)
+		build.mainSocketGroup, group.mainActiveSkill = selected, before
+		return ok and found or nil, count or 0
 	end
-	local best, bestDPS = nil, 0
+	local function better(a, b)
+		return a and a.dps > 0 and (not b or a.dps > b.dps) and a or b
+	end
+	local best, preferred, sameGroup = nil, nil, nil
 	for index, group in ipairs(groups) do
-		if group.enabled and index ~= selected and (group.source ~= "Default Attack" or #group.gemList > 1) then
-			build.mainSocketGroup = index
-			wipeGlobalCache()
-			local ok, output = pcall(function() return (select(2, build.calcsTab.calcs.getMiscCalculator(build))) end)
-			if ok and type(output) == "table" then
-				local picked = pickStats(output)
-				local dps = picked[dpsStat(picked, false)] or 0
-				local gem = group.gemList[1]
-				if dps > 0 and args.prefer and gem and (gem.nameSpec == args.prefer or skillName(group) == args.prefer) then
-					best, bestDPS = index, dps
-					break
+		if group.enabled and (group.source ~= "Default Attack" or #group.gemList > 1) then
+			local chosen = group.mainActiveSkill or 1
+			local found, count = try(index, chosen)
+			if index == selected then selectedName = found and found.name end
+			if not found or found.dps <= 0 then
+				for active = 1, count do
+					if active ~= chosen then found = better((try(index, active)), found) end
 				end
-				if dps > bestDPS then best, bestDPS = index, dps end
+			end
+			best = better(found, best)
+			if index == selected then sameGroup = better(found, nil) end
+			local gem = group.gemList[1]
+			if args.prefer and found and (found.name == args.prefer or found.active == 1 and gem and gem.nameSpec == args.prefer) then
+				preferred = better(found, preferred)
 			end
 		end
 	end
-	build.mainSocketGroup = best or selected
+	if preferred then best = better(sameGroup, preferred) end
+	if best then
+		build.mainSocketGroup, groups[best.group].mainActiveSkill = best.group, best.active
+	end
 	wipeGlobalCache()
 	if not best then
 		return json.encode({ ok = true, changed = false })
@@ -316,8 +369,8 @@ function poa_damage_skill(argText)
 		return json.encode({ ok = false, dirty = true, error = "PoB2 could not load the build it just saved." })
 	end
 	return json.encode({
-		ok = true, changed = true, skill = skillName(groups[best]), selected = skillName(groups[selected]),
-		dps = bestDPS, xml = xmlText,
+		ok = true, changed = true, skill = best.name, selected = selectedName,
+		dps = best.dps, xml = xmlText,
 	})
 end
 

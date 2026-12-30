@@ -1142,18 +1142,25 @@ def find_local_pob2_builds() -> list[dict[str, Any]]:
     return found
 
 
-def main_skill_name(root: ET.Element) -> str:
-    """The skill PoB2 has selected as the main skill (what all its DPS numbers are about), "" when unknown."""
+def _main_skill_group(root: ET.Element) -> ET.Element | None:
+    """The skill group PoB2 has selected as the main one."""
     build_el, skills_el = root.find("Build"), root.find("Skills")
     if build_el is None or skills_el is None:
-        return ""
+        return None
     sets = skills_el.findall("SkillSet")
     active = skills_el.attrib.get("activeSkillSet")
     parent = next((ss for ss in sets if active and ss.attrib.get("id") == active), sets[0] if sets else skills_el)
     groups, index = parent.findall("Skill"), _to_number(build_el.attrib.get("mainSocketGroup"))
-    if not isinstance(index, int) or not 1 <= index <= len(groups):
-        return ""
-    gem = groups[index - 1].find("Gem")
+    return groups[index - 1] if isinstance(index, int) and 1 <= index <= len(groups) else None
+
+
+def main_skill_name(root: ET.Element) -> str:
+    """The skill PoB2 has selected as the main skill (what all its DPS numbers are about), "" when unknown.
+
+    This is the first gem of its group; ``_name_main_skill`` corrects it when another skill of the group is selected.
+    """
+    group = _main_skill_group(root)
+    gem = group.find("Gem") if group is not None else None
     if gem is None:
         return ""
     return (gem.attrib.get("nameSpec") or "").strip() or _skill_display_name(gem.attrib.get("skillId") or "")
@@ -1169,6 +1176,19 @@ def main_skill_of(loaded_build: dict[str, Any] | None) -> str:
         return main_skill_name(ET.fromstring(read_build_xml(loaded_build) or ""))
     except ET.ParseError:
         return ""
+
+
+def _name_main_skill(xml_text: str, parsed: dict[str, Any]) -> None:
+    """Correct ``main_skill`` when PoB2 calculates with another skill of the group than its first gem.
+
+    The save only holds that skill's number. A support gem can add it (Doom Blast on a curse), so only PoB2 knows its name.
+    """
+    from app.pob_engine import pob_engine
+
+    group = _main_skill_group(ET.fromstring(xml_text))
+    selected = _to_number(group.attrib.get("mainActiveSkill")) if group is not None else None
+    if isinstance(selected, int) and selected > 1:
+        parsed["main_skill"] = pob_engine.main_skill(xml_text) or parsed.get("main_skill") or ""
 
 
 def _add_dps_without_barrage(xml_text: str, parsed: dict[str, Any]) -> None:
@@ -1187,6 +1207,7 @@ def _add_dps_without_barrage(xml_text: str, parsed: dict[str, Any]) -> None:
 def _parse_import(xml_text: str, source_url: str, prefer: str = "") -> tuple[str, dict[str, Any]]:
     """What every PoB2 import goes through: a main skill that deals damage, and its DPS without Barrage."""
     xml_text, parsed = _with_damage_skill(xml_text, source_url, prefer)
+    _name_main_skill(xml_text, parsed)
     _add_dps_without_barrage(xml_text, parsed)
     return xml_text, parsed
 
@@ -1297,6 +1318,7 @@ async def rebuild_build_from_xml(xml_text: str, previous: dict[str, Any]) -> dic
     for key in _CARRIED_BUILD_KEYS:
         if previous.get(key):
             parsed[key] = previous[key]
+    await asyncio.to_thread(_name_main_skill, xml_text, parsed)
     await asyncio.to_thread(_add_dps_without_barrage, xml_text, parsed)
     parsed["pob_xml_path"] = cache_build_xml(xml_text)
 
