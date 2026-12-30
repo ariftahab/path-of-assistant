@@ -1150,13 +1150,31 @@ export interface GuideSkill {
   supports: { name: string; have: "yes" | "partly" | "no" }[];
 }
 
+export interface GuidePassiveNode {
+  id: string;
+  name: string;
+  stats: string[];
+  have: "yes" | "no";
+}
+
+export interface GuidePassives {
+  total_guide: number;
+  total_equipped: number;
+  keystones: GuidePassiveNode[];
+  notables: GuidePassiveNode[];
+}
+
 export interface BuildGuide {
   name: string;
+  source?: "maxroll" | "mobalytics" | "file" | string;
+  source_url?: string;
+  author?: string;
   stages: string[];
   stage: number;
   description: string;
   slots: Record<string, GuideSlot>;
   skills: GuideSkill[];
+  passives?: GuidePassives | null;
 }
 
 async function guideRequest(query: string, init?: RequestInit): Promise<BuildGuide | null> {
@@ -1198,6 +1216,11 @@ export async function uploadBuildGuide(sessionId: string, file: File) {
 
 export function setBuildGuideStage(sessionId: string, stage: number) {
   return postGuide("/stage", { session_id: sessionId, stage });
+}
+
+/** Import a Maxroll or Mobalytics PoE 2 build guide URL into this build's memory (replaces any previous guide). */
+export function importBuildGuideUrl(sessionId: string, url: string) {
+  return postGuide("/import-url", { session_id: sessionId, url });
 }
 
 export function deleteBuildGuide(sessionId: string) {

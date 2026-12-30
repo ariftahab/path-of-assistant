@@ -206,8 +206,15 @@ def parse_guide(filename: str, content: bytes) -> dict[str, Any]:
     stages = [s for s in stages if s["slots"]]
     if not stages:
         raise ValueError("This file has no item advice in it. Choose a .build file, or the .zip Mobalytics exports.")
+    meta = found[0][0] if found else {}
+    source_url = str(meta.get("link") or "").strip()
+    author = str(meta.get("author") or "").strip()
+    source = "mobalytics" if "mobalytics.gg" in source_url.lower() else ("maxroll" if "maxroll.gg" in source_url.lower() else "file")
     return {
         "name": stages[0]["name"] if len(stages) == 1 else PurePosixPath(filename).stem,
+        "source": source,
+        "source_url": source_url,
+        "author": author,
         "stages": stages,
         "stage": 0,
     }
@@ -358,6 +365,97 @@ def _check_skills(skills: list[dict[str, Any]], used: list[dict[str, Any]], leve
     return out
 
 
+def _check_passives(
+    guide_passives: dict[str, Any] | None, equipped_passives: dict[str, Any] | None
+) -> dict[str, Any] | None:
+    """Compare a guide stage's keystones/notables against the equipped build's allocated passive tree."""
+    if not isinstance(guide_passives, dict) or not guide_passives.get("total_selected"):
+        return None
+    eq = equipped_passives or {}
+    eq_ids = {str(nid) for nid in (eq.get("selected_ids") or [])}
+    eq_names = {
+        str(n.get("name") or "").strip().lower()
+        for n in [*(eq.get("keystones") or []), *(eq.get("notables") or [])]
+        if isinstance(n, dict) and n.get("name")
+    }
+
+    def check_list(nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        out = []
+        for n in nodes:
+            if not isinstance(n, dict) or not n.get("name"):
+                continue
+            nid = str(n.get("id") or "")
+            name = str(n["name"])
+            have = (nid in eq_ids) if (nid and eq_ids) else (name.lower() in eq_names)
+            out.append({"id": nid, "name": name, "stats": n.get("stats") or [], "have": "yes" if have else "no"})
+        return out
+
+    keystones = check_list(guide_passives.get("keystones") or [])
+    notables = check_list(guide_passives.get("notables") or [])
+    return {
+        "total_guide": int(guide_passives.get("total_selected") or 0),
+        "total_equipped": int(eq.get("total_selected") or len(eq_ids)),
+        "keystones": keystones,
+        "notables": notables,
+    }
+
+
+def guide_from_mobalytics(parsed: dict[str, Any]) -> dict[str, Any]:
+    """Convert a parsed Mobalytics build (from ``mobalytics_parser.parse_mobalytics_html``) into the Build Guide schema."""
+    stages: list[dict[str, Any]] = []
+    notes = str(parsed.get("guide_notes") or "").strip()[:1000]
+    for v in parsed.get("variants") or []:
+        if not isinstance(v, dict):
+            continue
+        slots: dict[str, list[dict[str, Any]]] = {}
+        for item in v.get("items") or []:
+            if not isinstance(item, dict) or not item.get("slot"):
+                continue
+            slot = str(item["slot"])
+            is_unique = bool(item.get("is_unique"))
+            name = str(item.get("name") or "").strip()
+            wants = [str(m).strip() for m in (item.get("modifiers") or item.get("stats") or []) if str(m).strip()][:8]
+            item_notes = []
+            runes = [str(r).strip() for r in (item.get("runes") or []) if str(r).strip()]
+            if runes:
+                item_notes.append("Runes: " + ", ".join(runes))
+            slots[slot] = [{
+                "unique": name if is_unique else "",
+                "base": str(item.get("item_class") or "") if not is_unique else "",
+                "levels": [0, 100],
+                "wants": wants,
+                "notes": item_notes,
+            }]
+        skills = [
+            {
+                "name": str(s.get("name") or "").strip(),
+                "levels": [0, 100],
+                "supports": [str(sub.get("name") or "").strip() for sub in (s.get("supports") or []) if isinstance(sub, dict) and sub.get("name")],
+            }
+            for s in (v.get("skills") or [])
+            if isinstance(s, dict) and s.get("name")
+        ]
+        passives = v.get("passives") if isinstance(v.get("passives"), dict) else None
+        stages.append({
+            "id": str(v.get("id") or ""),
+            "name": str(v.get("title") or "Main Build").strip(),
+            "description": notes,
+            "slots": slots,
+            "skills": skills,
+            "passives": passives,
+        })
+    if not stages:
+        raise ValueError("This Mobalytics build contains no readable variants.")
+    return {
+        "name": str(parsed.get("title") or "Mobalytics PoE 2 Build").strip(),
+        "source": "mobalytics",
+        "source_url": str(parsed.get("url") or "").strip(),
+        "author": str(parsed.get("author") or "").strip(),
+        "stages": stages,
+        "stage": 0,
+    }
+
+
 def guide_view(guide: dict[str, Any], build: dict[str, Any] | None, variant: int = 0) -> dict[str, Any]:
     """The chosen stage of a guide, each wanted stat checked against the equipped item."""
     build = build or {}
@@ -379,10 +477,17 @@ def guide_view(guide: dict[str, Any], build: dict[str, Any] | None, variant: int
             "notes": entry["notes"],
         }
     return {
-        "name": guide["name"], "stages": [s["name"] for s in guide["stages"]], "stage": guide.get("stage") or 0,
-        "description": stage["description"], "slots": slots,
+        "name": guide["name"],
+        "source": guide.get("source") or "file",
+        "source_url": guide.get("source_url") or "",
+        "author": guide.get("author") or "",
+        "stages": [s["name"] for s in guide["stages"]],
+        "stage": guide.get("stage") or 0,
+        "description": stage["description"],
+        "slots": slots,
         # Guides saved before skills were read have none
         "skills": _check_skills(stage.get("skills") or [], equipped.get("skills") or [], build_level(build)),
+        "passives": _check_passives(stage.get("passives"), equipped.get("passives")),
     }
 
 
@@ -444,6 +549,21 @@ def format_guide_context(guide: dict[str, Any] | None, build: dict[str, Any] | N
         lines += ["- **Wanted gear, most important stat first:**", *gear]
     if skills:
         lines += ["- **Wanted skills and supports:**", *skills]
+    passives = view.get("passives")
+    if isinstance(passives, dict) and passives.get("total_guide"):
+        ks = passives.get("keystones") or []
+        nt = passives.get("notables") or []
+        lines.append(
+            f"- **Target passive tree ({passives['total_guide']} nodes"
+            + (f", yours has {passives['total_equipped']}" if compared and passives.get("total_equipped") else "")
+            + "):**"
+        )
+        if ks:
+            lines.append("  - Keystones: " + ", ".join(_line(k["name"]) + tag(k["have"]) for k in ks))
+        if nt:
+            lines.append("  - Notables: " + ", ".join(_line(n["name"]) + tag(n["have"]) for n in nt[:30]))
+    if len(view["stages"]) > 1:
+        lines.append(f"- **Available tiers/stages in this guide:** {', '.join(_line(s, 60) for s in view['stages'])}")
     if view["description"]:
         lines.append(f"- **About this stage:** {_line(view['description'], 600)}")
     if notes:

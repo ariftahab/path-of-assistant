@@ -12,9 +12,11 @@ import {
 import {
   BookOpen,
   BookmarkCheck,
+  Check,
   ChevronDown,
   ChevronRight,
   ClipboardPaste,
+  Copy,
   ExternalLink,
   FolderKanban,
   Heart,
@@ -464,6 +466,28 @@ export default function ChatInterface() {
   const mode: ModelMode = "auto";
   const sourcesMode: SourcesMode = "full";
   const [isStreaming, setIsStreaming] = useState(false);
+  const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
+  const copiedTimerRef = useRef<number | null>(null);
+
+  const handleCopyMarkdown = useCallback(async (msgId: string, content: string) => {
+    if (!content) return;
+    try {
+      await navigator.clipboard.writeText(content);
+    } catch {
+      const textarea = document.createElement("textarea");
+      textarea.value = content;
+      textarea.style.position = "fixed";
+      textarea.style.opacity = "0";
+      document.body.appendChild(textarea);
+      textarea.focus();
+      textarea.select();
+      document.execCommand("copy");
+      document.body.removeChild(textarea);
+    }
+    setCopiedMsgId(msgId);
+    if (copiedTimerRef.current) window.clearTimeout(copiedTimerRef.current);
+    copiedTimerRef.current = window.setTimeout(() => setCopiedMsgId(null), 1800);
+  }, []);
   const [itemModalOpen, setItemModalOpen] = useState(false);
   const [memoryModalOpen, setMemoryModalOpen] = useState(false);
   const [attachedElements, setAttachedElements] = useState<AttachedBuildElement[]>([]);
@@ -2595,23 +2619,49 @@ export default function ChatInterface() {
                         </div>
                       )}
 
-                      {msg.sources && msg.sources.length > 0 && (
-                        <div className="mt-3 flex flex-wrap gap-1.5 border-t border-[#261315] pt-2.5">
-                          {msg.sources.map((src) => (
-                            <a
-                              key={src.url}
-                              href={src.url}
-                              onClick={(e) => void openTradeLink(e, src.url)}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] ${domainBadgeClass(
-                                src.domain
-                              )}`}
+                      {((msg.sources && msg.sources.length > 0) ||
+                        (msg.content && !msg.isStreaming)) && (
+                        <div className="mt-3 flex items-end justify-between gap-2 border-t border-[#261315] pt-2.5">
+                          <div className="flex flex-wrap gap-1.5">
+                            {msg.sources?.map((src) => (
+                              <a
+                                key={src.url}
+                                href={src.url}
+                                onClick={(e) => void openTradeLink(e, src.url)}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] ${domainBadgeClass(
+                                  src.domain
+                                )}`}
+                              >
+                                <span className="max-w-[160px] truncate">{src.title}</span>
+                                <ExternalLink className="h-2.5 w-2.5 shrink-0" />
+                              </a>
+                            ))}
+                          </div>
+                          {msg.content && !msg.isStreaming && (
+                            <button
+                              type="button"
+                              onClick={() => void handleCopyMarkdown(msg.id, msg.content)}
+                              aria-label={
+                                copiedMsgId === msg.id
+                                  ? "Copied"
+                                  : "Copy response as markdown"
+                              }
+                              title={
+                                copiedMsgId === msg.id
+                                  ? "Copied markdown"
+                                  : "Copy as markdown"
+                              }
+                              className="ml-auto inline-flex h-6 w-6 shrink-0 items-center justify-center rounded border border-[#3a1e20] bg-[#140a0b] text-[#9c8985] transition hover:border-[#7a5828] hover:text-[#dfba78]"
                             >
-                              <span className="max-w-[160px] truncate">{src.title}</span>
-                              <ExternalLink className="h-2.5 w-2.5 shrink-0" />
-                            </a>
-                          ))}
+                              {copiedMsgId === msg.id ? (
+                                <Check className="h-3 w-3 text-[#7ad69b]" />
+                              ) : (
+                                <Copy className="h-3 w-3" />
+                              )}
+                            </button>
+                          )}
                         </div>
                       )}
                     </div>
