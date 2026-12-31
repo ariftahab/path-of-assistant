@@ -53,6 +53,7 @@ Free and open source · Windows, macOS and Linux · 10 languages
 - **Item compare in game:** press Ctrl+C on an item and see your DPS and defences before and after
 - **Upgrade finder:** your weakest slots, and the mods that add the most to your build
 - **Support gems, runes and passives:** Path of Building 2 tests them before you spend anything
+- **Endgame:** paste a waystone and see which mods are dangerous for your build, and plan your amulet, Atlas and Genesis Tree
 - **Stash screenshots:** drop one in the chat; currency, runes, essences and gems are named with their stack sizes
 - **Trade search:** describe the item you want and open the official trade site with the filters set
 - **MCP server:** the PoE 2 tools for Claude, Cursor, Codex and other AI clients
