@@ -1,6 +1,6 @@
 """Build one UI language of the gem, passive, class and item name texts in data/.
 
-The four files map a UI language code ('ja', 'ko', ...) to the game's own text:
+The files map a UI language code ('ja', 'ko', ...) to the game's own text:
 
     gem_text.json      names         English skill name -> local    (ActiveSkills.DisplayedName)
                        descriptions  English text -> local          (ActiveSkills.Description,
@@ -18,6 +18,9 @@ The four files map a UI language code ('ja', 'ko', ...) to the game's own text:
                        prefixes, suffixes  of a magic name         (Mods.Name)
                        bases         English base type -> [local, grammatical form]
                                      (BaseItemTypes; words keep their <if:MS>{..} variants)
+
+    endgame_text.json  labels        names of the Atlas trees and Genesis Tree branches (ClientStrings)
+                       stats         [local template, English template] (ENDGAME_STAT_FILES)
 
 Text the game leaves untranslated (local == English) is left out. When one English text has
 several translations the first row wins for gems and the last one for passive nodes, as in the
@@ -106,6 +109,26 @@ def build_passives(export: Path, language: str) -> dict:
     }
 
 
+ENDGAME_STAT_FILES = (
+    "atlas_stat_descriptions", "passive_skill_variant_stat_descriptions", "atlas_variant_stat_descriptions",
+)
+# What the game's own windows call the trees and their branches; the others have no name of their own there
+_ENDGAME_LABELS = {
+    "atlas": "ConsoleWorldScreenShowAtlasPassiveTree", "genesis": "BrequelSkillTreeTitle",
+    "breach": "FragmentStashSubTabBreach", "expedition": "ExpeditionWindowTitle", "abyss": "TutorialPanelAbyss",
+    "amulet": "EssenceCategoryAmulet", "ring": "EssenceCategoryRing", "belt": "EssenceCategoryBelt",
+    "currency": "ItemDisplayStringCurrency",
+}
+
+
+def build_endgame(export: Path, language: str) -> dict:
+    strings = {en["Id"]: local["Text"] for en, local in _rows(export, language, "ClientStrings")}
+    return {
+        "labels": {key: clean_game_text(strings[name]) for key, name in _ENDGAME_LABELS.items()},
+        "stats": _stats(export, language, ENDGAME_STAT_FILES, multiline_from=ENDGAME_STAT_FILES),
+    }
+
+
 def build_classes(export: Path, language: str) -> dict:
     names = _texts(export, language, "Characters", "Name") | _texts(export, language, "Ascendancy", "Name")
     return {en: local for en, local in names.items() if "UNUSED" not in en}
@@ -157,4 +180,5 @@ BUILDERS = {
     "passive_text.json": build_passives,
     "class_text.json": build_classes,
     "name_text.json": build_names,
+    "endgame_text.json": build_endgame,
 }

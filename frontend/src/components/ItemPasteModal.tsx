@@ -80,7 +80,7 @@ export default function ItemPasteModal({
         if (request !== requestRef.current) return;
         setComparedText(text);
         // Without a build only the item's worth to other builds is new; a gem keeps the plain preview
-        if (buildSessionId || res.comparison.item_value) setComparison(res.comparison);
+        if (buildSessionId || res.comparison.item_value || res.comparison.endgame) setComparison(res.comparison);
       }
     } catch (err) {
       if (request !== requestRef.current) return;

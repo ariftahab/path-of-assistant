@@ -290,3 +290,15 @@ def test_a_chat_is_told_the_new_instructions_on_its_next_message_only(monkeypatc
     store.set_agy_state(sid, "claude:c1", "0123456789abcdef")
     ask()
     assert "NEW RULE" in prompts[4][1]
+
+
+def test_every_tool_status_is_translated_in_the_ui():
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2]
+    source = (root / "backend/app/agent.py").read_text(encoding="utf-8")
+    messages = (root / "frontend/src/lib/messages.ts").read_text(encoding="utf-8")
+    labels = re.findall(r'return "([A-Z][^"\n]*\.\.\.)"', source)
+    assert labels
+    assert [label for label in labels if f'["{label}"' not in messages] == []

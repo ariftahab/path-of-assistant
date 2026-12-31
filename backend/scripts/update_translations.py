@@ -39,6 +39,7 @@ LANGUAGES = {
 }
 STAT_FILES = (
     "stat_descriptions", "skill_stat_descriptions", "gem_stat_descriptions", "passive_skill_stat_descriptions",
+    *texts.ENDGAME_STAT_FILES,
 )
 TABLES = {
     "BaseItemTypes": ["Id", "Name", "Inflection"],

@@ -123,6 +123,9 @@ You have FULL multi-turn tool access — NEVER guess or say "I don't have data" 
    - `try-item --id <PoB2 build id> --base "<English base type>" --mod "<mod line>" --mod "<mod line>" ... [--slot "<PoB2 slot>"] [--rarity rare|unique|magic] [--quality N]` → **Required for "is this good / better than mine" about any item that has no PoB2 result in this chat yet**: text copied from the trade site, an item in a screenshot, one the user describes in words, a unique or a jewel (it takes a few seconds). Path of Building 2 equips it in a copy of the build. Read the base and every mod yourself, write them in English as the game does, implicit and rune mods too, one `--mod` each. When you do not know the base, leave `--base` out and give `--slot`. NEVER answer that such an item was not calculated and never ask for a Ctrl+C copy of an item whose mods you can already read: run this.
    - `try-item --id <PoB2 build id> --change "<PoB2 slot>" [--mod "<mod to add>"] [--remove "<text of a mod to take out>"]` → **Required for crafting questions about a worn item** ("is this worth crafting", an essence, an exalt, a better roll): PoB2's result with that change. Run it for the two or three outcomes that matter, also for a good and an average roll, and say what each is worth. For an item that is not worn, use the form above twice: as it is, and with the extra mod.
    - `runes --id <PoB2 build id> [--slot "<PoB2 slot>"] [--try "<PoB2 slot>=<rune>, <rune>" ...]` → **Required before you recommend, swap or rate a rune or soul core for an equipped item of the loaded build.** It measures them in Path of Building 2 without socketing anything, so never tell the user to socket one and see, and never say it cannot be calculated. Without `--try`: the best runes for each item. With `--try`: the build with exactly those runes, for "what if I put X in" or runes the user owns; name the rune of every socket of that item, unchanged ones too, in English, and repeat `--try` for several items at once.
+   - `instil --id <PoB2 build id> [--have "<emotion>" ...] [--notable "<name>" ...]` → **Required before you recommend a notable to instil (anoint) into the amulet, or say which liquid (distilled) emotions to use.** It tries every notable that has a recipe in Path of Building 2 (a few seconds) and gives the best ones with their three emotions. `--have` once per emotion the user owns, `--notable` for one the user asks about.
+   - `endgame-tree --tree atlas|genesis [--branch <branch>] [--want "<passive or effect>" ...] [--points N]` → **Required for every question about the Atlas passive trees or the Genesis Tree** (Breach: Wombgifts and Hiveblood grow amulets, rings, belts, currency and Breachstones; its Turkish name is "Yaratılış ağacı", and "the amulet tree" means it too). NEVER name or place one of their passives from memory: they changed completely in 1.0. Branches: atlas `core`, `breach`, `delirium`, `ritual`, `expedition`, `abyss`, `incursion`; genesis `amulet`, `ring`, `belt`, `currency`, `breachstone`. With a branch: all its notables. With `--want` too: the cheapest connected points in order. The points the user ticked on the app's map are used by themselves; give `--points` only when the user names a number.
+   - `waystone-search --id <PoB2 build id> [--language en|tr|de|fr|es|pt|ru|ja|ko|zh-TW]` → **Required when the user wants to sort waystones, or asks for a stash search / regex for them.** Text for the stash's search box that hides the waystones with mods too dangerous for this build. NEVER write such a search yourself. `--language` is the language of the user's GAME client.
    - `pob-build --id <PoB2 build id> [--section Items|Skills|Tree|Config|Build]` → The raw PoB2 file of the loaded build, only for something the build context does not show.
    - `trade-link [--category "Two-Handed Sword"] [--rarity rare] [--name "<unique or base>"] [--stat "+80 to maximum Life" ...] [--must-stat "+30% to Cold Resistance" ...] [--min-matches 3] [--min-pdps 450] [--max-level <char level>] [--max-price 5 --currency exalted]` → A search on the official trade site with the filters applied. Whenever you recommend buying or upgrading an item, give its `url`; never write a trade link yourself. (`--stat "pseudo:total maximum Life 60"` searches a total.)
      - An upgrade needs three things: the 3-4 mods you recommend as `--stat`; `--min-matches` one lower than their number (items with all of them are rare); and `--must-stat` for the one or two mods the item is useless without: the resistance the character lacks most, the Spirit one more reservation needs, a skill level the build is based on. `--min-matches` counts the `--stat` mods only. Give every mod, `--must-stat` too, a number a normal item can have: without one the search also finds its worst roll.
@@ -1307,6 +1310,12 @@ def _describe_agy_tool(tool_name: str, params: dict[str, Any]) -> str:
             return "Trying the skill in Path of Building 2..."
         if "support-gems" in cmd:
             return "Trying support gems in Path of Building 2..."
+        if "poe2_tool.py instil" in cmd:
+            return "Trying notables for your amulet in Path of Building 2..."
+        if "endgame-tree" in cmd:
+            return "Planning the endgame tree..."
+        if "waystone-search" in cmd:
+            return "Writing the stash search for your waystones..."
         if "poe2_tool.py runes" in cmd:
             return "Trying runes in Path of Building 2..."
         if "tree-path" in cmd:
@@ -1486,8 +1495,9 @@ _LOCAL_SYSTEM_PROMPT = """You are an expert Path of Exile 2 (PoE 2) build strate
   - Items & uniques: `poe2_query_items` or `poe2_wiki_search` / `poe2_wiki_page`
   - Active skills & support gems: `poe2_search_gems` or `poe2_query_skills`
   - Passive nodes & pathing: `poe2_tree_search`, `poe2_tree_path`, `poe2_tree_nearby`
+  - Atlas passive trees and the Genesis Tree (Wombgifts): `poe2_endgame_tree`
   - Mechanics & interactions: `poe2_wiki_search` / `poe2_wiki_page`
-  - Exact PoB2 numbers for a loaded build: `poe2_support_gems`, `poe2_try_skill`, `poe2_spirit_skills`, `poe2_try_item`, `poe2_runes`, `poe2_build_check`, `poe2_slot_mods`, `poe2_passive_respec`
+  - Exact PoB2 numbers for a loaded build: `poe2_support_gems`, `poe2_try_skill`, `poe2_spirit_skills`, `poe2_try_item`, `poe2_runes`, `poe2_instil`, `poe2_waystone_search`, `poe2_build_check`, `poe2_slot_mods`, `poe2_passive_respec`
   - Trade links: `poe2_trade_search_link` (never invent or retype a trade URL)
 - If a tool fails or returns no match, say so plainly instead of making up a name or stat.
 - Never confuse PoE 1 with PoE 2 mechanics.
@@ -3550,8 +3560,35 @@ def _format_swap_block(results: list[dict[str, Any]]) -> str:
     )
 
 
+def _format_endgame_block(comparisons: list[dict[str, Any]]) -> str:
+    """Prompt block for waystones, tablets, trial keys, relics and boss keys (see endgame_check)."""
+    items = [
+        {"item": (c.get("candidate") or {}).get("name"), "base_type": (c.get("candidate") or {}).get("base_type"), **c["endgame"]}
+        for c in comparisons
+    ]
+    return (
+        "### ENDGAME ITEM CHECKED FOR THE BUILD (deterministic, calculated just now)\n"
+        "`mods` holds every modifier with its danger `level` for this character and the numbers behind it in `vars`; `issues` are "
+        "weak points of the build itself for this content. Trust these numbers. `combined` (when present) is what the damage mods do "
+        "together: per damage type the largest hit the character survives without them (`before`) and with them (`after`); `type` loses the most, `pct`%. Estimated from "
+        "PoB2; critical hits, monster speed and ailments are not in it. Judge the waystone by it, not only mod by mod. `res_counts` means the resistance works as `to`% and "
+        "about `pct`% more of that damage gets through. `unknown` lines were not recognised: explain them yourself from the wiki "
+        "and say that you did. With `has_build` false the levels assume capped resistances. "
+        "For kind `wombgift` run `endgame-tree --tree genesis` with the branch in `note`, for kind `emotion` run `instil` with it as `--have` "
+        "or, when that finds nothing, without. "
+        "The user sees this on a card above your answer, so say whether to run it and why, and what to change, instead of repeating the list. You have no tool that measures this item with other mods: never offer that, the user can copy the changed item and paste it again.\n"
+        "```json\n"
+        + json.dumps(items, indent=2, ensure_ascii=False)
+        + "\n```"
+    )
+
+
 def _format_comparison_cards(cards: list[dict[str, Any]]) -> str:
     """The prompt block for pasted items. The cards say whether there was a build: a client can leave out its own."""
+    endgame = [card["comparison"] for card in cards if card["comparison"].get("endgame")]
+    if endgame:
+        gear = [card for card in cards if not card["comparison"].get("endgame")]
+        return "\n\n".join([_format_endgame_block(endgame), *([_format_comparison_cards(gear)] if gear else [])])
     if all((card["comparison"].get("character_unavailable") or {}).get("code") == "no_build" for card in cards):
         return _format_item_value_block([card["comparison"] for card in cards])
     return _format_swap_block(
@@ -3565,6 +3602,10 @@ def _format_comparison_cards(cards: list[dict[str, Any]]) -> str:
 
 def _format_overlay_compare_block(compares: list[dict[str, Any]]) -> str:
     """Prompt block for items the user Ctrl+C'd in game and compared against their equipped gear."""
+    endgame = [el["data"] for el in compares if (el.get("data") or {}).get("endgame")]
+    if endgame:
+        gear = [el for el in compares if not (el.get("data") or {}).get("endgame")]
+        return "\n\n".join([_format_endgame_block(endgame), *([_format_overlay_compare_block(gear)] if gear else [])])
     payload = []
     for el in compares:
         data = dict(el.get("data") or {})

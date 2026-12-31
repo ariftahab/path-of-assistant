@@ -671,7 +671,87 @@ export interface OverlayJewelSocket {
   elsewhere?: Partial<Record<"dps" | "ehp", { name: string; points: number; pct: number | null }>>;
 }
 
+/** One mod of an endgame item, or a weak point of the build. `reason` is the message key `eg.r_<reason>`. */
+export interface EndgameFinding {
+  level: "danger" | "caution" | "safe" | "reward" | "unknown";
+  reason: string | null;
+  vars: { elements?: string[]; names?: string[]; ailments?: string[] } & Record<string, number | string[] | undefined>;
+  /** Mods only: the line in English, or as copied when the game's text table does not know it. */
+  text?: string;
+}
+
+/** A waystone, tablet, trial key, relic or boss key judged for the build (backend/app/endgame_check.py). */
+export interface EndgameReport {
+  kind: "waystone" | "tablet" | "sekhemas" | "chaos_trial" | "relic" | "logbook" | "key" | "wombgift" | "emotion";
+  verdict: "danger" | "caution" | "safe" | "unknown" | "unidentified" | "info";
+  has_build: boolean;
+  area_level: number | null;
+  statuses: string[];
+  facts: string[];
+  mods: EndgameFinding[];
+  issues: EndgameFinding[];
+  boss?: string;
+  /** What a Wombgift or a liquid emotion is for. */
+  note?: Pick<EndgameFinding, "reason" | "vars">;
+  /** The damage mods at once: the largest hit the character survives, weakest type first. */
+  combined?: {
+    level: "danger" | "caution" | "safe";
+    mods: number;
+    /** The type that loses the most, and how much. */
+    type: string;
+    pct: number;
+    hits: { type: string; before: number; after: number }[];
+  };
+  /** Text for the stash's search box, in the language the waystone was copied in. Empty: nothing to hide. */
+  stash_search?: { danger: string; caution: string };
+}
+
+export interface EndgameTreeNode {
+  id: number;
+  x: number;
+  y: number;
+  kind: "keystone" | "notable" | "small";
+  name: string;
+  /** The game's own name in the UI language. */
+  local_name: string | null;
+  stats: string[];
+  choose_one: { name: string; stats: string[] }[];
+  /** Costs no point. */
+  free?: boolean;
+}
+
+export interface EndgameTreeBranch {
+  branch: string;
+  /** null: the Atlas tree for every map. */
+  title: string | null;
+  start: number;
+  nodes: EndgameTreeNode[];
+  links: [number, number][];
+  /** What the player ticked, and the points left to spend. */
+  taken: number[];
+  points: number | null;
+}
+
+export type EndgameTrees = Record<"atlas" | "genesis", { title: string; branches: EndgameTreeBranch[] }>;
+
+export async function getEndgameTrees(lang: string): Promise<EndgameTrees> {
+  const res = await fetch(`${API_BASE}/api/endgame-trees?lang=${encodeURIComponent(lang)}`);
+  if (!res.ok) throw new Error(`Failed to load the endgame trees (${res.status})`);
+  return res.json();
+}
+
+export async function saveEndgameTree(tree: string, branch: string, taken: number[], points: number | null): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/endgame-trees/${tree}/${branch}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ taken, points }),
+  });
+  if (!res.ok) throw new Error(`Failed to save the endgame tree (${res.status})`);
+}
+
 export interface OverlayComparisonResult {
+  /** Set instead of a slot when the item is endgame content and not gear. */
+  endgame?: EndgameReport;
   /** Jewels only: every socket the jewel can go into. */
   jewel_sockets?: OverlayJewelSocket[];
   item_value?: OverlayItemValue;
@@ -913,7 +993,9 @@ export function comparisonElement(comparison: OverlayComparisonResult): Attached
   return {
     kind: "item",
     name: comparison.candidate.name || comparison.candidate.base_type || "Candidate Item",
-    subtitle: `${comparison.matched_slot_label} (${comparison.verdict.toUpperCase()})`,
+    subtitle: comparison.endgame
+      ? comparison.candidate.base_type || ""
+      : `${comparison.matched_slot_label} (${comparison.verdict.toUpperCase()})`,
     data: {
       source: "overlay_compare",
       verdict: comparison.verdict,
@@ -923,6 +1005,7 @@ export function comparisonElement(comparison: OverlayComparisonResult): Attached
       resistance_impact: comparison.resistance_impact,
       warnings: comparison.warnings,
       summary: comparison.summary,
+      ...(comparison.endgame && { endgame: comparison.endgame }),
     },
   };
 }
@@ -935,7 +1018,12 @@ export function askAboutComparison(comparison: OverlayComparisonResult): {
   const name = comparison.candidate.name || comparison.candidate.base_type || comparison.matched_slot_label;
   return {
     // In the UI language, as the answer follows the question's. The numbers are in the attachment.
-    prompt: translate("chat.q_swap", { name, slot: serverText(comparison.matched_slot_label) }),
+    prompt: comparison.endgame
+      ? translate(
+          comparison.endgame.kind === "wombgift" || comparison.endgame.kind === "emotion" ? `eg.q_${comparison.endgame.kind}` : "eg.q_run",
+          { name }
+        )
+      : translate("chat.q_swap", { name, slot: serverText(comparison.matched_slot_label) }),
     element: comparisonElement(comparison),
   };
 }

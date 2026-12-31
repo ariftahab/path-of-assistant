@@ -11,7 +11,7 @@ import json
 import logging
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
 from app.build_check import build_check
 from app.item_trial import try_item
@@ -21,6 +21,9 @@ from app.pob_details import build_section, stored_build_xml
 from app.pob_engine import pob_engine
 from app.pob_gems import search_gems
 from app.pob_parser import find_local_pob2_builds, parse_pob_xml
+from app.app_settings import UiLanguage, ui_language
+from app.endgame_trees import BRANCHES, plan_for_player
+from app.instil_advice import instil_advice
 from app.rune_advice import rune_advice, try_runes
 from app.skill_trial import spirit_skills, try_skill
 from app.support_advice import MAX_TIER, support_advice
@@ -35,6 +38,7 @@ from app.tools.wiki import (
     search_poe2_wiki,
 )
 from app.weighted_trade import build_trade_link, slot_mods
+from app.waystone_search import waystone_search_for
 
 logger = logging.getLogger(__name__)
 
@@ -395,6 +399,56 @@ async def _runes(args: Args) -> Any:
     if changes:
         return await asyncio.to_thread(try_runes, build_xml, pob_engine, changes)
     return await asyncio.to_thread(rune_advice, build_xml, pob_engine, slot=args.get("slot") or None)
+
+
+@_tool(
+    "poe2_instil",
+    "Measure which notable passive to instil (anoint) into the amulet, with the liquid emotions each needs.",
+    {
+        "build_id": _BUILD_ID,
+        "have": {**_TEXT_LIST, "description": "Optional: only the emotions the player owns, one entry per piece."},
+        "notables": {**_TEXT_LIST, "description": "Optional notables to show even when they gain nothing."},
+    },
+    required=("build_id",),
+)
+async def _instil(args: Args) -> Any:
+    build_xml, error = stored_build_xml(str(args.get("build_id") or "").strip())
+    if error:
+        return error
+    return await asyncio.to_thread(instil_advice, build_xml, pob_engine, _texts(args, "have"), _texts(args, "notables"))
+
+
+@_tool(
+    "poe2_endgame_tree",
+    "Atlas passive trees and the Genesis Tree (Wombgifts): the notables of a branch, or the cheapest connected points for wishes.",
+    {
+        "tree": {"type": "string", "enum": list(BRANCHES)},
+        "branch": {"type": "string", "enum": [b for branches in BRANCHES.values() for b in branches]},
+        "wants": {**_TEXT_LIST, "description": "Names of passives or words of their effects."},
+        "points": {"type": "integer", "description": "Points the player has for this branch."},
+    },
+    required=("tree",),
+)
+async def _endgame_tree(args: Args) -> Any:
+    points = _limit(args, 0, 100, "points") if args.get("points") is not None else None
+    return plan_for_player(str(args.get("tree") or ""), args.get("branch") or None, _texts(args, "wants"), points)
+
+
+@_tool(
+    "poe2_waystone_search",
+    "Text for the stash's search box that hides the waystones with mods too dangerous for the build.",
+    {
+        "build_id": _BUILD_ID,
+        "language": {"type": "string", "enum": list(get_args(UiLanguage)), "description": "Language of the game client."},
+    },
+    required=("build_id",),
+)
+async def _waystone_search(args: Args) -> Any:
+    build_xml, error = stored_build_xml(str(args.get("build_id") or "").strip())
+    if error:
+        return error
+    lang = args.get("language")
+    return await asyncio.to_thread(waystone_search_for, build_xml, lang if lang in get_args(UiLanguage) else ui_language())
 
 
 @_tool(

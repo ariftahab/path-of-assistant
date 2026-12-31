@@ -18,6 +18,13 @@ Usage (from backend/):
   python scripts/poe2_tool.py runes --id <build id> [--slot "Weapon 1"] [--try "Weapon 1=<rune>, <rune>" ...]
       Runes measured in Path of Building 2 without socketing them: the best ones for each equipped item, or with --try
       the build with exactly those runes (name the rune of every socket of that item; None = empty).
+  python scripts/poe2_tool.py instil --id <build id> [--have "<emotion>" ...] [--notable "<name>" ...]
+      The best notables for the amulet with their three liquid emotions, every one measured in Path of Building 2.
+  python scripts/poe2_tool.py endgame-tree --tree atlas|genesis [--branch <branch>] [--want "<passive or effect>" ...] [--points N]
+      Atlas trees and the Genesis Tree: the branches, the notables of one, or the cheapest connected points for the wishes,
+      from the points the player ticked on the app's map.
+  python scripts/poe2_tool.py waystone-search --id <build id> [--language en|tr|de|...]
+      Text for the stash's search box that hides the waystones with mods too dangerous for the build.
   python scripts/poe2_tool.py pob-build --id <build id> [--section Items|Skills|Tree|Config|Build|...]
       The raw PoB2 file of a loaded build; without --section the list of its parts.
   python scripts/poe2_tool.py tree-search [--query ...] [--type all|keystone|notable|ascendancy|small] [--class ...] [--ascendancy ...]
@@ -62,6 +69,7 @@ import os
 import re
 import sys
 from pathlib import Path
+from typing import get_args
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -73,6 +81,9 @@ from app.pob_gems import search_gems
 from app.passive_respec import GOALS, MAX_POINTS, MODES
 from app.tools.equip_compared import equip_last_compared
 from app.tools.passive_respec_tool import respec_for_build, respec_for_session, stored_build_xml
+from app.app_settings import UiLanguage, ui_language
+from app.endgame_trees import BRANCHES, plan_for_player
+from app.instil_advice import instil_advice
 from app.rune_advice import rune_advice, try_runes
 from app.item_trial import try_item
 from app.skill_trial import spirit_skills, try_skill
@@ -90,6 +101,7 @@ from app.tools.wiki import (
 )
 from app.tool_guides import how_to_answer
 from app.weighted_trade import build_trade_link, slot_mods
+from app.waystone_search import waystone_search_for
 
 
 def split_stat_type(raw: str) -> dict[str, str] | str:
@@ -183,6 +195,18 @@ def main() -> None:
     p_ru.add_argument("--slot", default=None, help="One PoB2 slot, e.g. 'Weapon 1' or 'Body Armour'")
     p_ru.add_argument("--try", dest="tries", action="append", default=[], help='"<slot>=<rune>, <rune>", once per item')
 
+    p_in = sub.add_parser("instil", help="Notables for the amulet (liquid emotions), measured with the installed PoB2")
+    p_in.add_argument("--id", required=True, help="PoB2 build id from the loaded build context")
+    p_in.add_argument("--have", action="append", default=[], help="An emotion the player owns, repeatable; twice when owned twice")
+    p_in.add_argument("--notable", dest="names", action="append", default=[], help="Also show this notable, repeatable")
+    p_et = sub.add_parser("endgame-tree", help="Atlas trees and the Genesis Tree: what is in them and the cheapest way there")
+    p_et.add_argument("--tree", required=True, choices=list(BRANCHES))
+    p_et.add_argument("--branch", help="; ".join(f"{t}: {', '.join(b)}" for t, b in BRANCHES.items()))
+    p_et.add_argument("--want", dest="wants", action="append", default=[], help="Name of a passive or words of its effect, repeatable")
+    p_et.add_argument("--points", type=int, help="Points left for this branch; without it those saved on the app's map")
+    p_ws = sub.add_parser("waystone-search", help="Stash search text that hides the waystones too dangerous for the build")
+    p_ws.add_argument("--id", required=True, help="PoB2 build id from the loaded build context")
+    p_ws.add_argument("--language", choices=get_args(UiLanguage), help="Language of the GAME client, else the app's")
     p_pb = sub.add_parser("pob-build", help="The raw PoB2 file of a loaded build, part by part")
     p_pb.add_argument("--id", required=True)
     p_pb.add_argument("--section", default=None)
@@ -370,6 +394,19 @@ def main() -> None:
                 out = try_runes(out, pob_engine, args.tries) if args.tries else rune_advice(out, pob_engine, args.slot)
             finally:
                 pob_engine.shutdown()
+    elif args.cmd == "instil":
+        out = stored_build_xml(args.id)
+        if isinstance(out, str):
+            try:
+                out = instil_advice(out, pob_engine, args.have, args.names)
+            finally:
+                pob_engine.shutdown()
+    elif args.cmd == "endgame-tree":
+        out = plan_for_player(args.tree, args.branch, args.wants, args.points)
+    elif args.cmd == "waystone-search":
+        out = stored_build_xml(args.id)
+        if isinstance(out, str):
+            out = waystone_search_for(out, args.language or ui_language())
     elif args.cmd == "build-check":
         found = stored_build_xml(args.id)
         out = build_check(args.id, args.session, args.api, args.points) if isinstance(found, str) else found

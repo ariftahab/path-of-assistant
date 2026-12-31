@@ -26,7 +26,7 @@ from pathlib import Path
 HEADLESS_LUA = Path(__file__).resolve().parent / "headless.lua"
 LUA_GLOBALSINDEX = -10002
 # Passive respec: these take the whole request as their JSON argument
-_TREE_FUNCTIONS = {"tree_state": "poa_tree_state", "try_tree": "poa_try_tree", "tree_apply": "poa_tree_apply"}
+_TREE_FUNCTIONS = {"tree_state": "poa_tree_state", "try_tree": "poa_try_tree", "tree_apply": "poa_tree_apply", "instils": "poa_instils"}
 
 _POSIX_LUAJIT_PATHS = (
     "/usr/lib/x86_64-linux-gnu/libluajit-5.1.so.2",

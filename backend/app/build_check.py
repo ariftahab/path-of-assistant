@@ -71,6 +71,16 @@ def _spirit(out: dict[str, Any]) -> Any:
     }
 
 
+def _amulet(out: dict[str, Any]) -> Any:
+    keys = ("name", "stats", "emotions", "dps_percent", "ehp_percent", "changes", "conditional")
+    row = _pick(out, ("amulet_note",))
+    row["instilled_now"] = (out.get("now") or {}).get("instilled") or "nothing"
+    for side in ("for_damage", "for_damage_with_common_emotions", "for_survival"):
+        if out.get(side):
+            row[side] = [_pick(r, keys) for r in out[side][:2]]
+    return row
+
+
 def _gear(out: dict[str, Any]) -> Any:
     return _pick(out, ("slots", "note"))
 
@@ -90,6 +100,7 @@ def build_check(build_id: str, session: str | None = None, api: str | None = Non
         "supports": (["support-gems", "--id", build_id], _supports),
         "gear": (["slot-mods", "--id", build_id], _gear),
         "runes": (["runes", "--id", build_id], _runes),
+        "amulet_notable": (["instil", "--id", build_id], _amulet),
         "spirit": (["spirit-skills", "--id", build_id], _spirit),
         "next_passives_without_loss": ([*respec, *shown, "--goal", "no_loss"], _passives),
         "next_passives_for_survival": ([*respec, "--build", build_id, "--goal", "ehp"], _passives),

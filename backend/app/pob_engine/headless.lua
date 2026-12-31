@@ -1955,6 +1955,65 @@ do
 		return json.encode(result)
 	end
 
+	-- Instilling: every notable with an emotion recipe, as if the amulet allocated it. The notable the amulet
+	-- has now is taken out first, as a new one replaces it. argText is JSON: { budget_ms }.
+	function poa_instils(argText)
+		local args = json.decode(argText)
+		local build = currentBuild()
+		local itemsTab = build and build.itemsTab
+		if not itemsTab or not build.spec then return json.encode({ ok = false, error = "No build loaded." }) end
+		local run, calcBase, useFullDPS = treeCalculator(build)
+		local function read(output)
+			local stats = { }
+			for _, key in ipairs(RUNE_STAT_KEYS) do
+				if finite(output[key]) then stats[key] = output[key] end
+			end
+			if output.Minion and finite(output.Minion.CombinedDPS) then stats.MinionDPS = output.Minion.CombinedDPS end
+			stats.DPS = stats[useFullDPS and "FullDPS" or "CombinedDPS"]
+			return stats
+		end
+		local slot = itemsTab.slots["Amulet"]
+		local worn = slot and itemsTab.items[slot.selItemId]
+		local amulet = { instilled = { } }
+		local bareItem
+		if worn then
+			amulet.item = worn.name
+			amulet.locked = (worn.corrupted or worn.sanctified or worn.mirrored) and true or nil
+			bareItem = new("Item"):Item(worn:BuildRaw())
+			bareItem.id = worn.id
+			for i = #bareItem.enchantModLines, 1, -1 do
+				local name = bareItem.enchantModLines[i].line:match("^Allocates (.+)$")
+				if name then
+					table.insert(amulet.instilled, 1, name)
+					table.remove(bareItem.enchantModLines, i)
+				end
+			end
+			bareItem:BuildAndParseRaw()
+		end
+		local result = { ok = true, amulet = amulet, base = read(calcBase), nodes = { } }
+		local deadline = os.clock() + (tonumber(args.budget_ms) or 30000) / 1000
+		local ok, err = pcall(function()
+			if worn and #amulet.instilled > 0 then itemsTab.items[worn.id] = bareItem end
+			result.bare = read(run({ }))
+			for id, node in pairs(build.spec.nodes) do
+				if node.recipe and #node.recipe > 0 and node.type == "Notable" and not node.ascendancyName and not build.spec.allocNodes[id] then
+					local entry = { name = node.dn, recipe = node.recipe, lines = node.sd, not_calculated = unsupportedLines(node) }
+					if os.clock() > deadline then
+						result.out_of_time = true
+					else
+						local done, output = pcall(run, { addNodes = { [node] = true } })
+						entry.stats = done and type(output) == "table" and read(output) or false
+					end
+					result.nodes[#result.nodes + 1] = entry
+				end
+			end
+		end)
+		if worn then itemsTab.items[worn.id] = worn end
+		wipeGlobalCache()
+		if not ok then return json.encode({ ok = false, error = tostring(err):sub(1, 300) }) end
+		return json.encode(result)
+	end
+
 	-- Jewels: a socket away from the tree costs passive points, so it is tried together with the path to it
 	local JEWEL_MAX_POINTS, JEWEL_MAX_NEW_SOCKETS = 8, 6
 	-- The best other passive is only searched for this many points: further out there are too many

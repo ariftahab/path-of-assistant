@@ -89,6 +89,7 @@ import { SUPPORT_URL, checkForUpdates, registerAutoUpdateOnClose } from "@/lib/s
 import MarkdownRenderer from "./MarkdownRenderer";
 import { DRAG_MIME } from "./MobalyticsPanel";
 import PassiveRespecPanel, { PassivePlanDetails, PassivePlanSummary } from "./PassiveRespecPanel";
+import EndgameTreeView, { type EndgameTreeName } from "./EndgameTreeView";
 import PassiveTreeCanvas from "./PassiveTreeCanvas";
 import SkillsGrid from "./SkillsGrid";
 import { resourceWarnings } from "@/lib/resourceWarnings";
@@ -425,6 +426,7 @@ export default function ChatInterface() {
   const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>("equipment");
   const [loadedLayout, setLoadedLayout] = useState<{ key: string; data: TreeLayoutData } | null>(null);
   const [hoveredPassive, setHoveredPassive] = useState<PassiveNodeHighlight | null>(null);
+  const [treeView, setTreeView] = useState<"character" | EndgameTreeName>("character");
   const passiveRespec = usePassiveRespec(activeSessionId);
   const [pinnedPassive, setPinnedPassive] = useState<PassiveNodeHighlight | null>(null);
 
@@ -1464,6 +1466,7 @@ export default function ChatInterface() {
     );
     setHoveredPassive(null);
     setBuildStageOpen(true);
+    setTreeView("character");
     setWorkspaceTab("tree");
   }, []);
 
@@ -1496,6 +1499,7 @@ export default function ChatInterface() {
     (plan: PassivePlan) => {
       handleClearPassiveHighlight();
       showPassivePlan(plan);
+      setTreeView("character");
       setWorkspaceTab("tree");
     },
     [handleClearPassiveHighlight, showPassivePlan]
@@ -1854,6 +1858,27 @@ export default function ChatInterface() {
           >
             {workspaceTab === "tree" ? (
               <div className="space-y-3">
+                <div className="flex flex-wrap gap-1.5">
+                  {(["character", "atlas", "genesis"] as const).map((view) => (
+                    <button
+                      key={view}
+                      type="button"
+                      aria-pressed={treeView === view}
+                      onClick={() => setTreeView(view)}
+                      className={`rounded px-2.5 py-1 text-xs font-medium transition ${
+                        treeView === view
+                          ? "border border-[#7a5828] bg-[#1e130b] text-[#f3dca4]"
+                          : "border border-transparent text-[#9c8985] hover:text-[#f3e9dc]"
+                      }`}
+                    >
+                      {t(view === "character" ? "et.character" : `et.${view}`)}
+                    </button>
+                  ))}
+                </div>
+                {treeView !== "character" ? (
+                  <EndgameTreeView tree={treeView} onAskAI={(prompt) => sendMessage(prompt)} askAIDisabled={isStreaming} />
+                ) : (
+                  <>
                 <PassiveRespecPanel
                   respec={passiveRespec}
                   activeWeaponSet={activeVariant?.passives?.active_weapon_set || 1}
@@ -1873,6 +1898,8 @@ export default function ChatInterface() {
                   plan={passivePlan}
                 />
                 {passivePlan && <PassivePlanDetails plan={passivePlan} />}
+                  </>
+                )}
                 <div className="flex justify-center pb-2 pt-1">
                   <a
                     href={SUPPORT_URL}

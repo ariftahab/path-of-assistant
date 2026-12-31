@@ -42,6 +42,7 @@ from app.cli_models import list_cli_models
 from app.cli_path import find_cli
 from app.cli_quota import cli_quota
 from app.config import CliProvider, get_settings
+from app.endgame_check import check_endgame_item
 from app.item_compare import (
     SLOT_LABELS,
     active_weapon_slot,
@@ -494,6 +495,28 @@ async def gem_details_endpoint(req: GemDetailsRequest):
         }
 
     return {"gems": out}
+
+
+@app.get("/api/endgame-trees")
+async def endgame_trees_endpoint(lang: str = "en"):
+    """The Atlas trees and the Genesis Tree to draw, with the points the player ticked."""
+    from app.endgame_trees import tree_map
+
+    return await asyncio.to_thread(tree_map, lang)
+
+
+class EndgameTreeProgress(BaseModel):
+    taken: list[int] = Field(default_factory=list, max_length=200)
+    points: int | None = Field(default=None, ge=0, le=200)
+
+
+@app.put("/api/endgame-trees/{tree}/{branch}")
+async def save_endgame_tree_endpoint(tree: str, branch: str, req: EndgameTreeProgress):
+    from app.endgame_trees import BRANCHES, save_progress
+
+    if branch not in BRANCHES.get(tree, {}):
+        raise HTTPException(status_code=404, detail="Unknown tree or branch.")
+    return save_progress(tree, branch, req.taken, req.points)
 
 
 @app.get("/api/passive-tree/layout")
@@ -1616,7 +1639,7 @@ async def _translate_for_chat(item_text: str) -> dict[str, Any] | None:
 
     After CHAT_TRANSLATION_WAIT_S the translation goes on in the background and the card shows it later.
     """
-    if is_english_item(item_text) or _recent_translation_failure(item_text):
+    if is_english_item(item_text) or _recent_translation_failure(item_text) or check_endgame_item(item_text, None):
         return None
     offline = translate_item_offline(item_text)
     if offline.get("ok") or offline.get("cli_can_help") is False:
@@ -1640,7 +1663,7 @@ async def _judge_items_for_chat(item_texts: list[str]) -> list[dict]:
         except (HTTPException, ValidationError) as exc:
             logger.info("Pasted item was not judged: %s", exc)
             continue
-        if comparison.get("item_value"):
+        if comparison.get("item_value") or comparison.get("endgame"):
             cards.append({"raw_text": text, "comparison": comparison, "other_slots": []})
     return cards
 
@@ -1701,6 +1724,9 @@ async def _compare_items_for_chat(session_id: str, item_texts: list[str]) -> lis
                 finish=len(cards) < MAX_CHAT_FINISHED,
             )
             comparison = first["comparison"]
+            if comparison.get("endgame"):
+                cards.append({"raw_text": text, "comparison": comparison, "other_slots": []})
+                continue
             if not comparison.get("matched_slot"):
                 continue  # a gem, currency...: nothing to swap
             others = [
@@ -1739,6 +1765,14 @@ async def _compare_item(
         raise HTTPException(status_code=404, detail="That session does not exist.")
     active_session = None if req.without_build else _resolve_active_overlay_session(req.session_id)
     loaded_build = active_session.get("loaded_build") if active_session else None
+    if endgame := check_endgame_item(req.raw_text, loaded_build):
+        # A waystone, tablet, trial or boss key: judged from its text, without PoB2 and without the AI CLI
+        endgame["session_id"] = active_session["id"] if active_session else None
+        if publish:
+            overlay_hub.record_comparison(
+                req.raw_text, endgame, source=req.source, meta={"session_id": endgame["session_id"]}
+            )
+        return {"session_id": endgame["session_id"], "comparison": endgame}
     # Exact character stats from the user's own PoB2 install; ``reason`` says why there are none
     pob_calc = None
     build_xml = None

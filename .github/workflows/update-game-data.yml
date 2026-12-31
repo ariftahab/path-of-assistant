@@ -52,6 +52,11 @@ jobs:
         continue-on-error: true
         run: python -m scripts.update_translations
 
+      - name: Atlas and Genesis trees
+        id: trees
+        continue-on-error: true
+        run: python -m scripts.update_endgame_trees
+
       - name: Look for changes
         id: changes
         run: |
@@ -105,7 +110,7 @@ jobs:
           fi
 
       - name: Report a source that failed
-        if: steps.pob2.outcome == 'failure' || steps.translations.outcome == 'failure'
+        if: steps.pob2.outcome == 'failure' || steps.translations.outcome == 'failure' || steps.trees.outcome == 'failure'
         run: |
-          echo "::error::Path of Building 2: ${{ steps.pob2.outcome }}, translations: ${{ steps.translations.outcome }}"
+          echo "::error::Path of Building 2: ${{ steps.pob2.outcome }}, translations: ${{ steps.translations.outcome }}, trees: ${{ steps.trees.outcome }}"
           exit 1

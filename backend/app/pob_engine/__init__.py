@@ -590,6 +590,22 @@ class PobEngine:
             return None
         return [r if isinstance(r, dict) else None for r in results]
 
+    def try_instils(self, build_xml: str, budget_s: float) -> dict[str, Any] | None:
+        """PoB2's stats with each notable the amulet could allocate (``poa_instils``); the build stays as it is.
+
+        ``base`` is the build as worn, ``bare`` the same without the notable that is instilled now.
+        """
+        if not build_xml or not self.available():
+            return None
+        payload = {"op": "instils", "budget_ms": int(budget_s * 1000)}
+        out = self._run_item_op(build_xml, payload, budget_s + TREE_TIMEOUT_S, "try notables with")
+        if out:
+            # An empty Lua table has no type of its own: json.encode writes {}
+            out["amulet"]["instilled"] = list(out["amulet"].get("instilled") or [])
+            for node in out["nodes"]:
+                node["not_calculated"] = list(node.get("not_calculated") or [])
+        return out
+
     def apply_tree(
         self, build_xml: str, add: list[dict[str, Any]], remove: list[int], other_sets: list[int]
     ) -> dict[str, Any] | None:

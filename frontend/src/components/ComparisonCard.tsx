@@ -4,6 +4,7 @@ import { AlertTriangle, CheckCircle2, Loader2, Shield, Sparkles, Trash2 } from "
 import { OverlayComparisonResult } from "@/lib/api";
 import { useI18n, useLocalizedGameTexts } from "@/lib/i18n";
 import { type MessageKey, statLabel } from "@/lib/translate";
+import EndgameCard from "./EndgameCard";
 import { RuneSocketPip } from "./ItemHoverCard";
 import ItemValueSection from "./ItemValueSection";
 import JewelSocketList from "./JewelSocketList";
@@ -124,6 +125,18 @@ export default function ComparisonCard({
     Boolean(comparison.session_id) &&
     Boolean(comparison.matched_slot) &&
     character?.slot === comparison.matched_slot;
+
+  if (comparison.endgame) {
+    return (
+      <EndgameCard
+        comparison={comparison}
+        report={comparison.endgame}
+        onClear={onClear}
+        onAskAI={onAskAI}
+        askAIDisabled={askAIDisabled}
+      />
+    );
+  }
 
   return (
     <div className="space-y-2.5">
