@@ -120,6 +120,7 @@ DATA = {
                 {"type": "Arced Blade", "text": "Hiltless Arced Blade", "name": "Hiltless", "flags": {"unique": True}},
                 {"type": "Runeforged Arced Blade", "text": "Hiltless Runeforged Arced Blade", "name": "Hiltless", "flags": {"unique": True}},
                 {"type": "Corroded Blade", "text": "Corroded Blade"},
+                {"type": "Greatsword", "text": "Greatsword"},
             ],
         },
         {
@@ -207,6 +208,27 @@ def test_resolve_category_and_items():
         "kind": "unique", "name": "Greentusk", "types": ["Sanctuary Sword"],
     }
     assert resolve_item_name("Corroded Blade", DATA["items"]) == {"kind": "base", "type": "Corroded Blade"}
+
+
+@pytest.mark.parametrize("spec", [
+    {"category": "Greatsword"}, {"category": "Great Swords"}, {"item_name": "Greatswords"},
+    {"category": "Two-Handed Sword", "base_type": "great sword"}, {"category": "Greatsword", "base_type": "Greatsword"},
+])
+def test_a_base_type_is_searched_as_that_base_however_it_is_written(spec):
+    """'Greatsword' is one base among the two-handed swords: searching the whole class lost it without a word."""
+    out = build_trade_query({**spec, "rarity": "rare"}, DATA)
+    assert out["query"]["query"]["type"] == "Greatsword"
+    assert not out.get("unresolved")
+
+
+def test_a_base_type_given_as_the_category_is_told_and_an_official_category_stays_one():
+    out = build_trade_query({"category": "Greatswords"}, DATA)
+    assert any("base type 'Greatsword' is searched" in w for w in out["warnings"])
+    ring = build_trade_query({"category": "Ring"}, DATA)["query"]["query"]
+    assert "type" not in ring and ring["filters"]["type_filters"]["filters"]["category"] == {"option": "accessory.ring"}
+    # A category that names another base than the one asked for is reported, never swapped in.
+    clash = build_trade_query({"base_type": "Corroded Blade", "category": "Greatsword"}, DATA)
+    assert clash["query"]["query"]["type"] == "Corroded Blade" and clash["unresolved"] == ["category: Greatsword"]
 
 
 def test_default_league_skips_hardcore_and_standard():

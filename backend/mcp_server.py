@@ -942,7 +942,7 @@ def _trade_tool(name: str, title: str, description: str, runner: Any, *, weighte
     async def tool(
         category: Annotated[
             str | None,
-            Field(description="Item category, e.g. 'Two-Handed Sword', 'One-Handed Sword', 'bow', 'ring', 'amulet', 'boots', 'Body Armour', 'charm', 'jewel', or a trade id like 'weapon.twosword'."),
+            Field(description="Item category, e.g. 'Two-Handed Sword', 'One-Handed Sword', 'bow', 'ring', 'amulet', 'boots', 'Body Armour', 'charm', 'jewel', or a trade id like 'weapon.twosword'. One base type such as 'Greatsword' goes in `base_type`."),
         ] = None,
         rarity: Annotated[
             Literal["normal", "magic", "rare", "unique", "nonunique"] | None,

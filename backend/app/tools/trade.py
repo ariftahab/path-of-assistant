@@ -59,12 +59,12 @@ DATA_TTL_SECONDS = 6 * 60 * 60
 DATA_RETRY_SECONDS = 5 * 60
 DATA_CACHE_PATH = Path(__file__).resolve().parents[2] / "data" / "trade_data_cache.json"
 
-# Friendly aliases on top of the official category labels from /data/filters.
+# Friendly aliases on top of the official category labels from /data/filters. Never the name of a base
+# type ('Greatsword'): the search would silently widen from that base to its whole class.
 CATEGORY_ALIASES = {
     "2h sword": "weapon.twosword",
     "two handed sword": "weapon.twosword",
     "two-handed sword": "weapon.twosword",
-    "greatsword": "weapon.twosword",
     "1h sword": "weapon.onesword",
     "one handed sword": "weapon.onesword",
     "one-handed sword": "weapon.onesword",
@@ -699,8 +699,16 @@ def resolve_category(category: str, filters_data: list[dict[str, Any]]) -> str |
 
 
 def resolve_item_name(name: str, items_data: list[dict[str, Any]]) -> dict[str, Any]:
-    """Look up a unique name ('Greentusk') or base type ('Corroded Blade') in trade item data."""
+    """Look up a unique name ('Greentusk') or base type ('Corroded Blade') in trade item data.
+
+    A base type is also found by its plural or other spacing: 'Great Swords' is 'Greatsword'.
+    """
+    def key(text: str) -> str:
+        return re.sub(r"[\W_]", "", text.lower())
+
     wanted = (name or "").strip().lower()
+    loose = {key(wanted), key(wanted).removesuffix("s")} - {""}
+    close: list[str] = []
     uniques: list[dict[str, Any]] = []
     bases: list[str] = []
     for group in items_data or []:
@@ -709,6 +717,9 @@ def resolve_item_name(name: str, items_data: list[dict[str, Any]]) -> dict[str, 
                 uniques.append({"name": entry["name"], "type": entry.get("type", "")})
             elif not entry.get("name") and str(entry.get("type", "")).lower() == wanted:
                 bases.append(entry["type"])
+            elif not entry.get("name") and key(str(entry.get("type", ""))) in loose:
+                close.append(entry["type"])
+    bases = bases or close
     if uniques:
         return {"kind": "unique", "name": uniques[0]["name"], "types": [u["type"] for u in uniques]}
     if bases:
@@ -1002,8 +1013,14 @@ def build_trade_query(spec: dict[str, Any], data: dict[str, Any]) -> dict[str, A
             cat = resolve_category(english, data.get("filters", [])) if english else None
             if cat:
                 translations.append({"from": category, "to": english})
+        # Not a class of the trade site, but maybe one base type of it: 'Greatsword'.
+        base = {} if cat else find_item(category)
         if cat:
             put("type_filters", "category", {"option": cat})
+        elif base.get("kind") == "base" and query.get("type", base["type"]) == base["type"]:
+            if "type" not in query:
+                warnings.append(f"Only the base type '{base['type']}' is searched, not every item of its class.")
+            query["type"] = base["type"]
         else:
             warnings.append(f"Unknown item category '{category}'; ignored.")
             unresolved.append(f"category: {category}")

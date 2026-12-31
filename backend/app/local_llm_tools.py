@@ -577,7 +577,8 @@ _TRADE_PROPERTIES: dict[str, Any] = {
     **dict.fromkeys(_TRADE_KEYS, _TEXT),
     "category": {**_TEXT, "description": 'Item class in English, e.g. "Two-Handed Sword", "Bow", "Gloves", "Ring".'},
     "rarity": {**_TEXT, "description": '"rare", "unique" or "magic".'},
-    "name": {**_TEXT, "description": "Exact name of a unique or a base type. Leave it out for a rare item."},
+    "name": {**_TEXT, "description": 'Exact name of a unique, or of the base type when the player wants only that base: '
+        '"Greatsword", "Gothic Sword". Never the own name of a rare item.'},
     "stats": {
         **_TEXT_LIST,
         "description": "The 3-4 mods to look for, each worded exactly as on the item or in the guide, with a number a "
