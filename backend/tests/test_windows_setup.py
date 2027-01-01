@@ -96,7 +96,7 @@ function Write-Ok { param($m) Write-Host $m }
 function Write-WarnLine { param($m) Write-Host $m }
 function Update-SessionPath {}
 function Start-Process { param($u) Write-Host "OPENED $u" }
-function Get-Command { param($Name) if ($Name -in ($env:POA_CLIS -split ",")) { return $Name } }
+function Find-AiCli { $found = @{}; $env:POA_CLIS -split "," | Where-Object { $_ } | ForEach-Object { $found[$_] = $_ }; return $found }
 $script:answers = [System.Collections.Queue]@($env:POA_ANSWERS -split ",")
 function Read-Host { if ($script:answers.Count -eq 0) { Write-Host "ASKED TOO OFTEN"; exit 9 }; return $script:answers.Dequeue() }
 $EnvExampleFile = $env:POA_EXAMPLE
@@ -117,7 +117,7 @@ Write-Host "AFTER=[$(Get-ConfiguredProvider)]"
         ("3", "opencode", "opencode", "With a local model no sign-in is needed"),
         ("4,y", "claude", "claude", "may"),
         ("4,,", "claude", "agy", "suspend accounts"),  # Enter does not accept the warning
-        ("2,", "", "agy", "Codex is not installed"),
+        ("2,", "", "agy", "Codex was not found"),
         ("9,2", "codex", "codex", "Please type a number from 1 to 5"),
         ("5,3", "opencode", "opencode", "OPENED https://github.com/ariftahab/path-of-assistant/blob/main/LOCAL-AI-GUIDE.md#"),
         ("5,", "", "agy", "The guide opens in your browser"),
@@ -153,41 +153,53 @@ def test_first_setup_asks_for_the_ai(tmp_path, answers, clis, chosen, said):
     assert "AGY_AUTO_MODEL=gemini-4-hydrogen-medium" in text
 
 
-PATH_HARNESS = r"""
+FIND_HARNESS = r"""
 $ast = [System.Management.Automation.Language.Parser]::ParseFile($env:POA_SETUP, [ref]$null, [ref]$null)
 $fn = $ast.Find({
     param($n)
-    $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq "Update-SessionPath"
+    $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq "Find-AiCli"
 }, $true)
 . ([scriptblock]::Create($fn.Extent.Text))
-Update-SessionPath
-$env:PATH -split ";" | ForEach-Object { Write-Host "DIR=$_" }
+function Write-Log {}
+$BackendDir = Join-Path (Split-Path (Split-Path $env:POA_SETUP)) "backend"
+$found = (Find-AiCli -Python $env:POA_PYTHON -Names "codex", "opencode", "claude")
+[System.IO.File]::WriteAllText($env:POA_RESULT, ($found | ConvertTo-Json -Compress))
 """
 
+WINGET = "AppData/Local/Microsoft/WinGet/Packages"
 
-def test_setup_looks_where_the_cli_installers_put_their_programs(tmp_path):
-    """Claude Code's installer can leave ~/.local/bin off PATH; Setup then said "not installed"."""
-    package = "Anthropic.ClaudeCode_Microsoft.Winget.Source_8wekyb3d8bbwe"
-    local = tmp_path / "AppData" / "Local"
-    roaming = tmp_path / "AppData" / "Roaming"
-    folders = [
-        tmp_path / ".local" / "bin",
-        tmp_path / ".opencode" / "bin",
-        roaming / "npm",
-        local / "Microsoft" / "WinGet" / "Packages" / package,
-    ]
-    for folder in folders:
-        folder.mkdir(parents=True)
-    script = tmp_path / "path.ps1"
-    script.write_text(PATH_HARNESS)
+
+@pytest.mark.parametrize(
+    ("installed", "found"),
+    [
+        ("AppData/Local/Programs/OpenAI/Codex/bin/codex.exe", "codex"),
+        (f"{WINGET}/OpenAI.Codex_Microsoft.Winget.Source_8wekyb3d8bbwe/codex-x86_64-pc-windows-msvc.exe", "codex"),
+        (".local/bin/claude.exe", "claude"),
+        (f"{WINGET}/Anthropic.ClaudeCode_Microsoft.Winget.Source_8wekyb3d8bbwe/claude.exe", "claude"),
+        ("AppData/Roaming/npm/opencode.cmd", "opencode"),
+    ],
+)
+def test_setup_finds_a_cli_where_its_installer_puts_it(tmp_path, installed, found):
+    """A CLI that works in the user's terminal was "not installed" in Setup."""
+    home = tmp_path / "Bülbül"
+    exe = home / installed
+    result = tmp_path / "found.json"
+    exe.parent.mkdir(parents=True)
+    exe.write_bytes(b"")
+    script = tmp_path / "find.ps1"
+    script.write_text(FIND_HARNESS)
+    system = Path(os.environ["SYSTEMROOT"]) / "System32"
     proc = subprocess.run(
         ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)],
         env={
             **os.environ,
-            "USERPROFILE": str(tmp_path),
-            "APPDATA": str(roaming),
-            "LOCALAPPDATA": str(local),
+            "PATH": f"{system};{system / 'WindowsPowerShell' / 'v1.0'}",
+            "USERPROFILE": str(home),
+            "APPDATA": str(home / "AppData" / "Roaming"),
+            "LOCALAPPDATA": str(home / "AppData" / "Local"),
             "POA_SETUP": str(SETUP_PS1),
+            "POA_RESULT": str(result),
+            "POA_PYTHON": sys.executable,
         },
         capture_output=True,
         text=True,
@@ -195,6 +207,7 @@ def test_setup_looks_where_the_cli_installers_put_their_programs(tmp_path):
         timeout=60,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
-    lines = proc.stdout.splitlines()
-    missing = [str(folder) for folder in folders if f"DIR={folder}" not in lines]
-    assert not missing, proc.stdout + proc.stderr
+    assert result.exists(), proc.stdout + proc.stderr
+    command = json.loads(result.read_text(encoding="utf-8")).get(found, "")
+    # A name alone: the PC that runs the test has this CLI on its own PATH
+    assert command in (found, f'& "{exe}"') or command.lower() == f'& "{exe}"'.lower()

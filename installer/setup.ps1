@@ -92,13 +92,7 @@ function Update-SessionPath {
         (Join-Path $env:LOCALAPPDATA "Programs\Python\Python312"),
         (Join-Path $env:LOCALAPPDATA "Programs\Python\Python312\Scripts"),
         (Join-Path $env:LOCALAPPDATA "Programs\Python\Python311"),
-        (Join-Path $env:LOCALAPPDATA "Programs\Python\Python311\Scripts"),
-        # The AI CLIs' own installers can leave their folder off PATH. Keep in step with backend/app/cli_path.py
-        (Join-Path $env:USERPROFILE ".local\bin"),
-        (Join-Path $env:USERPROFILE ".antigravity\bin"),
-        (Join-Path $env:USERPROFILE ".opencode\bin"),
-        (Join-Path $env:USERPROFILE ".cargo\bin"),
-        (Join-Path $env:APPDATA "npm")
+        (Join-Path $env:LOCALAPPDATA "Programs\Python\Python311\Scripts")
     )
     $wgPkgs = Join-Path $env:LOCALAPPDATA "Microsoft\WinGet\Packages"
     if (Test-Path $wgPkgs) {
@@ -106,9 +100,6 @@ function Update-SessionPath {
             Sort-Object LastWriteTime -Descending |
             Select-Object -ExpandProperty FullName
         if ($agyDirs) { $extra += $agyDirs }
-        $claudeDirs = Get-ChildItem -Path $wgPkgs -Directory -Filter "Anthropic.ClaudeCode*" -ErrorAction SilentlyContinue |
-            Select-Object -ExpandProperty FullName
-        if ($claudeDirs) { $extra += $claudeDirs }
     }
     $parts = @($userPath, $machinePath) + $extra + @($env:PATH) |
         Where-Object { $_ } |
@@ -271,21 +262,40 @@ function Get-ConfiguredProvider {
     return "agy"
 }
 
+function Find-AiCli {
+    # The app's own search, so that Setup and the app always agree on what is installed.
+    # Returns the command that starts each CLI found, by name.
+    param([string]$Python, [string[]]$Names)
+    $encoding = [Console]::OutputEncoding
+    try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch {}
+    $lines = @(& $Python -I (Join-Path $BackendDir "app\cli_path.py") @Names 2>$null)
+    Write-Log "AI CLIs found: $($lines -join ', ') (exit code $LASTEXITCODE)"
+    try { [Console]::OutputEncoding = $encoding } catch {}
+    $found = @{}
+    foreach ($line in $lines) {
+        $name, $command = "$line" -split "`t", 2
+        if ($command) { $found[$name] = $command }
+    }
+    return $found
+}
+
 function Select-AiProvider {
+    param([string]$Python)
     # The other tools are used as they are on this PC: Setup installs and signs in to Antigravity only
     $others = @{
-        "2" = @{ Id = "codex"; Name = "Codex"; Install = "https://developers.openai.com/codex/cli"; SignIn = "codex login" }
-        "3" = @{ Id = "opencode"; Name = "OpenCode"; Install = "https://opencode.ai/docs/"; SignIn = "opencode auth login" }
-        "4" = @{ Id = "claude"; Name = "Claude Code"; Install = "https://code.claude.com/docs/en/setup"; SignIn = "claude" }
+        "2" = @{ Id = "codex"; Name = "Codex"; Install = "https://developers.openai.com/codex/cli"; SignIn = " login" }
+        "3" = @{ Id = "opencode"; Name = "OpenCode"; Install = "https://opencode.ai/docs/"; SignIn = " auth login" }
+        "4" = @{ Id = "claude"; Name = "Claude Code"; Install = "https://code.claude.com/docs/en/setup"; SignIn = "" }
     }
     $guide = "https://github.com/ariftahab/path-of-assistant/blob/main/LOCAL-AI-GUIDE.md"
     $guideFile = Join-Path $RootDir "LOCAL-AI-GUIDE.md"
     while ($true) {
         Update-SessionPath
+        Write-Info "Looking for the AI tools on this PC..."
+        $installed = Find-AiCli -Python $Python -Names @($others.Values | ForEach-Object { $_.Id })
         $state = @{}
         foreach ($key in $others.Keys) {
-            $found = Get-Command $others[$key].Id -CommandType Application, ExternalScript -ErrorAction SilentlyContinue
-            $state[$key] = if ($found) { "found on this PC" } else { "not installed" }
+            $state[$key] = if ($installed[$others[$key].Id]) { "found on this PC" } else { "not found" }
         }
         Write-Host ""
         Write-Host "  Which AI should answer your questions?" -ForegroundColor Cyan
@@ -310,8 +320,8 @@ function Select-AiProvider {
             Write-WarnLine "Please type a number from 1 to 5."
             continue
         }
-        if ($state[$answer] -eq "not installed") {
-            Write-WarnLine "$($choice.Name) is not installed. Install it from $($choice.Install) and choose it again, or press Enter for Antigravity."
+        if ($state[$answer] -eq "not found") {
+            Write-WarnLine "$($choice.Name) was not found. It must be installed on Windows itself, not in WSL. Install it from $($choice.Install) and choose it again, or press Enter for Antigravity."
             continue
         }
         if ($choice.Id -eq "claude") {
@@ -320,7 +330,7 @@ function Select-AiProvider {
             Write-Host "  suspend accounts. An Anthropic API key in Claude Code is the safe way." -ForegroundColor Yellow
             if ((Read-Host "  Use Claude Code anyway? [y/N]") -notmatch '^\s*[yY]') { continue }
         }
-        Write-Info "If you are not signed in to $($choice.Name) yet, run '$($choice.SignIn)' in a terminal."
+        Write-Info "If you are not signed in to $($choice.Name) yet, run this in PowerShell: $($installed[$choice.Id])$($choice.SignIn)"
         if ($choice.Id -eq "opencode") { Write-Info "With a local model no sign-in is needed." }
         return $choice.Id
     }
@@ -407,8 +417,9 @@ if (-not $venvHealthy) {
 Write-Step "2/5" "Choosing the AI..."
 $provider = Get-ConfiguredProvider
 $mayAsk = -not $provider -and -not $NoPause
+$pythonExe = if ($venvHealthy) { $VenvPython } else { $pythonInfo.Path }
 if ($mayAsk) {
-    $provider = Select-AiProvider
+    $provider = Select-AiProvider -Python $pythonExe
 } elseif (-not $provider) {
     $provider = "agy"
 }
@@ -422,7 +433,7 @@ while ($provider -eq "agy") {
     }
     if ($mayAsk) {
         Write-WarnLine "Antigravity could not be installed automatically. Install 'App Installer' from the Microsoft Store (or Antigravity CLI from https://antigravity.google/) and press Enter to try again, or choose another AI."
-        $provider = Select-AiProvider
+        $provider = Select-AiProvider -Python $pythonExe
         continue
     }
     Stop-WithError "Antigravity CLI (agy) could not be installed automatically." `

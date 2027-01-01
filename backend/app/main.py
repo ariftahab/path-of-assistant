@@ -11,6 +11,7 @@ import logging
 import re
 import subprocess
 import sys
+import threading
 import time
 import webbrowser
 from contextlib import asynccontextmanager
@@ -39,7 +40,7 @@ from app.maxroll_parser import fetch_and_parse_maxroll_guide, stage_for_level
 from app.cache import cache
 from app.cli_login import SignInError, cancel_sign_in, finish_sign_in, start_sign_in
 from app.cli_models import list_cli_models
-from app.cli_path import find_cli
+from app.cli_path import find_cli, load_shell_dirs
 from app.cli_quota import cli_quota
 from app.config import CliProvider, get_settings
 from app.endgame_check import check_endgame_item
@@ -126,6 +127,7 @@ async def lifespan(_app: FastAPI):
     clear_restart_flag()
     overlay_hub.poll_client_log()
     forget_old_links()
+    threading.Thread(target=load_shell_dirs, daemon=True).start()
     poll_task = asyncio.create_task(_client_log_poll_loop())
     try:
         yield

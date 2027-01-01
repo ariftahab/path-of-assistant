@@ -187,14 +187,24 @@ install_agy() {
     curl -fsSL https://antigravity.google/cli/install.sh | bash >>"$LOG_FILE" 2>&1
 }
 
+# The app's own search, so that Setup and the app always agree on what is installed.
+# Prints each CLI found, a tab and the command that starts it.
+find_ai_clis() {
+    "${PYTHON_EXE:-$VENV_PYTHON}" -I "${BACKEND_DIR}/app/cli_path.py" "$@" 2>/dev/null
+}
+
 # Asks which AI to use and sets PROVIDER. The other tools are used as they are on this computer:
 # Setup installs and signs in to Antigravity only.
 choose_provider() {
-    local answer id name url sign_in
+    local answer id name url sign_in installed
     local guide="https://github.com/ariftahab/path-of-assistant/blob/main/LOCAL-AI-GUIDE.md"
     local guide_file="${ROOT_DIR}/LOCAL-AI-GUIDE.md"
-    cli_state() { if command -v "$1" >/dev/null 2>&1; then echo "found on this computer"; else echo "not installed"; fi; }
+    cli_command() { awk -F '\t' -v id="$1" '$1 == id { print $2 }' <<<"$installed"; }
+    cli_state() { if [ -n "$(cli_command "$1")" ]; then echo "found on this computer"; else echo "not found"; fi; }
     while true; do
+        info_msg "Looking for the AI tools on this computer..."
+        installed="$(find_ai_clis codex opencode claude)"
+        log_msg "AI CLIs found: ${installed//$'\n'/, }"
         echo ""
         echo "  Which AI should answer your questions?"
         echo "    [1] Antigravity   free with a Google account, Setup installs it (recommended)"
@@ -209,9 +219,9 @@ choose_provider() {
         read -r answer || answer=""
         case "$(printf '%s' "$answer" | tr -d '[:space:]')" in
             ""|1) PROVIDER="agy"; return 0 ;;
-            2) id="codex"; name="Codex"; url="https://developers.openai.com/codex/cli"; sign_in="codex login" ;;
-            3) id="opencode"; name="OpenCode"; url="https://opencode.ai/docs/"; sign_in="opencode auth login" ;;
-            4) id="claude"; name="Claude Code"; url="https://code.claude.com/docs/en/setup"; sign_in="claude" ;;
+            2) id="codex"; name="Codex"; url="https://developers.openai.com/codex/cli"; sign_in=" login" ;;
+            3) id="opencode"; name="OpenCode"; url="https://opencode.ai/docs/"; sign_in=" auth login" ;;
+            4) id="claude"; name="Claude Code"; url="https://code.claude.com/docs/en/setup"; sign_in="" ;;
             5)
                 info_msg "The guide opens in your browser. It uses Ollama and OpenCode. When both are ready, choose 3 here."
                 info_msg "Or press Enter now and switch to it later in the app's Settings."
@@ -224,8 +234,8 @@ choose_provider() {
                 ;;
             *) warn_msg "Please type a number from 1 to 5."; continue ;;
         esac
-        if ! command -v "$id" >/dev/null 2>&1; then
-            warn_msg "${name} is not installed. Install it from ${url} and choose it again, or press Enter for Antigravity."
+        if [ -z "$(cli_command "$id")" ]; then
+            warn_msg "${name} was not found. Install it from ${url} and choose it again, or press Enter for Antigravity."
             continue
         fi
         if [ "$id" = "claude" ]; then
@@ -236,7 +246,7 @@ choose_provider() {
             read -r answer || answer=""
             [[ "$answer" =~ ^[[:space:]]*[yY] ]] || continue
         fi
-        info_msg "If you are not signed in to ${name} yet, run '${sign_in}' in a terminal."
+        info_msg "If you are not signed in to ${name} yet, run this in a terminal: $(cli_command "$id")${sign_in}"
         if [ "$id" = "opencode" ]; then info_msg "With a local model no sign-in is needed."; fi
         PROVIDER="$id"
         return 0

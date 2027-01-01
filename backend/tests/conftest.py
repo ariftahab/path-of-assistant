@@ -10,6 +10,14 @@ def _no_usage_in_real_db(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_shells(monkeypatch):
+    """A test that starts the server must not run the user's own shell profile."""
+    from app import main
+
+    monkeypatch.setattr(main, "load_shell_dirs", lambda: None)
+
+
+@pytest.fixture(autouse=True)
 def _no_real_pob2_engine(monkeypatch):
     """Keep unit tests from booting the user's real Path of Building 2 install.
 
