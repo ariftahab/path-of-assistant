@@ -47,6 +47,18 @@ def _no_real_pob2_engine(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_league_info(monkeypatch, tmp_path):
+    """Neither the league dates on this PC nor a download of them."""
+    from app import league_info
+
+    async def offline():
+        raise OSError("no network in tests")
+
+    monkeypatch.setattr(league_info, "INFO_PATH", tmp_path / "league_info.json")
+    monkeypatch.setattr(league_info, "_download", offline)
+
+
+@pytest.fixture(autouse=True)
 def _shipped_game_data(monkeypatch):
     """Tests read the tree and weapon bases in data/, not those of the PoB2 on this PC."""
     from app import pob_data

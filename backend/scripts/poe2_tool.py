@@ -23,6 +23,8 @@ Usage (from backend/):
   python scripts/poe2_tool.py endgame-tree --tree atlas|genesis [--branch <branch>] [--want "<passive or effect>" ...] [--points N]
       Atlas trees and the Genesis Tree: the branches, the notables of one, or the cheapest connected points for the wishes,
       from the points the player ticked on the app's map.
+  python scripts/poe2_tool.py current-guides [--class "<class or ascendancy>"]
+      Maxroll's build guides that were updated for the current league, with their dates; older ones are left out.
   python scripts/poe2_tool.py waystone-search --id <build id> [--language en|tr|de|...]
       Text for the stash's search box that hides the waystones with mods too dangerous for the build.
   python scripts/poe2_tool.py pob-build --id <build id> [--section Items|Skills|Tree|Config|Build|...]
@@ -82,6 +84,7 @@ from app.passive_respec import GOALS, MAX_POINTS, MODES
 from app.tools.equip_compared import equip_last_compared
 from app.tools.passive_respec_tool import respec_for_build, respec_for_session, stored_build_xml
 from app.app_settings import UiLanguage, ui_language
+from app.current_guides import current_guides
 from app.endgame_trees import BRANCHES, plan_for_player
 from app.instil_advice import instil_advice
 from app.rune_advice import rune_advice, try_runes
@@ -133,6 +136,9 @@ def split_node_ids(raw: str | None) -> list[str]:
 
 
 def main() -> None:
+    # A Windows code page lacks characters of the wiki, and the whole result was lost with an error
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description="PoE 2 deterministic data & graph tools")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
@@ -204,6 +210,8 @@ def main() -> None:
     p_et.add_argument("--branch", help="; ".join(f"{t}: {', '.join(b)}" for t, b in BRANCHES.items()))
     p_et.add_argument("--want", dest="wants", action="append", default=[], help="Name of a passive or words of its effect, repeatable")
     p_et.add_argument("--points", type=int, help="Points left for this branch; without it those saved on the app's map")
+    p_cg = sub.add_parser("current-guides", help="Build guides updated for the current league")
+    p_cg.add_argument("--class", dest="class_name", help="Class or ascendancy; without it the titles per class")
     p_ws = sub.add_parser("waystone-search", help="Stash search text that hides the waystones too dangerous for the build")
     p_ws.add_argument("--id", required=True, help="PoB2 build id from the loaded build context")
     p_ws.add_argument("--language", choices=get_args(UiLanguage), help="Language of the GAME client, else the app's")
@@ -403,6 +411,8 @@ def main() -> None:
                 pob_engine.shutdown()
     elif args.cmd == "endgame-tree":
         out = plan_for_player(args.tree, args.branch, args.wants, args.points)
+    elif args.cmd == "current-guides":
+        out = asyncio.run(current_guides(args.class_name))
     elif args.cmd == "waystone-search":
         out = stored_build_xml(args.id)
         if isinstance(out, str):

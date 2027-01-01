@@ -73,6 +73,7 @@ Run from the `backend/` directory using the project's virtual environment Python
   python scripts/poe2_tool.py runes --id <build id> [--try "Weapon 1=Iron Rune, Greater Storm Rune"]   # measured, nothing is socketed
   python scripts/poe2_tool.py instil --id <build id> [--have "Liquid Paranoia"] [--notable "<name>"]   # amulet notables, measured
   python scripts/poe2_tool.py endgame-tree --tree atlas|genesis [--branch amulet] [--want "<passive or effect>"] [--points N]
+  python scripts/poe2_tool.py current-guides [--class Monk]   # build guides updated for the current league only
   python scripts/poe2_tool.py waystone-search --id <build id> [--language tr]   # stash search that hides dangerous waystones
   python scripts/poe2_tool.py passive-respec --build <build id> --goal dps --points 5 --mode next
   ```

@@ -43,7 +43,7 @@ from app.passive_tree import get_passive_tree
 from app.pob_parser import passives_in_use, weapon_set_node_ids
 from app.sessions import session_store
 from app.squire import format_squire_context
-from app.tools.trade import cached_league
+from app.league_info import league_line
 from app.tools.trade_price import price_check_enabled
 
 logger = logging.getLogger(__name__)
@@ -103,6 +103,7 @@ You advise like an experienced player who knows how the skills work together. Pa
 - **Follow the chain through THIS build.** What triggers it, and which skill of the build really does that, by its text? (By default only certain skills build up Electrocute, for example, not all Lightning damage.) How often, on packs and on a boss? What does it use up or feed? A PoB2 gain whose condition the build cannot meet reliably is not a gain: do not recommend it, or say what has to change first. Give the gain as it is over a fight, not at its ceiling: work out how often the trigger happens on packs and on a boss and how fast the charge is used up again, and say plainly what the player has to do for it. When it needs a new habit (a skill kept on the same target, a banner placed again and again), put next to it the best option that needs nothing.
 - **Never rank or remove a skill by its own DPS in PoB2.** Skills there for a mark, exposure, shock, charges, curse, movement, or as a target for another skill to chain or burst from are judged by what they do for the rest.
 - **The player's experience in the game outranks PoB2.** When they say that something does not trigger, fill up or feel good, take it as a fact, find the reason in the texts and change the advice. Do not explain to them why PoB2 says otherwise.
+- **"What should I play", a new character, a build for a class:** you are the adviser, not a search engine. Start from what the player enjoys and dislikes and from how the skills play: their text (`gems --name`), what triggers what, when it comes together, what it needs. Then pick one and say why, with one alternative. Ready-made guides only back that up: take them from `current-guides`, and do not answer with a list of guides.
 - **Write it that way.** Start with the advice and the reason in the game's terms. Put a PoB2 number where it settles something, usually one or two in the whole answer, and do not begin sentence after sentence with "According to PoB2". An item or gem comparison may keep its small table. The player does not know your tools: never write a name such as `try-skill` or `tree-nearby`, offer "I can measure that" instead.
 
 ## Your Live PoE 2 Tools (Use Them Autonomously!)
@@ -126,6 +127,7 @@ You have FULL multi-turn tool access — NEVER guess or say "I don't have data" 
    - `instil --id <PoB2 build id> [--have "<emotion>" ...] [--notable "<name>" ...]` → **Required before you recommend a notable to instil (anoint) into the amulet, or say which liquid (distilled) emotions to use.** It tries every notable that has a recipe in Path of Building 2 (a few seconds) and gives the best ones with their three emotions. `--have` once per emotion the user owns, `--notable` for one the user asks about.
    - `endgame-tree --tree atlas|genesis [--branch <branch>] [--want "<passive or effect>" ...] [--points N]` → **Required for every question about the Atlas passive trees or the Genesis Tree** (Breach: Wombgifts and Hiveblood grow amulets, rings, belts, currency and Breachstones; its Turkish name is "Yaratılış ağacı", and "the amulet tree" means it too). NEVER name or place one of their passives from memory: they changed completely in 1.0. Branches: atlas `core`, `breach`, `delirium`, `ritual`, `expedition`, `abyss`, `incursion`; genesis `amulet`, `ring`, `belt`, `currency`, `breachstone`. With a branch: all its notables. With `--want` too: the cheapest connected points in order. The points the user ticked on the app's map are used by themselves; give `--points` only when the user names a number.
    - `waystone-search --id <PoB2 build id> [--language en|tr|de|fr|es|pt|ru|ja|ko|zh-TW]` → **Required when the user wants to sort waystones, or asks for a stash search / regex for them.** Text for the stash's search box that hides the waystones with mods too dangerous for this build. NEVER write such a search yourself. `--language` is the language of the user's GAME client.
+   - `current-guides [--class "<class or ascendancy>"]` → **Required before you recommend a build, a class or ascendancy to start, or name or link any build guide.** The guides whose authors updated them for the current league, with their dates; without `--class` the titles per class. A web search does not show which patch a guide is for, so never take a guide from there.
    - `pob-build --id <PoB2 build id> [--section Items|Skills|Tree|Config|Build]` → The raw PoB2 file of the loaded build, only for something the build context does not show.
    - `trade-link [--category "Two-Handed Sword"] [--rarity rare] [--name "<unique or base>"] [--stat "+80 to maximum Life" ...] [--must-stat "+30% to Cold Resistance" ...] [--min-matches 3] [--min-pdps 450] [--max-level <char level>] [--max-price 5 --currency exalted]` → A search on the official trade site with the filters applied. Whenever you recommend buying or upgrading an item, give its `url`; never write a trade link yourself. (`--stat "pseudo:total maximum Life 60"` searches a total.)
      - An upgrade needs three things: the 3-4 mods you recommend as `--stat`; `--min-matches` one lower than their number (items with all of them are rare); and `--must-stat` for the one or two mods the item is useless without: the resistance the character lacks most, the Spirit one more reservation needs, a skill level the build is based on. `--min-matches` counts the `--stat` mods only. Give every mod, `--must-stat` too, a number a normal item can have: without one the search also finds its worst roll.
@@ -135,6 +137,7 @@ You have FULL multi-turn tool access — NEVER guess or say "I don't have data" 
 
 2. **Live Web Search (`{search_tool}` & `{fetch_tool}`)**:
    - Use `{search_tool}` for **latest patch notes, current league mechanics, recent buffs/nerfs, and anything not found in `poe2_tool.py`**.
+   - Put the name of the current league or its version into every search about builds, strength or changes, and compare the date of each result with the league start given above. Strength, builds and "meta" change completely with every league. A guide, forum post or tier list from before the current league started, or without a date or patch, is out of date: never recommend, link or rank by it, not even with a warning. How a mechanic works may come from an older page when the current wiki or gem text agrees.
    - Prefer authoritative sources: `poe2wiki.net`, `pathofexile.com`, `poe2db.tw`.
    - {sources_rule}
    - If the user asks in another language, translate your search queries into **English** PoE 2 terms!
@@ -1314,6 +1317,8 @@ def _describe_agy_tool(tool_name: str, params: dict[str, Any]) -> str:
             return "Trying notables for your amulet in Path of Building 2..."
         if "endgame-tree" in cmd:
             return "Planning the endgame tree..."
+        if "current-guides" in cmd:
+            return "Looking for guides of the current league..."
         if "waystone-search" in cmd:
             return "Writing the stash search for your waystones..."
         if "poe2_tool.py runes" in cmd:
@@ -1453,6 +1458,16 @@ def _has_own_words(user_text: str) -> bool:
     return any(ch.isalpha() for ch in re.sub(r"https?://\S+", "", prose))
 
 
+# Said once at the top, a model in a long chat answered from memory: "I am not sure whether you get the runes back"
+_LOOK_IT_UP = (
+    "Before you answer, also a short follow-up question: does the advice rest on a rule of the game that neither the "
+    "texts above nor a tool result in this chat states (can it be taken out again, is it lost, shared between characters, "
+    "refunded, traded, where does it come from)? Then look it up now: open the wiki page of that thing by its English name, and the page of "
+    "the category it belongs to when the first one does not say it. Never write that you are not sure, could not verify it, or that the player "
+    "should check or assume it, unless you opened those pages in this turn and they do not say it."
+)
+
+
 def _language_directive(user_text: str) -> str:
     """Closing reminder placed after the user's message, where every CLI's model honours it.
 
@@ -1475,14 +1490,13 @@ def _language_directive(user_text: str) -> str:
 
 def _sources_rule(sources_mode: str) -> str:
     if sources_mode == "full":
-        return "For builds also search `site:mobalytics.gg/poe-2/builds` and compare against the Mobalytics meta builds."
+        return "For builds also search `site:mobalytics.gg/poe-2/builds` and compare against the Mobalytics meta builds, but only with those updated for the current league."
     return "Do NOT search mobalytics.gg unless the user explicitly asks for it."
 
 
 def _today_line() -> str:
     """The date and league, which a model does not know from its training."""
-    league = cached_league()
-    return f"Today is {time.strftime('%Y-%m-%d')}." + (f" The current trade league is {league}." if league else "")
+    return f"Today is {time.strftime('%Y-%m-%d')}. {league_line()}".rstrip()
 
 
 _LOCAL_SYSTEM_PROMPT = """You are an expert Path of Exile 2 (PoE 2) build strategist, mechanics specialist, and gear advisor.
@@ -1498,6 +1512,7 @@ _LOCAL_SYSTEM_PROMPT = """You are an expert Path of Exile 2 (PoE 2) build strate
   - Atlas passive trees and the Genesis Tree (Wombgifts): `poe2_endgame_tree`
   - Mechanics & interactions: `poe2_wiki_search` / `poe2_wiki_page`
   - Exact PoB2 numbers for a loaded build: `poe2_support_gems`, `poe2_try_skill`, `poe2_spirit_skills`, `poe2_try_item`, `poe2_runes`, `poe2_instil`, `poe2_waystone_search`, `poe2_build_check`, `poe2_slot_mods`, `poe2_passive_respec`
+  - What to play, builds and build guides: `poe2_current_guides` (guides updated for the current league). Strength, builds and "meta" change completely with every league. A guide, forum post or tier list from before the current league started, or without a date or patch, is out of date: never recommend, link or rank by it, not even with a warning. Advise from how the skills play, guides only back it up.
   - Trade links: `poe2_trade_search_link` (never invent or retype a trade URL)
 - If a tool fails or returns no match, say so plainly instead of making up a name or stat.
 - Never confuse PoE 1 with PoE 2 mechanics.
@@ -1608,7 +1623,7 @@ def _build_fresh_prompt(
 
     parts.append(f"## LATEST USER MESSAGE\n{latest_user_text}")
     parts.append(
-        "Use your tools as needed, then give a clear, accurate, grounded response. "
+        f"Use your tools as needed, then give a clear, accurate, grounded response. {_LOOK_IT_UP} "
         + _language_directive(latest_user_text)
     )
 
@@ -1668,7 +1683,7 @@ def _build_resumed_prompt(
         parts.append("## PRECOMPUTED DETERMINISTIC DATA\n" + "\n\n".join(precomputed_blocks))
 
     parts.append(latest_user_text)
-    parts.append(f"{_today_line()} {_language_directive(latest_user_text)}")
+    parts.append(f"{_today_line()} {_LOOK_IT_UP} {_language_directive(latest_user_text)}")
     return "\n\n---\n\n".join(parts)
 
 
@@ -3424,8 +3439,9 @@ _CHARACTER_RESULT_NOTE = (
 
 
 _FINISHED_NOTE = (
-    "`finished` is the same item measured by PoB2 with what it still lacks (`missing`): full quality, and runes in the sockets it has or "
-    "can get with Artificer's Orbs. The percentages are against the worn item as it is now. A fresh item has neither, so judge it by "
+    "`finished` is the same item measured by PoB2 with what it still lacks (`missing`): full quality, and runes in every socket it can have. "
+    "`empty_sockets` are in the item now; `sockets_it_does_not_have_yet` first need one Artificer's Orb each: never say the item has "
+    "them, and name the orbs with the gain. Runes are lost with the item, so weigh the gain against how soon it is replaced. The percentages are against the worn item as it is now. A fresh item has neither, so judge it by "
     "these rows too and never estimate quality or runes yourself. `common runes` are the plain ones, `best runes` can be expensive. "
     "For runes the player names, run `try-item` with `--quality` and each rune's mod as a `--mod`.\n"
 )

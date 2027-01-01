@@ -104,6 +104,7 @@ from app.updater import (
     schedule_update_on_close,
     trigger_restart,
 )
+from app.league_info import keep_league_info_fresh
 from app.short_links import forget_old_links
 from app.weighted_trade import slot_trade_link
 
@@ -130,9 +131,11 @@ async def lifespan(_app: FastAPI):
     forget_old_links()
     threading.Thread(target=load_shell_dirs, daemon=True).start()
     poll_task = asyncio.create_task(_client_log_poll_loop())
+    league_task = asyncio.create_task(keep_league_info_fresh())
     try:
         yield
     finally:
+        league_task.cancel()
         poll_task.cancel()
         try:
             await poll_task

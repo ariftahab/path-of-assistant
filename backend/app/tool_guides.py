@@ -71,6 +71,12 @@ _RULES: dict[str, _Rules] = {
         ("points_available", "`points_available` is what the player has left, from the app's map or `--points`."),
         ("", "Without `points_available` you do not know the player's points: say from which point on the plan is optional, and that the points can be ticked on the map in the app's Passive Tree tab."),
     ),
+    "current-guides": (
+        ("guides", "These guides are for the current league. Choose the one or two that fit what the player wants, by how their main skill plays: read its text before you praise it. Link them with their `updated` date. Being listed says nothing about strength: do not call one the best or meta because of it."),
+        ("guides_by_class", "Titles only: run it again with `--class` for the class you choose, for the links and dates."),
+        ("outdated_left_out", "`outdated_left_out` guides are from before this league: do not look for them and do not mention them."),
+        ("", "When there is no guide that fits, say so and advise from the skills' own texts. Never fall back on an older guide."),
+    ),
     "waystone-search": (
         ("danger", "Give `danger.search` in a code block, exactly as it is, quotes included: it goes into the stash's search box and only waystones WITHOUT those mods stay lit. `caution.search` is the stricter one: it also hides mods that hit a weaker spot of this build, but not those that make a map harder for every build (critical hits, burning ground, less flask charges), because nearly every waystone has one. Never change or shorten a search."),
         ("danger", "Say in a few words which mods it hides (`hides`) and why they hurt this build; `left_out` did not fit. When `danger.search` is empty no mod is that dangerous: say so."),

@@ -22,6 +22,7 @@ from app.pob_engine import pob_engine
 from app.pob_gems import search_gems
 from app.pob_parser import find_local_pob2_builds, parse_pob_xml
 from app.app_settings import UiLanguage, ui_language
+from app.current_guides import current_guides
 from app.endgame_trees import BRANCHES, plan_for_player
 from app.instil_advice import instil_advice
 from app.rune_advice import rune_advice, try_runes
@@ -432,6 +433,15 @@ async def _instil(args: Args) -> Any:
 async def _endgame_tree(args: Args) -> Any:
     points = _limit(args, 0, 100, "points") if args.get("points") is not None else None
     return plan_for_player(str(args.get("tree") or ""), args.get("branch") or None, _texts(args, "wants"), points)
+
+
+@_tool(
+    "poe2_current_guides",
+    "Build guides updated for the current league, with dates. Use it before recommending a build, a class or a guide.",
+    {"class_name": {**_TEXT, "description": "Class or ascendancy, e.g. Monk; without it the titles per class."}},
+)
+async def _current_guides(args: Args) -> Any:
+    return await current_guides(args.get("class_name") or None)
 
 
 @_tool(

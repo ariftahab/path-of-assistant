@@ -1441,7 +1441,7 @@ function poa_finish(argText)
 			end),
 			locked = (item.corrupted or item.sanctified or item.mirrored) and true or nil,
 			quality = item.quality or 0, max_quality = takesQuality and item.base.quality or 0,
-			sockets = sockets, runes = runes, options = options,
+			sockets = sockets, sockets_now = count, runes = runes, options = options,
 		})
 	end
 

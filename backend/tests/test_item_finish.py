@@ -22,7 +22,7 @@ def _option(name, **extra):
 class FakeEngine:
     def __init__(self, **info):
         self.info = {
-            "quality": 0, "max_quality": 20, "runes": [], "sockets": 2, "level": 60, "dps_stat": "CombinedDPS",
+            "quality": 0, "max_quality": 20, "runes": [], "sockets": 2, "sockets_now": 2, "level": 60, "dps_stat": "CombinedDPS",
             "base": {"CombinedDPS": 1000, "TotalEHP": 500},
             "options": [
                 _option("Storm Rune"), _option("Greater Storm Rune"), _option("Iron Rune"), _option("Body Rune"),
@@ -45,7 +45,7 @@ class FakeEngine:
 
 def test_quality_and_runes_are_measured_against_the_worn_item():
     out = finish_item("<x/>", FakeEngine(), "bow", "Weapon 1")
-    assert out["missing"] == {"quality": "0 of 20", "free_sockets": 2}
+    assert out["missing"] == {"quality": "0 of 20", "empty_sockets": 2}
     rows = {r["with"]: r for r in out["results"]}
     assert rows["20% quality"]["dps_after"] == 900 and rows["20% quality"]["dps_pct"] == -10.0
     assert rows["20% quality"]["dps_after_without_barrage"] == 450
@@ -55,9 +55,15 @@ def test_quality_and_runes_are_measured_against_the_worn_item():
     assert rows["20% quality + common runes for survival"]["runes"] == ["Body Rune", "Body Rune"]
 
 
+def test_sockets_an_orb_could_add_are_not_called_empty_sockets():
+    assert finish_item("<x/>", FakeEngine(sockets_now=0), "bow", "Weapon 1")["missing"] == {"quality": "0 of 20", "sockets_it_does_not_have_yet": 2}
+    one = finish_item("<x/>", FakeEngine(sockets_now=1, runes=["Iron Rune"]), "bow", "Weapon 1")
+    assert one["missing"] == {"quality": "0 of 20", "sockets_it_does_not_have_yet": 1}
+
+
 def test_runes_already_in_the_item_stay():
     out = finish_item("<x/>", FakeEngine(quality=20, runes=["Iron Rune", "None"]), "bow", "Weapon 1")
-    assert out["missing"] == {"free_sockets": 1}
+    assert out["missing"] == {"empty_sockets": 1}
     assert all(r["runes"][0] == "Iron Rune" for r in out["results"])
 
 
@@ -131,7 +137,8 @@ def test_real_pob2_finishes_a_bow():
     engine = PobEngine()
     try:
         out = finish_item(XML, engine, BOW, "Weapon 1")
-        assert out["missing"] == {"quality": "0 of 20", "free_sockets": 2}
+        # The pasted bow has no "Sockets:" line: both would have to be added first
+        assert out["missing"] == {"quality": "0 of 20", "sockets_it_does_not_have_yet": 2}
         rows = {r["with"]: r for r in out["results"]}
         # The same numbers as naming quality and rune mods by hand
         by_hand = try_item(XML, engine, base="Heavy Bow", mods=["63% increased Physical Damage"], slot="Weapon 1", quality=20)

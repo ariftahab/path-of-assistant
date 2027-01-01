@@ -302,3 +302,12 @@ def test_every_tool_status_is_translated_in_the_ui():
     labels = re.findall(r'return "([A-Z][^"\n]*\.\.\.)"', source)
     assert labels
     assert [label for label in labels if f'["{label}"' not in messages] == []
+
+
+def test_every_message_ends_with_the_order_to_look_a_rule_up():
+    # "I am not sure whether runes come back" while the wiki says it: a rule only at the top of a long chat was ignored
+    fresh = agent._build_fresh_prompt([{"role": "user", "content": "rün takayım mı"}], "wiki_only")
+    resumed = _build_resumed_prompt("rün takayım mı", context_changed=False, sources_mode="wiki_only")
+    for prompt in (fresh, resumed):
+        after_the_question = prompt.rsplit("rün takayım mı", 1)[1]
+        assert "look it up" in after_the_question and "not sure" in after_the_question

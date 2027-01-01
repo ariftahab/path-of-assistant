@@ -90,6 +90,10 @@ def finish_item(build_xml: str, engine: Any, item_text: str, slot: str) -> dict[
     if not rows:
         return None
     missing: dict[str, Any] = {"quality": f"{quality} of {full}"} if quality < full else {}
-    if free:
-        missing["free_sockets"] = len(free)
+    # Apart: "2 free sockets" was told to a player whose staff had none
+    now = int(info.get("sockets_now") or 0)
+    if empty := sum(1 for i in free if i < now):
+        missing["empty_sockets"] = empty
+    if to_add := len(free) - empty:
+        missing["sockets_it_does_not_have_yet"] = to_add
     return {"missing": missing, "results": rows}
