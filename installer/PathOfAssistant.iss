@@ -26,6 +26,10 @@ AppUpdatesURL=https://github.com/ariftahab/path-of-assistant/releases
 DefaultDirName={localappdata}\PathOfAssistant
 DefaultGroupName=Path of Assistant
 PrivilegesRequired=lowest
+; On by default since Inno Setup 6.7, and passed on to every program Setup starts: setup.ps1 and the app.
+; It hides what lies behind a junction made without admin rights, such as the folder Codex's installer puts
+; codex.exe in. It protects installers that run as administrator, which this one does not.
+RedirectionGuard=no
 DisableWelcomePage=no
 DisableDirPage=auto
 DisableProgramGroupPage=yes
