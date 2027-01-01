@@ -326,6 +326,18 @@ class SessionStore:
             )
         return self.get_session(session_id, include_messages=True, include_build=True)
 
+    def move_to_env(self, session: dict[str, Any], env_key: str) -> None:
+        """Put a session in another build environment; its guide and Squire gear are copied unless that one has some."""
+        owners = (f"env:{env_key}", self._guide_owner(session))
+        with self._connect() as conn:
+            # updated_at stays: the chat list keeps its order
+            conn.execute("UPDATE sessions SET env_key = ? WHERE id = ?", (env_key, session["id"]))
+            conn.execute("INSERT OR IGNORE INTO build_guides SELECT ?, guide_json FROM build_guides WHERE owner = ?", owners)
+            conn.execute(
+                "INSERT OR IGNORE INTO squire_inventories SELECT ?, gear_json FROM squire_inventories WHERE owner = ?",
+                owners,
+            )
+
     def delete_session(self, session_id: str) -> bool:
         with self._connect() as conn:
             cur = conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))

@@ -371,6 +371,67 @@ def test_sync_local_keeps_the_session_when_the_same_character_is_saved_under_ano
     assert _sync(env, sid)["session"]["id"] != sid
 
 
+def test_sync_local_keeps_characters_apart_that_were_saved_over_the_same_file(env, monkeypatch):
+    """A new character imported into the open PoB2 build and saved lands in the old character's file."""
+    _save_in_pob2(env, monkeypatch, "okcu", "Bow", character="deadeye0001")
+    ranger = _sync(env, None)["session"]
+    _save_in_pob2(env, monkeypatch, "okcu", "Staff", character="monk00000002")
+    monk = _sync(env, ranger["id"])["session"]  # the old character's chat is open
+
+    assert monk["id"] != ranger["id"]
+    assert ranger["env_key"] == "pob2-local://okcu" and monk["env_key"] == "pob2-local://okcu#monk0000"
+    assert _items(_build_of(env, ranger["id"]))["mainHand"] == "Bow"
+    # A new chat in either environment gets its own character
+    for key, weapon in ((ranger["env_key"], "Bow"), (monk["env_key"], "Staff")):
+        assert _items(env.store.create_session(env_key=key)["loaded_build"])["mainHand"] == weapon
+
+    # The next refresh updates the new character in place, also from the old character's chat
+    _save_in_pob2(env, monkeypatch, "okcu", "Better Staff", character="monk00000002")
+    assert _sync(env, monk["id"])["session"]["id"] == monk["id"]
+    assert _sync(env, ranger["id"])["session"]["env_key"] == monk["env_key"]
+    assert _items(_build_of(env, ranger["id"]))["mainHand"] == "Bow"
+    # The build's address in the import field still finds the file
+    r = env.client.post("/api/pob/import", json={"code_or_url": monk["env_key"]})
+    assert r.status_code == 200 and r.json()["session"]["env_key"] == monk["env_key"]
+
+
+def test_sync_local_separates_characters_that_already_share_an_environment(env, monkeypatch):
+    def old_session(weapon: str, character: str) -> str:
+        _save_in_pob2(env, monkeypatch, "okcu", weapon, character=character)
+        build = pp.parse_pob_xml((env.tmp / "okcu.xml").read_text(encoding="utf-8"), source_url="pob2-local://okcu")
+        return env.store.create_session(env_key=build["url"], loaded_build=build)["id"]
+
+    ranger, monk, monk_2 = old_session("Bow", "deadeye0001"), old_session("Staff", "monk2"), old_session("Staff", "monk2")
+    env.store.set_guide(env.store.get_session(monk), {"name": "guide"})
+    order = [s["id"] for s in env.store.list_sessions()]
+
+    assert _sync(env, monk)["session"]["id"] == monk
+    keys = {s["id"]: s["env_key"] for s in env.store.list_sessions()}
+    assert keys == {ranger: "pob2-local://okcu", monk: "pob2-local://okcu#monk2", monk_2: "pob2-local://okcu#monk2"}
+    assert [i for i in order if i != monk] == [s["id"] for s in env.store.list_sessions() if s["id"] != monk]
+    assert all(env.store.get_guide(env.store.get_session(i)) == {"name": "guide"} for i in (ranger, monk))
+
+    # The first character keeps its environment when it is saved over the file again
+    _save_in_pob2(env, monkeypatch, "okcu", "New Bow", character="deadeye0001")
+    synced = _sync(env, monk)["session"]
+    assert synced["id"] == ranger and synced["env_key"] == "pob2-local://okcu"
+
+
+def test_sync_local_tells_hand_made_builds_apart_by_class(env, monkeypatch):
+    def save(class_name: str) -> None:
+        _save_in_pob2(env, monkeypatch, "okcu", "Weapon")
+        path = env.tmp / "okcu.xml"
+        text = re.sub(r'className="[^"]*"', f'className="{class_name}"', path.read_text(encoding="utf-8"))
+        assert class_name in text
+        path.write_text(text, encoding="utf-8")
+
+    save("Ranger")
+    ranger = _sync(env, None)["session"]
+    save("Monk")
+    monk = _sync(env, ranger["id"])["session"]
+    assert monk["id"] != ranger["id"] and monk["env_key"] == "pob2-local://okcu#Monk"
+
+
 def test_sync_local_keeps_the_session_of_a_pasted_code_for_the_same_character(env, monkeypatch):
     _save_in_pob2(env, monkeypatch, "Monk", "New Staff", character="abc")
     pasted = pp.parse_pob_xml((env.tmp / "Monk.xml").read_text(encoding="utf-8"))

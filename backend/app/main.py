@@ -72,6 +72,7 @@ from app.pob_engine import installed_pob2_stamp, pob_engine
 from app.pob_parser import (
     POB_SLOT_MAP,
     cache_build_xml,
+    LOCAL_BUILD_SCHEME,
     find_local_pob2_builds,
     import_local_pob2_xml,
     import_pob2_build,
@@ -987,6 +988,40 @@ def _keep_known_icons(build: dict, session_id: str | None) -> None:
             reuse_icons(build, known["loaded_build"])
 
 
+def _same_character(a: dict, b: dict) -> bool:
+    """PoB2's own id of the character decides; a build made by hand has none and goes by its class."""
+    for key in ("pob_character", "class_name"):
+        if a.get(key) and b.get(key):
+            return a[key] == b[key]
+    return True
+
+
+def _separate_characters(build: dict) -> None:
+    """Give ``build`` an address of its own when its PoB2 file held another character before.
+
+    The address is the environment key, and it is only the file's name. Importing a new character into
+    the build that is open in PoB2 and saving it puts both characters in one file. The first one keeps
+    the plain address; sessions of others that already share it move to their own.
+    """
+    base = build["url"]
+    if not base.startswith(LOCAL_BUILD_SCHEME):
+        return
+
+    def own_key(character: dict) -> str:
+        return f"{base}#{(character.get('pob_character') or '')[:8] or character.get('class_name')}"
+
+    sessions = session_store.list_sessions()
+    sharing = [session_store.get_session(s["id"], include_messages=False) for s in sessions if s["env_key"] == base]
+    sharing = sorted((s for s in sharing if s and s.get("loaded_build")), key=lambda s: s["created_at"])
+    first = sharing[0]["loaded_build"] if sharing else None
+    for session in sharing[1:]:
+        if not _same_character(session["loaded_build"], first):
+            session_store.move_to_env(session, own_key(session["loaded_build"]))
+    own = own_key(build)
+    if (first and not _same_character(build, first)) or any(s["env_key"] == own for s in sessions):
+        build["url"] = own
+
+
 def _session_for_synced_build(session_id: str | None, build: dict) -> dict | None:
     """The session a local PoB2 sync updates in place, or None when the build needs a new one.
 
@@ -1040,6 +1075,7 @@ async def sync_local_pob_endpoint(req: SyncLocalPoBRequest):
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Failed to read PoB2 file: {exc}")
 
+    _separate_characters(build)
     _keep_known_icons(build, req.session_id)
     mem = _character_memory_from_build(build)
 
@@ -1101,6 +1137,7 @@ async def import_pob_endpoint(req: ImportPoBRequest):
         logger.exception("PoB2 import failed")
         raise HTTPException(status_code=502, detail="Could not read the PoB2 code or link.")
 
+    _separate_characters(build)
     _keep_known_icons(build, req.session_id)
     mem = _character_memory_from_build(build)
 

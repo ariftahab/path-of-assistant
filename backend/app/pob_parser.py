@@ -1342,7 +1342,9 @@ async def import_pob2_build(code_or_url: str) -> dict[str, Any]:
     local_name = code_or_url.strip()
     if local_name.startswith(LOCAL_BUILD_SCHEME):
         local_name = local_name.removeprefix(LOCAL_BUILD_SCHEME)
-        match = next((b for b in find_local_pob2_builds() if b["name"] == local_name), None)
+        builds = {b["name"]: b for b in reversed(find_local_pob2_builds())}  # the newest of a name wins
+        # "#..." tells characters saved over the same file apart; it is not part of the file's name
+        match = builds.get(local_name) or builds.get(local_name.rpartition("#")[0])
         if not match:
             raise ValueError(f"The saved PoB2 build {local_name!r} could not be found.")
         return await import_local_pob2_xml(file_path=match["path"])
