@@ -1,6 +1,5 @@
 """Tests for the update checker and safe updater."""
 
-import asyncio
 import io
 import stat
 import subprocess
@@ -202,8 +201,6 @@ def test_update_route_blocks_cross_origin():
     assert res.status_code == 403
     res_restart = client.post("/api/update/restart", headers={"Origin": "https://evil.example"})
     assert res_restart.status_code == 403
-    res_on_close = client.post("/api/update/on-close", headers={"Origin": "https://evil.example"})
-    assert res_on_close.status_code == 403
 
 
 def test_trigger_restart_checks_flag_platform_and_spawns_launcher(tmp_path, monkeypatch):
@@ -272,84 +269,11 @@ def test_restart_route_maps_status_codes(monkeypatch):
     assert res.status_code == 200 and res.json() == {"restarting": True, "target_version": "1.8.2"}
 
 
-def test_update_on_close_route_schedules(monkeypatch):
-    client = TestClient(main_mod.app)
-    called = []
-    monkeypatch.setattr(main_mod, "schedule_update_on_close", lambda version: called.append(version) or True)
-    res = client.post("/api/update/on-close")
-    assert res.status_code == 200 and res.json() == {"scheduled": True}
-    assert called == [main_mod.app.version]
-
-
-@pytest.mark.anyio
-async def test_run_update_on_close_restarts_when_pending(tmp_path, monkeypatch):
-    flag = tmp_path / updater.RESTART_FLAG
-    flag.parent.mkdir(parents=True)
-    flag.write_text("restart", encoding="utf-8")
-    restarted = []
-    monkeypatch.setattr(updater, "can_restart", lambda root=tmp_path: True)
-    monkeypatch.setattr(
-        updater,
-        "trigger_restart",
-        lambda root=tmp_path: restarted.append(root) or {"status": "restarting", "message": "Restarting…", "target_version": "1.9.0"},
-    )
-    res = await updater.run_update_on_close("1.8.6", root=tmp_path)
-    assert res["status"] == "restarting"
-    assert restarted == [tmp_path]
-
-
-@pytest.mark.anyio
-async def test_run_update_on_close_applies_and_restarts_when_available(tmp_path, monkeypatch):
-    async def fake_check(current_version, force=False, root=tmp_path):
-        return {"state": "update_available", "current": current_version, "latest": "1.9.0"}
-
-    applied = []
-    async def fake_apply(current_version, root=tmp_path):
-        applied.append(current_version)
-        return {"status": "updated", "version": "1.9.0", "restart_required": True}
-
-    restarted = []
-    monkeypatch.setattr(updater, "check_update_status", fake_check)
-    monkeypatch.setattr(updater, "apply_update", fake_apply)
-    monkeypatch.setattr(updater, "can_restart", lambda root=tmp_path: True)
-    monkeypatch.setattr(
-        updater,
-        "trigger_restart",
-        lambda root=tmp_path: restarted.append(root) or {"status": "restarting", "message": "Restarting…", "target_version": "1.9.0"},
-    )
-    res = await updater.run_update_on_close("1.8.6", root=tmp_path)
-    assert res["status"] == "restarting"
-    assert applied == ["1.8.6"]
-    assert restarted == [tmp_path]
-
-
-@pytest.mark.anyio
-async def test_run_update_on_close_skips_when_up_to_date(tmp_path, monkeypatch):
-    async def fake_check(current_version, force=False, root=tmp_path):
-        return {"state": "up_to_date", "current": current_version, "latest": current_version}
-
-    monkeypatch.setattr(updater, "check_update_status", fake_check)
-    res = await updater.run_update_on_close("1.8.6", root=tmp_path)
-    assert res["status"] == "skipped"
-
-
-@pytest.mark.anyio
-async def test_schedule_and_cancel_update_on_close_in_grace_period(tmp_path, monkeypatch):
-    ran = []
-
-    async def fake_run(current_version, root=tmp_path):
-        ran.append(current_version)
-        return {"status": "skipped"}
-
-    monkeypatch.setattr(updater, "run_update_on_close", fake_run)
-    updater.cancel_update_on_close()
-    assert updater.schedule_update_on_close("1.8.6", delay_seconds=1.0, root=tmp_path) is True
-    # Duplicate schedule while pending returns False
-    assert updater.schedule_update_on_close("1.8.6", delay_seconds=1.0, root=tmp_path) is False
-    await asyncio.sleep(0.05)
-    assert updater.cancel_update_on_close() is True
-    await asyncio.sleep(0.05)
-    assert ran == []
+def test_closing_the_window_never_updates():
+    """Only the Update button in Settings may install a new version."""
+    paths = {getattr(route, "path", "") for route in main_mod.app.routes}
+    assert "/api/update" in paths
+    assert "/api/update/on-close" not in paths
 
 
 @pytest.mark.anyio
