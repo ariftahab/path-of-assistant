@@ -146,7 +146,7 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="PoE 2 Live Build & Wiki Assistant API",
-    version="1.15.2",
+    version="1.15.3",
     lifespan=lifespan,
 )
 
